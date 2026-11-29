@@ -72,8 +72,6 @@ export function TeamsPage() {
   const [leaguesForSeason, setLeaguesForSeason] = useState<LeagueOption[]>([]);
   const [ageGroupsByTeam, setAgeGroupsByTeam] = useState<Map<number, AgeGroupRef[]>>(new Map());
   const [ageGroupsKnown, setAgeGroupsKnown] = useState(true);
-  const [ageGroupFilter, setAgeGroupFilter] = useState<'all' | 'none' | string>('all');
-  const [teamSort, setTeamSort] = useState<'name' | 'ageGroup'>('ageGroup');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -192,11 +190,6 @@ export function TeamsPage() {
     loadRosters();
   }, [selectedSeasonId, loadRosters]);
 
-  useEffect(() => {
-    setAgeGroupFilter('all');
-    setTeamSort('ageGroup');
-  }, [selectedSeasonId]);
-
   /* ───── derived: roster membership ───── */
   const rosterTeamIdsByPlayer = useMemo(() => {
     const m = new Map<number, Set<number>>();
@@ -260,31 +253,22 @@ export function TeamsPage() {
 
   const visibleTeams = useMemo(() => {
     if (!youthSeason) return teams;
-    let list = teams;
-    if (ageGroupFilter === 'none') {
-      list = list.filter((team) => ageGroupsKnown && ageGroupNames(team.id).length === 0);
-    } else if (ageGroupFilter !== 'all') {
-      const id = Number(ageGroupFilter);
-      list = list.filter((team) => (ageGroupsByTeam.get(team.id) ?? []).some((group) => group.id === id));
-    }
-    const sorted = [...list];
+    const sorted = [...teams];
     sorted.sort((a, b) => {
-      if (teamSort === 'ageGroup') {
-        const aKey = ageGroupNames(a.id).join(', ') || '\uffff';
-        const bKey = ageGroupNames(b.id).join(', ') || '\uffff';
-        const byGroup = aKey.localeCompare(bKey, undefined, { numeric: true, sensitivity: 'base' });
-        if (byGroup !== 0) return byGroup;
-      }
+      const aKey = ageGroupNames(a.id).join(', ') || '\uffff';
+      const bKey = ageGroupNames(b.id).join(', ') || '\uffff';
+      const byGroup = aKey.localeCompare(bKey, undefined, { numeric: true, sensitivity: 'base' });
+      if (byGroup !== 0) return byGroup;
       return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
     });
     return sorted;
-  }, [ageGroupFilter, ageGroupNames, ageGroupsByTeam, ageGroupsKnown, teamSort, teams, youthSeason]);
+  }, [ageGroupNames, teams, youthSeason]);
 
   const gridItems = useMemo(() => {
     type GridItem =
       | { kind: 'heading'; key: string; label: string }
       | { kind: 'team'; key: string; team: TeamWithRoster };
-    if (!youthSeason || teamSort !== 'ageGroup') {
+    if (!youthSeason) {
       return visibleTeams.map((team): GridItem => ({ kind: 'team', key: `team-${team.id}`, team }));
     }
     const items: GridItem[] = [];
@@ -299,7 +283,7 @@ export function TeamsPage() {
       items.push({ kind: 'team', key: `team-${team.id}`, team });
     }
     return items;
-  }, [ageGroupNames, ageGroupsKnown, teamSort, visibleTeams, youthSeason]);
+  }, [ageGroupNames, ageGroupsKnown, visibleTeams, youthSeason]);
 
   /* ───── team CRUD ───── */
   const resetLogoPicker = (existingUrl: string | null) => {
@@ -631,45 +615,7 @@ export function TeamsPage() {
         <div className="text-center py-16 text-text-muted text-sm">No teams yet.</div>
       ) : (
         <>
-          {youthSeason && (
-            <div className="mb-4 flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2 text-sm text-text-muted">
-                <span className="font-medium">Age group</span>
-                <select
-                  value={ageGroupFilter}
-                  onChange={(e) => setAgeGroupFilter(e.target.value)}
-                  className="min-h-[40px] rounded-lg border border-border bg-surface-alt px-3 py-2 text-sm text-text focus:border-transparent focus:outline-none focus:ring-2 focus:ring-accent"
-                >
-                  <option value="all">All age groups</option>
-                  {leaguesForSeason.map((league) => (
-                    <option key={league.id} value={String(league.id)}>
-                      {league.name}
-                    </option>
-                  ))}
-                  <option value="none">No age group</option>
-                </select>
-              </label>
-              <label className="flex items-center gap-2 text-sm text-text-muted">
-                <span className="font-medium">Sort</span>
-                <select
-                  value={teamSort}
-                  onChange={(e) => setTeamSort(e.target.value === 'name' ? 'name' : 'ageGroup')}
-                  className="min-h-[40px] rounded-lg border border-border bg-surface-alt px-3 py-2 text-sm text-text focus:border-transparent focus:outline-none focus:ring-2 focus:ring-accent"
-                >
-                  <option value="ageGroup">Age group</option>
-                  <option value="name">Name</option>
-                </select>
-              </label>
-            </div>
-          )}
-          {visibleTeams.length === 0 ? (
-            <div className="text-center py-16 text-text-muted text-sm">
-              {ageGroupFilter === 'none'
-                ? 'Every team is in an age group.'
-                : 'No teams in this age group.'}
-            </div>
-          ) : (
-          /* ── Team columns ── */
+          {/* ── Team columns ── */}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
             {gridItems.map((item) => {
               if (item.kind === 'heading') {
@@ -683,7 +629,6 @@ export function TeamsPage() {
                 );
               }
               const team = item.team;
-              const groups = ageGroupsByTeam.get(team.id) ?? [];
               return (
               <div
                 key={item.key}
@@ -711,25 +656,6 @@ export function TeamsPage() {
                         {[team.shortName, team.city].filter(Boolean).join(' · ') || 'No details'}
                         {' · '}{team.players.length} player{team.players.length !== 1 ? 's' : ''}
                       </p>
-                      {youthSeason && (
-                        <p className="mt-1 text-xs leading-snug">
-                          <span className="text-text-muted">Age group: </span>
-                          {!ageGroupsKnown && groups.length === 0 ? (
-                            <span className="font-semibold text-amber-700 dark:text-amber-300">Unavailable</span>
-                          ) : groups.length === 0 ? (
-                            <span className="font-semibold text-amber-700 dark:text-amber-300">No age group</span>
-                          ) : (
-                            groups.map((group) => (
-                              <span
-                                key={group.id}
-                                className="mr-1 inline-flex rounded bg-accent/10 px-1.5 py-0.5 font-semibold text-accent"
-                              >
-                                {group.name}
-                              </span>
-                            ))
-                          )}
-                        </p>
-                      )}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -859,7 +785,6 @@ export function TeamsPage() {
               );
             })}
           </div>
-          )}
 
           {/* Unassigned players */}
           {unassignedPlayers.length > 0 && (
