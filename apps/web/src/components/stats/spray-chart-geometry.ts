@@ -197,3 +197,98 @@ export function maxLift(trajectory: BallTrajectory): number {
   }
   return max;
 }
+
+/**
+ * World units per spray-chart field pixel.
+ * Home plate is the origin, +X is first base, +Z is center field, +Y is up.
+ */
+export const FIELD_SCALE = 0.09;
+
+const SAMPLES_3D = 48;
+
+export interface WorldPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Trajectory3D {
+  kind: Exclude<TrajectoryKind, 'none'>;
+  /** Path through the air. The last point is the recorded landing spot, on the ground. */
+  points: WorldPoint[];
+  /** Straight track on the field from home plate to that same landing spot. */
+  ground: WorldPoint[];
+}
+
+export function fieldToWorld(x: number, y: number, height = 0): WorldPoint {
+  return {
+    x: (x - HOME.x) * FIELD_SCALE,
+    y: height,
+    z: (HOME.y - y) * FIELD_SCALE,
+  };
+}
+
+export function markerWorldRadius(hitHardness: string | null | undefined): number {
+  const base = 0.2;
+  if (hitHardness === 'hard') return base + 0.055;
+  if (hitHardness === 'soft') return Math.max(0.12, base - 0.05);
+  return base;
+}
+
+/** Height above the field along a path. t is 0 at home plate and 1 at the landing spot. */
+function worldArcHeight(kind: Exclude<TrajectoryKind, 'none'>, t: number, distance: number): number {
+  if (kind === 'ground') {
+    const hop = Math.max(0, Math.sin(t * Math.PI * 4));
+    return hop * 0.07 * (1 - t * 0.2);
+  }
+  const peak = kind === 'fly'
+    ? Math.max(1.45, distance * 0.42)
+    : kind === 'pop'
+      ? Math.max(3.4, distance * 1.35)
+      : Math.max(0.2, distance * 0.048);
+  if (kind === 'pop') return peak * Math.sin(Math.PI * Math.min(1, t ** 0.5));
+  if (kind === 'line') return peak * Math.sin(Math.PI * t);
+  return peak * Math.sin(Math.PI * Math.min(1, t ** 0.9));
+}
+
+/**
+ * 3D path from home plate to the recorded landing spot.
+ * Height is only a reading of the batted-ball type: flies arc high, pop-ups higher
+ * over their (usually shorter) carry, line drives stay low, ground balls hug the field.
+ * A ball with no type returns null so the caller can leave a marker on the ground.
+ * The landing coordinate is never moved.
+ */
+export function buildTrajectory3D(
+  hit: Pick<SprayChartHit, 'hitLocationX' | 'hitLocationY' | 'hitType'>,
+): Trajectory3D | null {
+  const kind = trajectoryKind(hit.hitType);
+  if (kind === 'none' || !isPlottable(hit)) return null;
+
+  const x1 = Number(hit.hitLocationX);
+  const y1 = Number(hit.hitLocationY);
+  const distancePx = Math.hypot(x1 - HOME.x, y1 - HOME.y);
+  if (distancePx < 8) return null;
+  const distance = distancePx * FIELD_SCALE;
+
+  const points: WorldPoint[] = [];
+  const ground: WorldPoint[] = [];
+  for (let i = 0; i <= SAMPLES_3D; i++) {
+    const t = i / SAMPLES_3D;
+    const fx = HOME.x + (x1 - HOME.x) * t;
+    const fy = HOME.y + (y1 - HOME.y) * t;
+    const height = i === 0 || i === SAMPLES_3D ? 0 : worldArcHeight(kind, t, distance);
+    points.push(fieldToWorld(fx, fy, height));
+    ground.push(fieldToWorld(fx, fy, 0));
+  }
+
+  const landing = fieldToWorld(x1, y1, 0);
+  points[points.length - 1] = landing;
+  ground[ground.length - 1] = landing;
+  return { kind, points, ground };
+}
+
+export function maxWorldHeight(trajectory: Trajectory3D): number {
+  let max = 0;
+  for (const point of trajectory.points) max = Math.max(max, point.y);
+  return max;
+}

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTrajectory,
+  buildTrajectory3D,
   fieldToScreen,
+  fieldToWorld,
   markerShape,
   maxLift,
+  maxWorldHeight,
   sprayResult,
   trajectoryKind,
   type SprayChartHit,
@@ -78,5 +81,44 @@ describe('spray chart trajectories', () => {
     expect(sprayResult('double')).toBe('hit');
     expect(sprayResult('fly_out')).toBe('out');
     expect(sprayResult('error')).toBe('error');
+  });
+});
+
+describe('spray chart 3D trajectories', () => {
+  it('does not invent a path when the batted-ball type is missing', () => {
+    expect(buildTrajectory3D(hit({ hitType: null }))).toBeNull();
+    expect(buildTrajectory3D(hit({ hitType: 'bunt' }))).toBeNull();
+  });
+
+  it('lands on the recorded spot for every batted-ball type', () => {
+    const ball = hit({ hitType: 'fly_ball', hitLocationX: 188.1, hitLocationY: 79.3 });
+    const recorded = fieldToWorld(ball.hitLocationX, ball.hitLocationY);
+    for (const hitType of ['fly_ball', 'pop_up', 'line_drive', 'grounder'] as const) {
+      const path = buildTrajectory3D(hit({ hitType, hitLocationX: ball.hitLocationX, hitLocationY: ball.hitLocationY }))!;
+      const landed = path.points[path.points.length - 1];
+      const track = path.ground[path.ground.length - 1];
+      expect(landed.x, hitType).toBeCloseTo(recorded.x, 5);
+      expect(landed.z, hitType).toBeCloseTo(recorded.z, 5);
+      expect(landed.y, hitType).toBeCloseTo(0, 5);
+      expect(track.x, hitType).toBeCloseTo(recorded.x, 5);
+      expect(track.z, hitType).toBeCloseTo(recorded.z, 5);
+    }
+  });
+
+  it('puts a fly well above a line drive and keeps a ground ball on the field', () => {
+    const spot = { hitLocationX: 192.9, hitLocationY: 54.6 };
+    const fly = maxWorldHeight(buildTrajectory3D(hit({ ...spot, hitType: 'fly_ball' }))!);
+    const line = maxWorldHeight(buildTrajectory3D(hit({ ...spot, hitType: 'line_drive' }))!);
+    const ground = maxWorldHeight(buildTrajectory3D(hit({ ...spot, hitType: 'grounder' }))!);
+    expect(fly).toBeGreaterThan(line * 4);
+    expect(line).toBeGreaterThan(ground * 3);
+    expect(ground).toBeLessThan(0.12);
+  });
+
+  it('sends a pop-up higher than a fly to the same short spot', () => {
+    const spot = { hitLocationX: 174.1, hitLocationY: 108 };
+    const fly = maxWorldHeight(buildTrajectory3D(hit({ ...spot, hitType: 'fly_ball' }))!);
+    const pop = maxWorldHeight(buildTrajectory3D(hit({ ...spot, hitType: 'pop_up' }))!);
+    expect(pop).toBeGreaterThan(fly * 1.6);
   });
 });

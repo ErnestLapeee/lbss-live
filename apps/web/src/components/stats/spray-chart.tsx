@@ -1,6 +1,7 @@
 'use client';
 
-import { useId } from 'react';
+import dynamic from 'next/dynamic';
+import { useEffect, useId, useState } from 'react';
 import {
   SPRAY_VIEW,
   ballLabel,
@@ -24,6 +25,46 @@ interface SprayChartProps {
   height?: number;
   compact?: boolean;
   showLegend?: boolean;
+}
+
+const SprayChart3D = dynamic(
+  () => import('./spray-chart-3d').then((m) => m.SprayChart3D),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="mx-auto aspect-[3/2] w-full max-w-4xl rounded-2xl border border-border/70 bg-[#eef3f8]" />
+    ),
+  },
+);
+
+function supportsWebGL(): boolean {
+  if (typeof document === 'undefined') return true;
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+  } catch {
+    return false;
+  }
+}
+
+export function SprayChart(props: SprayChartProps) {
+  const { hits, compact = false } = props;
+  const [flat, setFlat] = useState(compact);
+
+  useEffect(() => {
+    setFlat(compact || !supportsWebGL());
+  }, [compact]);
+
+  if (hits.length === 0 && !compact) {
+    return (
+      <div className="flex items-center justify-center py-8 text-sm text-[#999]">
+        No hit location data
+      </div>
+    );
+  }
+
+  if (!flat) return <SprayChart3D {...props} />;
+  return <SprayChartFlat {...props} />;
 }
 
 const DRAW_ORDER: Record<BallTrajectory['kind'], number> = {
@@ -69,7 +110,7 @@ function LegendSwatch({ kind }: { kind: 'fly' | 'pop' | 'line' | 'ground' }) {
   );
 }
 
-export function SprayChart({ hits, width = 720, height = 480, compact = false, showLegend = true }: SprayChartProps) {
+function SprayChartFlat({ hits, width = 720, height = 480, compact = false, showLegend = true }: SprayChartProps) {
   const skyId = `spray-sky-${useId().replace(/:/g, '')}`;
 
   if (hits.length === 0 && !compact) {
