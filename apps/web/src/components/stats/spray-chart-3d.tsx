@@ -529,19 +529,14 @@ export function SprayChart3D({ hits, width = 720, height = 480, showLegend = tru
         ) : null}
       </div>
       {showLegend ? (
-        <div className="mt-3 space-y-1">
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] text-text-muted">
-            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> Hit ({hitsCount})</span>
-            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> Out ({outsCount})</span>
-            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> Error ({errorsCount})</span>
-            <span className="flex items-center gap-1"><LegendSwatch kind="fly" /><span className="inline-block h-2 w-2 rounded-full bg-[#888]" /> Fly</span>
-            <span className="flex items-center gap-1"><LegendSwatch kind="pop" /><span className="inline-block h-2 w-2 rounded-full bg-[#888]" /> Pop</span>
-            <span className="flex items-center gap-1"><LegendSwatch kind="line" /><span className="inline-block h-2 w-2 rotate-45 bg-[#888]" /> Line</span>
-            <span className="flex items-center gap-1"><LegendSwatch kind="ground" /><span className="inline-block h-2 w-2 bg-[#888]" /> Ground</span>
-          </div>
-          <p className="text-center text-[10px] text-text-muted">
-            Drag to rotate the field. Scroll or pinch to zoom. Fly balls travel well above the field, pop-ups are higher and shorter, line drives stay low and flat, and ground balls run on the ground.
-          </p>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] text-text-muted">
+          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> Hit ({hitsCount})</span>
+          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> Out ({outsCount})</span>
+          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> Error ({errorsCount})</span>
+          <span className="flex items-center gap-1"><LegendSwatch kind="fly" /><span className="inline-block h-2 w-2 rounded-full bg-[#888]" /> Fly</span>
+          <span className="flex items-center gap-1"><LegendSwatch kind="pop" /><span className="inline-block h-2 w-2 rounded-full bg-[#888]" /> Pop</span>
+          <span className="flex items-center gap-1"><LegendSwatch kind="line" /><span className="inline-block h-2 w-2 rotate-45 bg-[#888]" /> Line</span>
+          <span className="flex items-center gap-1"><LegendSwatch kind="ground" /><span className="inline-block h-2 w-2 bg-[#888]" /> Ground</span>
         </div>
       ) : null}
     </div>
