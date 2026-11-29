@@ -6,6 +6,7 @@ import {
   players,
   playerSeasons,
   licenses,
+  seasons,
 } from '../../db/schema/index.js';
 import { games } from '../../db/schema/games.js';
 import { leagues } from '../../db/schema/leagues.js';
@@ -13,6 +14,67 @@ import { and, asc, eq, inArray, or } from 'drizzle-orm';
 import { slugify } from '../../utils/slugify.js';
 import { teamLogos } from '../../db/schema/team-logos.js';
 import { decodeTeamLogoUpload, teamLogoPublicPath } from '../../lib/team-logo.js';
+import {
+  deactivationBlockedMessage,
+  readSeasonMembership,
+  type SeasonLeagueLink,
+} from '../../lib/team-membership.js';
+
+class TeamMembershipError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'TeamMembershipError';
+    this.status = status;
+  }
+}
+
+type MembershipTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Point a club at one league in a season, or drop every league link for that season. Other seasons stay as they are. */
+async function setTeamLeagueForSeason(
+  tx: MembershipTx,
+  teamId: number,
+  seasonId: number,
+  leagueId: number | null,
+) {
+  const [season] = await tx
+    .select({ id: seasons.id, leagueLevel: seasons.leagueLevel })
+    .from(seasons)
+    .where(eq(seasons.id, seasonId))
+    .limit(1);
+  if (!season) {
+    throw new TeamMembershipError(400, 'Season not found');
+  }
+  if (leagueId != null) {
+    const [league] = await tx
+      .select({ id: leagues.id })
+      .from(leagues)
+      .where(and(eq(leagues.id, leagueId), eq(leagues.seasonId, seasonId)))
+      .limit(1);
+    if (!league) {
+      throw new TeamMembershipError(
+        400,
+        season.leagueLevel === 'youth'
+          ? 'That age group does not belong to this season.'
+          : 'That league does not belong to this season.',
+      );
+    }
+  }
+
+  const current = await tx
+    .select({ rowId: leagueTeams.id, leagueId: leagueTeams.leagueId })
+    .from(leagueTeams)
+    .innerJoin(leagues, eq(leagueTeams.leagueId, leagues.id))
+    .where(and(eq(leagueTeams.teamId, teamId), eq(leagues.seasonId, seasonId)));
+  const removeIds = current.filter((row) => row.leagueId !== leagueId).map((row) => row.rowId);
+  if (removeIds.length > 0) {
+    await tx.delete(leagueTeams).where(inArray(leagueTeams.id, removeIds));
+  }
+  if (leagueId != null && !current.some((row) => row.leagueId === leagueId)) {
+    await tx.insert(leagueTeams).values({ leagueId, teamId });
+  }
+}
 
 export async function adminTeamsRoutes(app: FastifyInstance) {
   // GET / - list teams; optional ?seasonId= limits to clubs in that workspace season (league membership and/or season rosters)
@@ -425,7 +487,8 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
     }
   });
 
-  // PUT /:id - update team
+  // PUT /:id - update team. seasonId + leagueId moves the club within that season (leagueId null removes it).
+  // Games do not block the move. Other seasons are left untouched.
   app.put<{
     Params: { id: string };
     Body: {
@@ -435,6 +498,8 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
       foundedYear?: number;
       description?: string;
       logoUrl?: string;
+      seasonId?: number;
+      leagueId?: number | null;
     };
   }>('/:id', async (request, reply) => {
     try {
@@ -443,7 +508,13 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'Invalid team id' });
       }
 
-      const { name, shortName, city, foundedYear, description, logoUrl } = request.body ?? {};
+      const body = request.body ?? {};
+      const membership = readSeasonMembership(body);
+      if (membership.action === 'error') {
+        return reply.status(400).send({ message: membership.message });
+      }
+
+      const { name, shortName, city, foundedYear, description, logoUrl } = body;
 
       const updateData: Record<string, unknown> = {};
       if (name !== undefined) updateData.name = name;
@@ -454,18 +525,29 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
       if (logoUrl !== undefined) updateData.logoUrl = logoUrl;
       if (name !== undefined) updateData.slug = slugify(name);
 
-      const [team] = await db
-        .update(teams)
-        .set(updateData)
-        .where(eq(teams.id, id))
-        .returning();
-
-      if (!team) {
+      const [existing] = await db.select({ id: teams.id }).from(teams).where(eq(teams.id, id)).limit(1);
+      if (!existing) {
         return reply.status(404).send({ message: 'Team not found' });
       }
 
+      await db.transaction(async (tx) => {
+        if (Object.keys(updateData).length > 0) {
+          await tx.update(teams).set(updateData).where(eq(teams.id, id));
+        }
+        if (membership.action === 'set') {
+          await setTeamLeagueForSeason(tx, id, membership.seasonId, membership.leagueId);
+        }
+      });
+
+      const [team] = await db.select().from(teams).where(eq(teams.id, id)).limit(1);
+      if (!team) {
+        return reply.status(404).send({ message: 'Team not found' });
+      }
       return reply.send(team);
     } catch (err) {
+      if (err instanceof TeamMembershipError) {
+        return reply.status(err.status).send({ message: err.message });
+      }
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to update team' });
     }
@@ -563,40 +645,37 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'Invalid team id' });
       }
 
-      const [inLeague] = await db
-        .select({ id: leagueTeams.id })
-        .from(leagueTeams)
-        .where(eq(leagueTeams.teamId, id))
+      const [hasGame] = await db
+        .select({ id: games.id })
+        .from(games)
+        .where(or(eq(games.homeTeamId, id), eq(games.awayTeamId, id)))
         .limit(1);
-      if (inLeague) {
-        return reply.status(409).send({
-          message:
-            'This club is still registered in one or more leagues. Remove it from those leagues before deactivating the organization.',
-        });
-      }
 
       const [onRoster] = await db
         .select({ id: playerSeasons.id })
         .from(playerSeasons)
         .where(eq(playerSeasons.teamId, id))
         .limit(1);
-      if (onRoster) {
-        return reply.status(409).send({
-          message:
-            'This club still has roster rows in player history. Remove players from rosters (or transfer them) before deactivating the organization.',
-        });
-      }
 
-      const [hasGame] = await db
-        .select({ id: games.id })
-        .from(games)
-        .where(or(eq(games.homeTeamId, id), eq(games.awayTeamId, id)))
-        .limit(1);
-      if (hasGame) {
-        return reply.status(409).send({
-          message:
-            'This club appears on scheduled or recorded games. Deactivating it is blocked until those references are resolved.',
-        });
+      const leagueLinks: SeasonLeagueLink[] = await db
+        .select({
+          leagueName: leagues.name,
+          seasonYear: seasons.year,
+          seasonName: seasons.name,
+          leagueLevel: seasons.leagueLevel,
+        })
+        .from(leagueTeams)
+        .innerJoin(leagues, eq(leagueTeams.leagueId, leagues.id))
+        .innerJoin(seasons, eq(leagues.seasonId, seasons.id))
+        .where(eq(leagueTeams.teamId, id));
+
+      const blocked = deactivationBlockedMessage({
+        games: Boolean(hasGame),
+        roster: Boolean(onRoster),
+        leagues: leagueLinks,
+      });
+      if (blocked) {
+        return reply.status(409).send({ message: blocked });
       }
 
       const [team] = await db

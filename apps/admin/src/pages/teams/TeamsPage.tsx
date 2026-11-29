@@ -83,6 +83,9 @@ export function TeamsPage() {
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
   const [createLeagueId, setCreateLeagueId] = useState('');
+  const [editLeagueId, setEditLeagueId] = useState('');
+  const [editLeagueTouched, setEditLeagueTouched] = useState(false);
+  const [teamFormNotice, setTeamFormNotice] = useState<string | null>(null);
 
   // Player create form (add new player directly under a team)
   const [showPlayerForm, setShowPlayerForm] = useState(false);
@@ -300,6 +303,9 @@ export function TeamsPage() {
     setTeamForm({ name: '', shortName: '', city: '', foundedYear: '', description: '' });
     resetLogoPicker(null);
     setCreateLeagueId(leaguesForSeason[0] ? String(leaguesForSeason[0].id) : '');
+    setEditLeagueId('');
+    setEditLeagueTouched(false);
+    setTeamFormNotice(null);
     setShowTeamForm(true);
   };
 
@@ -312,6 +318,10 @@ export function TeamsPage() {
       foundedYear: t.foundedYear ? String(t.foundedYear) : '',
       description: '',
     });
+    const currentGroups = ageGroupsByTeam.get(t.id) ?? [];
+    setEditLeagueId(currentGroups[0] ? String(currentGroups[0].id) : '');
+    setEditLeagueTouched(false);
+    setTeamFormNotice(null);
     resetLogoPicker(t.logoUrl);
     setShowTeamForm(true);
   };
@@ -328,7 +338,22 @@ export function TeamsPage() {
       };
       let teamId = editingTeam?.id ?? null;
       if (editingTeam) {
-        await apiPut(`/admin/teams/${editingTeam.id}`, payload);
+        const body: Record<string, unknown> = { ...payload };
+        if (youthSeason && ageGroupsKnown && editLeagueTouched && selectedSeasonId) {
+          if (editLeagueId === '') {
+            body.seasonId = selectedSeasonId;
+            body.leagueId = null;
+          } else {
+            const selected = parseInt(editLeagueId, 10);
+            if (!Number.isFinite(selected)) {
+              alert('Choose an age group for this season.');
+              return;
+            }
+            body.seasonId = selectedSeasonId;
+            body.leagueId = selected;
+          }
+        }
+        await apiPut(`/admin/teams/${editingTeam.id}`, body);
       } else {
         if (!selectedSeasonId) {
           alert('Choose a workspace season in the header before creating a team.');
@@ -376,16 +401,45 @@ export function TeamsPage() {
   const handleDeleteTeam = async (teamId: number) => {
     if (
       !confirm(
-        'Deactivate this club for the whole organization? This is blocked while the team is in a league, has roster rows, or appears on games.',
+        'Deactivate this club for the whole organization? This stays blocked while the club is in a league or age group, still has players, or is on a game.',
       )
     ) {
       return;
     }
     try {
       await apiDelete(`/admin/teams/${teamId}`);
+      setShowTeamForm(false);
       await loadRosters({ background: true });
     } catch (err: any) {
       alert(err.message || 'Failed');
+    }
+  };
+
+  const handleRemoveFromSeason = async () => {
+    if (!editingTeam || !selectedSeasonId) return;
+    const place = youthSeason ? 'age group' : 'league';
+    if (
+      !confirm(
+        `Remove ${editingTeam.name} from this season? It leaves its ${place} for this season only. Players and games stay as they are.`,
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiPut(`/admin/teams/${editingTeam.id}`, { seasonId: selectedSeasonId, leagueId: null });
+      setEditLeagueId('');
+      setEditLeagueTouched(false);
+      setTeamFormNotice(
+        youthSeason
+          ? 'Removed from this season. It is no longer in an age group here. Deactivate the club below if it has no players and is not on any games.'
+          : 'Removed from this season. It is no longer in a league here. Deactivate the club below if it has no players and is not on any games.',
+      );
+      await loadRosters({ background: true });
+    } catch (err: any) {
+      alert(err.message || 'Failed to remove the club from this season');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -838,15 +892,64 @@ export function TeamsPage() {
           </h2>
           <form onSubmit={handleTeamSubmit} className="space-y-4">
             {youthSeason && editingTeam && (
-              <div className="rounded-lg border border-border bg-surface-alt px-3 py-2 text-sm">
-                <div className="mb-1 text-xs font-medium text-text-muted">Age group</div>
-                {!ageGroupsKnown && ageGroupNames(editingTeam.id).length === 0 ? (
-                  <p>Age group could not be loaded.</p>
-                ) : ageGroupNames(editingTeam.id).length === 0 ? (
-                  <p className="font-semibold text-amber-700 dark:text-amber-300">No age group</p>
-                ) : (
-                  <p>{ageGroupNames(editingTeam.id).join(', ')}</p>
-                )}
+              ageGroupsKnown ? (
+                <div>
+                  <label htmlFor="team-age-group" className="mb-1 block text-sm font-medium text-text-muted">
+                    Age group for this season
+                  </label>
+                  <select
+                    id="team-age-group"
+                    value={editLeagueId}
+                    onChange={(e) => {
+                      setEditLeagueId(e.target.value);
+                      setEditLeagueTouched(true);
+                    }}
+                    className={inputClass}
+                    disabled={leaguesForSeason.length === 0 && editLeagueId === ''}
+                  >
+                    {(editLeagueId === '' || ageGroupNames(editingTeam.id).length === 0) && (
+                      <option value="">No age group</option>
+                    )}
+                    {leaguesForSeason.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                  {ageGroupNames(editingTeam.id).length > 1 && (
+                    <p className="mt-1 text-xs text-text-muted">
+                      This club is in more than one age group. Saving keeps only the one selected here.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-border bg-surface-alt px-3 py-2 text-sm">
+                  <div className="mb-1 text-xs font-medium text-text-muted">Age group</div>
+                  <p>Age group could not be loaded. Refresh the page before changing it.</p>
+                </div>
+              )
+            )}
+            {editingTeam && teamFormNotice && (
+              <p className="rounded-lg border border-border bg-surface-alt px-3 py-2 text-sm">{teamFormNotice}</p>
+            )}
+            {editingTeam && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveFromSeason()}
+                  disabled={saving || !selectedSeasonId}
+                  className="text-sm font-semibold text-red-600 hover:text-red-500 disabled:opacity-50"
+                >
+                  Remove from this season
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteTeam(editingTeam.id)}
+                  disabled={saving}
+                  className="text-sm font-semibold text-text-muted hover:text-text disabled:opacity-50"
+                >
+                  Deactivate club
+                </button>
               </div>
             )}
             {!editingTeam && youthSeason && leaguesForSeason.length === 1 && (
