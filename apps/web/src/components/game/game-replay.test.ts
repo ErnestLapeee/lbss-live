@@ -1,0 +1,311 @@
+import { describe, expect, it } from 'vitest';
+import { fieldToWorld, maxWorldHeight, buildTrajectory3D } from '@/components/stats/spray-chart-geometry';
+import { FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
+import { buildReplayScript, firstFielder, pitchDelivery, type ReplaySource } from './game-replay';
+
+function event(partial: Partial<ReplaySource> & Pick<ReplaySource, 'id' | 'eventType'>): ReplaySource {
+  return {
+    eventNumber: partial.id,
+    inning: 1,
+    half: 'top',
+    batterId: null,
+    batterName: null,
+    eventDetail: null,
+    fieldingSequence: null,
+    runsScored: 0,
+    outsRecorded: 0,
+    runnerFirstId: null,
+    runnerSecondId: null,
+    runnerThirdId: null,
+    runnersScored: [],
+    ...partial,
+  };
+}
+
+describe('game replay', () => {
+  it('delivers a pitch straight to the plate, low, with no invented break', () => {
+    const points = pitchDelivery();
+    expect(points[0]?.x).toBeCloseTo(0, 5);
+    expect(points[points.length - 1]?.x).toBeCloseTo(0, 5);
+    expect(points[points.length - 1]!.z).toBeLessThan(points[0]!.z);
+    const peak = Math.max(...points.map((point) => point.y));
+    expect(peak).toBeGreaterThan(0.05);
+    expect(peak).toBeLessThan(0.4);
+  });
+
+  it('plays pitches and the result as one play, in event order', () => {
+    const script = buildReplayScript([
+      event({ id: 2, eventType: 'pitch', eventDetail: 'strike', batterId: 7, batterName: 'Ada Stone' }),
+      event({ id: 1, eventType: 'pitch', eventDetail: 'ball', batterId: 7, batterName: 'Ada Stone' }),
+      event({
+        id: 3,
+        eventType: 'single',
+        batterId: 7,
+        batterName: 'Ada Stone',
+        hitType: 'line_drive',
+        hitLocationX: '188.0',
+        hitLocationY: '80.0',
+        runnerFirstId: 7,
+        runnerFirstName: 'Ada Stone',
+      }),
+    ]);
+    expect(script.plays).toHaveLength(1);
+    expect(script.plays[0]?.beats.map((beat) => beat.caption)).toEqual(['Ball', 'Strike', 'Ada Stone singles']);
+    expect(script.plays[0]?.title).toBe('Ada Stone singles');
+    const ball = script.plays[0]?.beats[2]?.ball;
+    expect(ball?.type).toBe('path');
+    if (ball?.type === 'path') {
+      expect(ball.marker).toBe(true);
+      expect(ball.color).toBe('#22c55e');
+      const recorded = fieldToWorld(188, 80, 0);
+      const landed = ball.points[ball.points.length - 1]!;
+      expect(landed.x).toBeCloseTo(recorded.x, 5);
+      expect(landed.z).toBeCloseTo(recorded.z, 5);
+      expect(landed.y).toBeCloseTo(0, 5);
+    }
+  });
+
+  it('keeps fly, line, and ground heights on the same rules as the spray chart', () => {
+    const spot = { hitLocationX: 192.9, hitLocationY: 54.6 };
+    const script = buildReplayScript([
+      event({ id: 1, eventType: 'single', hitType: 'fly_ball', ...spot, runnerFirstId: 1, batterId: 1, batterName: 'A' }),
+      event({ id: 2, eventType: 'single', hitType: 'line_drive', ...spot, inning: 2, runnerFirstId: 2, batterId: 2, batterName: 'B' }),
+      event({ id: 3, eventType: 'single', hitType: 'grounder', ...spot, inning: 3, runnerFirstId: 3, batterId: 3, batterName: 'C' }),
+    ]);
+    const height = (index: number) => {
+      const ball = script.plays[index]?.beats[0]?.ball;
+      if (ball?.type !== 'path') throw new Error('expected a path');
+      return Math.max(...ball.points.map((point) => point.y));
+    };
+    const fly = buildTrajectory3D({ ...spot, hitType: 'fly_ball' })!;
+    expect(height(0)).toBeCloseTo(maxWorldHeight(fly), 5);
+    expect(height(0)).toBeGreaterThan(height(1));
+    expect(height(1)).toBeGreaterThan(height(2));
+    expect(height(2)).toBeLessThan(0.2);
+  });
+
+  it('sends a ball with no landing spot toward the named fielder and does not drop a marker', () => {
+    expect(firstFielder('1-3')).toBe(1);
+    expect(firstFielder('E6')).toBe(6);
+    expect(firstFielder(null)).toBeNull();
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'ground_out',
+        batterId: 4,
+        batterName: 'Bo Lang',
+        hitType: 'grounder',
+        fieldingSequence: '1-3',
+        outsRecorded: 1,
+      }),
+    ]);
+    const ball = script.plays[0]?.beats[0]?.ball;
+    expect(ball?.type).toBe('path');
+    if (ball?.type !== 'path') return;
+    expect(ball.marker).toBe(false);
+    expect(ball.landing).toBeNull();
+    expect(ball.color).toBe('#ef4444');
+    const fielder = fieldToWorld(FIELDER_SPOTS[1]!.x, FIELDER_SPOTS[1]!.y, 0);
+    const landed = ball.points[ball.points.length - 1]!;
+    expect(landed.x).toBeCloseTo(fielder.x, 5);
+    expect(landed.z).toBeCloseTo(fielder.z, 5);
+    expect(script.plays[0]?.beats[0]?.runners).toEqual([]);
+  });
+
+  it('uses a text beat when a play has no location and no fielder', () => {
+    const script = buildReplayScript([
+      event({ id: 1, eventType: 'other_out', batterId: 4, batterName: 'Bo Lang', outsRecorded: 1 }),
+    ]);
+    expect(script.plays[0]?.beats[0]?.ball.type).toBe('hidden');
+    expect(script.plays[0]?.beats[0]?.runners).toEqual([]);
+    expect(script.plays[0]?.title.length).toBeGreaterThan(0);
+  });
+
+  it('shows one pitch for a strikeout that was saved without pitch events', () => {
+    const script = buildReplayScript([
+      event({ id: 1, eventType: 'strikeout_looking', batterId: 9, batterName: 'Cam Diaz', outsRecorded: 1 }),
+    ]);
+    expect(script.plays[0]?.beats[0]?.ball.type).toBe('pitch');
+  });
+
+  it('does not add an extra pitch when the strikeout already has pitches', () => {
+    const script = buildReplayScript([
+      event({ id: 1, eventType: 'pitch', eventDetail: 'strike', batterId: 9, batterName: 'Cam Diaz' }),
+      event({ id: 2, eventType: 'strikeout_looking', batterId: 9, batterName: 'Cam Diaz', outsRecorded: 1 }),
+    ]);
+    expect(script.plays).toHaveLength(1);
+    expect(script.plays[0]?.beats.map((beat) => beat.ball.type)).toEqual(['pitch', 'hidden']);
+  });
+
+  it('moves only the runners the events record', () => {
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'walk',
+        batterId: 85,
+        batterName: 'Timo Inkinen',
+        runnerFirstId: 85,
+        runnerFirstName: 'Timo Inkinen',
+      }),
+      event({
+        id: 2,
+        eventType: 'stolen_base',
+        batterId: 85,
+        batterName: 'Timo Inkinen',
+        eventDetail: 'stolen base: T. Inkinen to 2nd',
+        runnerSecondId: 85,
+        runnerSecondName: 'Timo Inkinen',
+      }),
+      event({
+        id: 3,
+        eventType: 'advance',
+        batterId: 85,
+        batterName: 'Timo Inkinen',
+        eventDetail: 'T. Inkinen: advance to second',
+        runnerSecondId: 85,
+        runnerSecondName: 'Timo Inkinen',
+      }),
+    ]);
+    const walk = script.plays[0]?.beats[0]?.runners ?? [];
+    expect(walk).toHaveLength(1);
+    expect(walk[0]).toMatchObject({ id: 85, action: 'run' });
+    expect(walk[0]!.steps).toBe(1);
+
+    const steal = script.plays[1]?.beats[0];
+    expect(steal?.ball.type).toBe('hidden');
+    expect(steal?.runners).toHaveLength(1);
+    expect(steal?.runners[0]).toMatchObject({ id: 85, action: 'run', steps: 1 });
+    expect(steal?.basesAfter.second?.id).toBe(85);
+    expect(steal?.basesAfter.first).toBeNull();
+
+    const sameBase = script.plays[2]?.beats[0];
+    expect(sameBase?.runners).toEqual([]);
+    expect(sameBase?.basesAfter.second?.id).toBe(85);
+  });
+
+  it('colors an error blue and sends the scorer home from the base they occupied', () => {
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'single',
+        batterId: 85,
+        batterName: 'Timo Inkinen',
+        runnerFirstId: 85,
+        runnerFirstName: 'Timo Inkinen',
+      }),
+      event({
+        id: 2,
+        eventType: 'error',
+        batterId: 18,
+        batterName: 'Nils Berg',
+        hitType: 'grounder',
+        hitLocationX: 120,
+        hitLocationY: 100,
+        fieldingSequence: 'E5',
+        runnerSecondId: 18,
+        runnersScored: [85],
+        runnersScoredNames: ['Timo Inkinen'],
+        runsScored: 1,
+      }),
+    ]);
+    const ball = script.plays[1]?.beats[0]?.ball;
+    expect(ball?.type).toBe('path');
+    if (ball?.type === 'path') expect(ball.color).toBe('#3b82f6');
+    const runners = script.plays[1]?.beats[0]?.runners ?? [];
+    expect(runners.map((runner) => [runner.id, runner.action]).sort()).toEqual([[18, 'run'], [85, 'score']]);
+    expect(runners.find((runner) => runner.id === 85)?.steps).toBe(3);
+  });
+
+  it('starts the next half with the bases clear after three outs', () => {
+    const out = (id: number, batterId: number) => event({
+      id,
+      eventType: 'strikeout_looking',
+      batterId,
+      batterName: `Batter ${batterId}`,
+      outsRecorded: 1,
+    });
+    const script = buildReplayScript([
+      out(1, 1),
+      out(2, 2),
+      out(3, 3),
+      event({
+        id: 4,
+        eventType: 'single',
+        half: 'bot',
+        batterId: 23,
+        batterName: 'Dee Camp',
+        hitType: 'fly_ball',
+        hitLocationX: 150,
+        hitLocationY: 40,
+        runnerFirstId: 23,
+      }),
+    ]);
+    expect(script.plays[3]?.half).toBe('bot');
+    expect(script.plays[3]?.beats[0]?.basesBefore).toEqual({ first: null, second: null, third: null });
+    expect(script.plays[3]?.beats[0]?.basesAfter.first?.id).toBe(23);
+  });
+
+  it('keeps a pinch runner on the base instead of clearing it', () => {
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'walk',
+        batterId: 10,
+        batterName: 'Old Runner',
+        runnerFirstId: 10,
+        runnerFirstName: 'Old Runner',
+      }),
+      event({
+        id: 2,
+        eventType: 'substitution',
+        eventDetail: JSON.stringify({ kind: 'player_change', outPlayerId: 10, inPlayerId: 20, inName: 'New Runner', outName: 'Old Runner' }),
+        runnerFirstId: null,
+      }),
+    ]);
+    const sub = script.plays[1]?.beats[0];
+    expect(sub?.basesBefore.first?.id).toBe(10);
+    expect(sub?.basesAfter.first?.id).toBe(20);
+    expect(sub?.basesAfter.first?.name).toBe('New Runner');
+    expect(sub?.runners.map((runner) => runner.action).sort()).toEqual(['fade', 'place']);
+  });
+
+  it('keeps a stolen base that happens during an at-bat inside that play', () => {
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'walk',
+        batterId: 8,
+        batterName: 'Rio',
+        runnerFirstId: 8,
+        runnerFirstName: 'Rio',
+      }),
+      event({ id: 2, eventType: 'pitch', eventDetail: 'ball', batterId: 2, batterName: 'Bea' }),
+      event({
+        id: 3,
+        eventType: 'stolen_base',
+        batterId: 8,
+        batterName: 'Rio',
+        eventDetail: 'stolen base: Rio to 2nd',
+        runnerSecondId: 8,
+        runnerSecondName: 'Rio',
+      }),
+      event({ id: 4, eventType: 'pitch', eventDetail: 'strike', batterId: 2, batterName: 'Bea' }),
+      event({
+        id: 5,
+        eventType: 'fly_out',
+        batterId: 2,
+        batterName: 'Bea',
+        hitType: 'fly_ball',
+        hitLocationX: 160,
+        hitLocationY: 50,
+        fieldingSequence: '8',
+        outsRecorded: 1,
+        runnerSecondId: 8,
+      }),
+    ]);
+    expect(script.plays).toHaveLength(2);
+    expect(script.playIdByEventId.get(3)).toBe(script.plays[1]?.id);
+    expect(script.plays[1]?.beats.map((beat) => beat.eventId)).toEqual([2, 3, 4, 5]);
+    expect(script.plays[1]?.beats[1]?.runners[0]).toMatchObject({ id: 8, action: 'run', steps: 1 });
+  });
+});

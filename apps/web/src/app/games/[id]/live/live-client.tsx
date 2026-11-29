@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useGameSocket } from '@/hooks/useGameSocket';
 import { formatPlayByPlay } from '@/lib/format-play';
+import { buildReplayScript } from '@/components/game/game-replay';
+import { GameReplayPanel, type ReplayCursor } from '@/components/game/game-replay-panel';
 import { useApiBase } from '@/lib/api-context';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 import { aggregatePitchingStatsByPitcher, inningsFromOuts, boundsFromEvents, buildPublicLineScores, formatLineScoreCell, computePlayerGameBattingLinesFromEvents, type PlayerGameBattingCounts } from '@lbss/shared';
@@ -270,6 +272,12 @@ export function LiveGameClient({
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<Tab>('plays');
   const [playMode, setPlayMode] = useState<'compact' | 'expanded'>('compact');
+  const [replayOn, setReplayOn] = useState(false);
+  const [replayJump, setReplayJump] = useState<{ eventId: number; nonce: number } | null>(null);
+  const [replayCursor, setReplayCursor] = useState<ReplayCursor | null>(null);
+  const onReplayCursor = useCallback((cursor: ReplayCursor | null) => {
+    setReplayCursor(cursor);
+  }, []);
   const { connected, gameState, gameStatus, updateSeq, isFinal, viewerCount } = useGameSocket(gameId, apiBase);
 
   /** Refetch only when SSR could not provide events; live updates still arrive via socket/polling below. */
@@ -578,6 +586,12 @@ export function LiveGameClient({
     for (const g of groups) g.atBats.reverse();
     return groups.reverse();
   }, [events]);
+
+  const replayScript = useMemo(() => buildReplayScript(events), [events]);
+  const jumpToReplay = (eventId: number | null) => {
+    if (!replayOn || eventId == null) return;
+    setReplayJump({ eventId, nonce: Date.now() + Math.random() });
+  };
 
   // Full batting lines from events (same rules as finalize-game / player_game_batting).
   const liveBattingMap = useMemo((): Record<number, PlayerGameBattingCounts> => {
@@ -1095,7 +1109,7 @@ export function LiveGameClient({
   const derivePitchBreakdown = (ab: AtBat) => {
     const runnerEventsSorted = [...ab.betweenEvents].sort((a, b) => a.eventNumber - b.eventNumber);
     const pitchEventsSorted = [...ab.pitches].sort((a, b) => a.eventNumber - b.eventNumber);
-    const rows: { pitchNo: number; label: string; count: string; runnerNotes: string[] }[] = [];
+    const rows: { pitchNo: number; label: string; count: string; eventId: number | null; runnerNotes: { text: string; eventId: number }[] }[] = [];
     let balls = 0;
     let strikes = 0;
 
@@ -1109,12 +1123,13 @@ export function LiveGameClient({
 
       const runnerNotes = runnerEventsSorted
         .filter(re => re.eventNumber > pitchEvt.eventNumber && (!nextPitch || re.eventNumber < nextPitch.eventNumber))
-        .map(re => formatPlayByPlay(re, fmtPbpCtx).title);
+        .map(re => ({ text: formatPlayByPlay(re, fmtPbpCtx).title, eventId: re.id }));
 
       rows.push({
         pitchNo: i + 1,
         label: pitchLabel(pitchEvt),
         count: `${balls}-${strikes}`,
+        eventId: pitchEvt.id,
         runnerNotes,
       });
     }
@@ -1144,64 +1159,65 @@ export function LiveGameClient({
       'batting_out_of_turn', 'fan_interference', 'thrown_bat', 'out_of_box', 'left_base_path_batter', 'other_out',
     ]);
 
-    const replaceLastRow = (label: string) => {
+    const replaceLastRow = (label: string, eventId: number) => {
       if (rows.length === 0) return;
       const last = rows[rows.length - 1];
-      rows[rows.length - 1] = { ...last, label };
+      rows[rows.length - 1] = { ...last, label, eventId };
     };
 
-    const appendRow = (pitchNo: number, label: string) => {
+    const appendRow = (pitchNo: number, label: string, eventId: number | null) => {
       rows.push({
         pitchNo,
         label,
         count: `${balls}-${strikes}`,
+        eventId,
         runnerNotes: [],
       });
     };
 
     if (walkLike.has(resultType)) {
       if (n === 0) {
-        appendRow(1, title);
+        appendRow(1, title, r.id);
       } else {
         const last = pitchEventsSorted[n - 1];
         const d = String(last.eventDetail || '').toLowerCase();
         const allBalls = pitchEventsSorted.every(p => String(p.eventDetail || '').toLowerCase() === 'ball');
         if (d === 'ball') {
           if (n === 3 && allBalls) {
-            appendRow(4, title);
+            appendRow(4, title, r.id);
           } else {
-            replaceLastRow(title);
+            replaceLastRow(title, r.id);
           }
         } else {
-          appendRow(n + 1, title);
+          appendRow(n + 1, title, r.id);
         }
       }
     } else if (strikeoutLike.has(resultType)) {
       if (n === 0) {
-        appendRow(1, title);
+        appendRow(1, title, r.id);
       } else {
         const last = pitchEventsSorted[n - 1];
         const d = String(last.eventDetail || '').toLowerCase();
         if (d === 'foul' || d === 'ball') {
-          appendRow(n + 1, title);
+          appendRow(n + 1, title, r.id);
         } else {
-          replaceLastRow(title);
+          replaceLastRow(title, r.id);
         }
       }
     } else if (hitLike.has(resultType) || inPlayOutLike.has(resultType) || resultType === 'error') {
       if (n === 0) {
-        appendRow(1, title);
+        appendRow(1, title, r.id);
       } else {
         const last = pitchEventsSorted[n - 1];
         const d = String(last.eventDetail || '').toLowerCase();
         if (d === 'in_play' || d === 'swinging_strike' || d === 'strike' || d === 'called_strike') {
-          replaceLastRow(title);
+          replaceLastRow(title, r.id);
         } else {
-          appendRow(n + 1, title);
+          appendRow(n + 1, title, r.id);
         }
       }
     } else {
-      appendRow(Math.max(1, n + 1), title);
+      appendRow(Math.max(1, n + 1), title, r.id);
     }
 
     return { rows, finalCount: `${balls}-${strikes}` };
@@ -1569,6 +1585,19 @@ export function LiveGameClient({
               >
                 Pitch by pitch
               </button>
+              <button
+                type="button"
+                aria-pressed={replayOn}
+                onClick={() => {
+                  setReplayOn((open) => {
+                    if (open) setReplayJump(null);
+                    return !open;
+                  });
+                }}
+                className={replayOn ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
+              >
+                Replay
+              </button>
             </div>
           )}
         </div>
@@ -1578,6 +1607,14 @@ export function LiveGameClient({
           {/* PLAY-BY-PLAY */}
           {tab === 'plays' && (
             <div>
+              {replayOn && (
+                <GameReplayPanel
+                  plays={replayScript.plays}
+                  jumpEventId={replayJump?.eventId ?? null}
+                  jumpNonce={replayJump?.nonce ?? 0}
+                  onActiveChange={onReplayCursor}
+                />
+              )}
               {loading ? (
                 <p className="text-sm text-text-muted">Loading plays.</p>
               ) : groupedAtBats.length === 0 ? (
@@ -1655,9 +1692,30 @@ export function LiveGameClient({
                                 : stateEvt
                                   ? formatPlayByPlay(stateEvt, fmtPbpCtx).title
                                   : `${ab.batterName} play`;
+                            const anchorId = result?.id ?? ab.betweenEvents[0]?.id ?? ab.pitches[0]?.id ?? null;
+                            const replayPlayId = anchorId != null ? replayScript.playIdByEventId.get(anchorId) ?? null : null;
+                            const replayStartId = replayPlayId
+                              ? (replayScript.plays.find((play) => play.id === replayPlayId)?.eventIds[0] ?? anchorId)
+                              : anchorId;
+                            const isCurrentPlay = Boolean(replayOn && replayPlayId && replayCursor?.playId === replayPlayId);
 
                             return (
-                              <div key={`ab-${abIdx}`} className="border-b border-border-light py-2">
+                              <div
+                                key={`ab-${abIdx}`}
+                                data-replay-play={replayPlayId ?? undefined}
+                                data-replay-event={replayStartId ?? undefined}
+                                role={replayOn ? 'button' : undefined}
+                                tabIndex={replayOn ? 0 : undefined}
+                                aria-current={isCurrentPlay ? 'true' : undefined}
+                                onClick={replayOn ? () => jumpToReplay(replayStartId) : undefined}
+                                onKeyDown={replayOn ? (event) => {
+                                  if (event.key === 'Enter' || event.key === ' ') {
+                                    event.preventDefault();
+                                    jumpToReplay(replayStartId);
+                                  }
+                                } : undefined}
+                                className={`border-b border-border-light py-2 ${replayOn ? 'cursor-pointer hover:bg-surface-alt' : ''} ${isCurrentPlay ? 'border-l-2 border-l-text bg-surface-alt pl-2' : ''}`}
+                              >
                                 <div className="flex items-baseline justify-between gap-4">
                                   <div className={`min-w-0 text-sm leading-snug ${scoring ? 'font-semibold text-text' : isSystemRow ? 'italic text-text-muted' : 'text-text'}`}>
                                     {title}
@@ -1675,17 +1733,39 @@ export function LiveGameClient({
                                 )}
                                 {pitchBreakdown.rows.length > 1 && playMode === 'expanded' && (
                                   <div className="mt-1.5 space-y-1">
-                                    {pitchBreakdown.rows.map((row, ri) => (
-                                      <div key={`${cardKey}-pitch-${ri}`} className="text-xs text-text-muted">
+                                    {pitchBreakdown.rows.map((row, ri) => {
+                                      const rowCurrent = Boolean(replayOn && row.eventId != null && replayCursor?.eventId === row.eventId);
+                                      return (
+                                      <div
+                                        key={`${cardKey}-pitch-${ri}`}
+                                        data-replay-event={row.eventId ?? undefined}
+                                        className={`text-xs ${rowCurrent ? 'font-medium text-text' : 'text-text-muted'} ${replayOn ? 'cursor-pointer' : ''}`}
+                                        onClick={replayOn && row.eventId != null ? (event) => {
+                                          event.stopPropagation();
+                                          jumpToReplay(row.eventId);
+                                        } : undefined}
+                                      >
                                         <span className="tabular-nums text-text-faint">{row.pitchNo}.</span>{' '}
                                         <span>{row.label}</span>
-                                        {row.runnerNotes.map((note, ni) => (
-                                          <div key={`${cardKey}-pitch-${ri}-runner-${ni}`} className="ml-4 text-text-faint">
-                                            {note}
+                                        {row.runnerNotes.map((note, ni) => {
+                                          const noteCurrent = Boolean(replayOn && replayCursor?.eventId === note.eventId);
+                                          return (
+                                          <div
+                                            key={`${cardKey}-pitch-${ri}-runner-${ni}`}
+                                            data-replay-event={note.eventId}
+                                            className={`ml-4 ${noteCurrent ? 'font-medium text-text' : 'text-text-faint'} ${replayOn ? 'cursor-pointer' : ''}`}
+                                            onClick={replayOn ? (event) => {
+                                              event.stopPropagation();
+                                              jumpToReplay(note.eventId);
+                                            } : undefined}
+                                          >
+                                            {note.text}
                                           </div>
-                                        ))}
+                                          );
+                                        })}
                                       </div>
-                                    ))}
+                                      );
+                                    })}
                                   </div>
                                 )}
                                 {playMode === 'compact' && runnerSummary && (
@@ -1695,8 +1775,17 @@ export function LiveGameClient({
                                   <div className="mt-1 space-y-0.5">
                                     {ab.betweenEvents.map((re, rei) => {
                                       const reFormatted = formatPlayByPlay(re, fmtPbpCtx);
+                                      const noteCurrent = Boolean(replayOn && replayCursor?.eventId === re.id);
                                       return (
-                                        <div key={`re-${rei}`} className="text-xs text-text-muted">
+                                        <div
+                                          key={`re-${rei}`}
+                                          data-replay-event={re.id}
+                                          className={`text-xs ${noteCurrent ? 'font-medium text-text' : 'text-text-muted'} ${replayOn ? 'cursor-pointer' : ''}`}
+                                          onClick={replayOn ? (event) => {
+                                            event.stopPropagation();
+                                            jumpToReplay(re.id);
+                                          } : undefined}
+                                        >
                                           {reFormatted.title}
                                           {re.runsScored > 0 && <span> ({re.runsScored} run{re.runsScored > 1 ? 's' : ''})</span>}
                                           {re.outsRecorded > 0 && <span> ({re.outsRecorded} out{re.outsRecorded > 1 ? 's' : ''})</span>}

@@ -1,0 +1,597 @@
+import { applyEvent, initialGameState, isRunnerOnlyEvent, type GameEvent } from '@lbss/shared';
+import { formatPlayByPlay, type PlayInput } from '@/lib/format-play';
+import { FIELD_LANDMARKS, FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
+import {
+  buildTrajectory3D,
+  fieldToWorld,
+  resultColor,
+  sprayResult,
+  type WorldPoint,
+} from '@/components/stats/spray-chart-geometry';
+
+export interface ReplaySource {
+  id: number;
+  eventNumber: number;
+  eventType: string;
+  inning: number;
+  half: string;
+  batterId: number | null;
+  batterName: string | null;
+  pitcherName?: string | null;
+  eventDetail: string | null;
+  fieldingSequence: string | null;
+  rbi?: number;
+  runsScored: number;
+  outsRecorded: number;
+  runnerFirstId: number | null;
+  runnerSecondId: number | null;
+  runnerThirdId: number | null;
+  runnerFirstName?: string | null;
+  runnerSecondName?: string | null;
+  runnerThirdName?: string | null;
+  runnersScored: number[];
+  runnersScoredNames?: string[];
+  balls?: number;
+  strikes?: number;
+  hitType?: string | null;
+  hitLocationX?: number | string | null;
+  hitLocationY?: number | string | null;
+  isDeleted?: boolean;
+}
+
+export type BallCue =
+  | { type: 'hidden' }
+  | { type: 'pitch'; points: WorldPoint[] }
+  | { type: 'path'; points: WorldPoint[]; color: string; marker: boolean; landing: WorldPoint | null };
+
+export interface Occupant {
+  id: number;
+  name: string;
+}
+
+export interface Bases {
+  first: Occupant | null;
+  second: Occupant | null;
+  third: Occupant | null;
+}
+
+export interface RunnerCue {
+  id: number;
+  name: string;
+  action: 'run' | 'score' | 'fade' | 'place';
+  points: WorldPoint[];
+  steps: number;
+}
+
+export interface ReplayBeat {
+  eventId: number;
+  caption: string;
+  /** Seconds of motion. Progress is 1 once this elapses; `duration` adds a short hold. */
+  motion: number;
+  duration: number;
+  ball: BallCue;
+  runners: RunnerCue[];
+  basesBefore: Bases;
+  basesAfter: Bases;
+}
+
+export interface ReplayPlay {
+  id: string;
+  inning: number;
+  half: 'top' | 'bot';
+  title: string;
+  eventIds: number[];
+  beats: ReplayBeat[];
+}
+
+export interface ReplayScript {
+  plays: ReplayPlay[];
+  playIdByEventId: Map<number, string>;
+}
+
+const CONTACT = new Set([
+  'single', 'bunt_single', 'double', 'ground_rule_double', 'triple', 'home_run', 'inside_park_hr',
+  'ground_out', 'fly_out', 'line_out', 'pop_out', 'foul_out', 'bunt_out', 'infield_fly',
+  'sacrifice_fly', 'sacrifice_bunt', 'fielders_choice', 'double_play', 'triple_play',
+  'error', 'sac_bunt_error', 'sac_fly_error',
+  'hit_by_batted_ball', 'fan_interference',
+]);
+
+const STRIKEOUTS = new Set([
+  'strikeout', 'strikeout_swinging', 'strikeout_looking',
+  'caught_foul_tip', 'bunt_foul', 'dropped_third_strike_out',
+]);
+
+const EMPTY: Bases = { first: null, second: null, third: null };
+
+type Bag = 'first' | 'second' | 'third';
+type Stand = 'home' | Bag;
+
+/** Straight delivery from the rubber to the plate. No sideways break — pitch location is not recorded. */
+export function pitchDelivery(): WorldPoint[] {
+  const points: WorldPoint[] = [];
+  const startY = FIELD_LANDMARKS.rubber.y;
+  const endY = 176;
+  const samples = 28;
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    const y = startY + (endY - startY) * t;
+    const height = i === 0 || i === samples ? 0.02 : Math.sin(Math.PI * t) * 0.26;
+    points.push(fieldToWorld(150, y, height));
+  }
+  return points;
+}
+
+const PITCH_POINTS = pitchDelivery();
+
+export function firstFielder(sequence: string | null | undefined): number | null {
+  if (!sequence) return null;
+  const match = sequence.match(/[1-9]/);
+  if (!match) return null;
+  return Number(match[0]);
+}
+
+export function buildReplayScript(events: ReplaySource[]): ReplayScript {
+  const ordered = events
+    .filter((event) => !event.isDeleted && event.eventType)
+    .slice()
+    .sort((a, b) => a.eventNumber - b.eventNumber || a.id - b.id);
+
+  const names = new Map<number, string>();
+  let state = initialGameState();
+  const plays: ReplayPlay[] = [];
+  const playIdByEventId = new Map<number, string>();
+  let open: { events: ReplaySource[]; beats: ReplayBeat[]; inning: number; half: string } | null = null;
+
+  const closeOpen = () => {
+    if (!open || open.events.length === 0) {
+      open = null;
+      return;
+    }
+    const anchor = [...open.events].reverse().find((event) => event.eventType !== 'pitch') ?? open.events[0]!;
+    const pitchesOnly = open.events.every((event) => event.eventType === 'pitch');
+    const title = pitchesOnly
+      ? `${nameOf(open.events[0]?.batterName) || 'Batter'} at bat`
+      : formatPlayByPlay(toPlayInput(anchor)).title;
+    const id = `play-${open.events[0]!.id}`;
+    plays.push({
+      id,
+      inning: open.inning,
+      half: normalizeHalf(open.half),
+      title,
+      eventIds: open.events.map((event) => event.id),
+      beats: open.beats,
+    });
+    for (const event of open.events) playIdByEventId.set(event.id, id);
+    open = null;
+  };
+
+  const pushSolo = (event: ReplaySource, beat: ReplayBeat) => {
+    const id = `play-${event.id}`;
+    plays.push({
+      id,
+      inning: event.inning,
+      half: normalizeHalf(event.half),
+      title: beat.caption,
+      eventIds: [event.id],
+      beats: [beat],
+    });
+    playIdByEventId.set(event.id, id);
+  };
+
+  for (const event of ordered) {
+    rememberNames(event, names);
+    if (event.eventType === 'end_half_inning') {
+      closeOpen();
+      state = applyEvent(state, asEngineEvent(event));
+      continue;
+    }
+    if (open && (open.inning !== event.inning || normalizeHalf(open.half) !== normalizeHalf(event.half))) {
+      closeOpen();
+    }
+
+    const before = basesFromIds(state.bases, names);
+    const halfBefore = state.half;
+    const inningBefore = state.inning;
+    state = applyEvent(state, asEngineEvent(event));
+    const halfEnded = state.half !== halfBefore || state.inning !== inningBefore;
+
+    if (event.eventType === 'pitch') {
+      if (!open) open = { events: [], beats: [], inning: event.inning, half: event.half };
+      open.events.push(event);
+      open.beats.push(makeBeat(event.id, pitchCaption(event.eventDetail), { type: 'pitch', points: PITCH_POINTS }, [], before, before, null));
+      continue;
+    }
+
+    if (event.eventType === 'substitution' || event.eventType === 'adjust_score' || event.eventType === 'place_runner_second') {
+      closeOpen();
+      const after = basesFromIds(state.bases, names);
+      const runners = event.eventType === 'adjust_score'
+        ? []
+        : diffRunners(before, after, [], null, names, false);
+      pushSolo(event, makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null));
+      continue;
+    }
+
+    if (isRunnerOnlyEvent(event.eventType)) {
+      const snapshot = snapshotBases(event, names);
+      const runners = diffRunners(before, snapshot, event.runnersScored ?? [], null, names, halfEnded);
+      const beat = makeBeat(
+        event.id,
+        formatPlayByPlay(toPlayInput(event)).title,
+        { type: 'hidden' },
+        runners,
+        before,
+        halfEnded ? EMPTY : snapshot,
+        null,
+      );
+      if (open) {
+        open.events.push(event);
+        open.beats.push(beat);
+      } else {
+        pushSolo(event, beat);
+      }
+      continue;
+    }
+
+    if (!open) open = { events: [], beats: [], inning: event.inning, half: event.half };
+    const hadPitches = open.events.some((item) => item.eventType === 'pitch');
+    open.events.push(event);
+    open.beats.push(resultBeat(event, before, halfEnded, names, hadPitches));
+    closeOpen();
+  }
+  closeOpen();
+
+  return { plays, playIdByEventId };
+}
+
+function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, names: Map<number, string>, hadPitches: boolean): ReplayBeat {
+  const title = formatPlayByPlay(toPlayInput(event)).title;
+  const snapshot = snapshotBases(event, names);
+  const runners = diffRunners(before, snapshot, event.runnersScored ?? [], event.batterId, names, halfEnded);
+  const basesAfter = halfEnded ? EMPTY : snapshot;
+  let ball: BallCue = { type: 'hidden' };
+  const x = finite(event.hitLocationX);
+  const y = finite(event.hitLocationY);
+
+  if (CONTACT.has(event.eventType) && x != null && y != null) {
+    ball = ballTo(x, y, event.hitType ?? null, true, event.eventType);
+  } else if (CONTACT.has(event.eventType)) {
+    const fielder = firstFielder(event.fieldingSequence);
+    const spot = fielder != null ? FIELDER_SPOTS[fielder] : undefined;
+    if (spot) ball = ballTo(spot.x, spot.y, event.hitType ?? null, false, event.eventType);
+  } else if (!hadPitches && event.eventType === 'hit_by_pitch') {
+    ball = { type: 'pitch', points: PITCH_POINTS };
+  } else if (!hadPitches && STRIKEOUTS.has(event.eventType) && !isAutomaticOut(event.eventDetail)) {
+    ball = { type: 'pitch', points: PITCH_POINTS };
+  }
+
+  return makeBeat(event.id, title, ball, runners, before, basesAfter, event.hitType ?? null);
+}
+
+function ballTo(x: number, y: number, hitType: string | null, marker: boolean, eventType: string): BallCue {
+  const color = resultColor(sprayResult(eventType));
+  const trajectory = buildTrajectory3D({ hitLocationX: x, hitLocationY: y, hitType });
+  if (trajectory) {
+    const landing = trajectory.points[trajectory.points.length - 1] ?? fieldToWorld(x, y, 0);
+    return { type: 'path', points: trajectory.points, color, marker, landing: marker ? landing : null };
+  }
+  const points: WorldPoint[] = [];
+  const samples = 24;
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    points.push(fieldToWorld(
+      FIELD_LANDMARKS.home.x + (x - FIELD_LANDMARKS.home.x) * t,
+      FIELD_LANDMARKS.home.y + (y - FIELD_LANDMARKS.home.y) * t,
+      0.03,
+    ));
+  }
+  const landing = fieldToWorld(x, y, 0);
+  points[points.length - 1] = landing;
+  return { type: 'path', points, color, marker, landing: marker ? landing : null };
+}
+
+function makeBeat(
+  eventId: number,
+  caption: string,
+  ball: BallCue,
+  runners: RunnerCue[],
+  basesBefore: Bases,
+  basesAfter: Bases,
+  hitType: string | null,
+): ReplayBeat {
+  const ballSeconds = ball.type === 'pitch' ? 0.72 : ball.type === 'path' ? flightSeconds(hitType) : 0;
+  let runnerSeconds = 0;
+  for (const runner of runners) {
+    const seconds = runner.action === 'run' || runner.action === 'score'
+      ? Math.max(0.9, runner.steps * 0.82)
+      : 0.85;
+    runnerSeconds = Math.max(runnerSeconds, seconds);
+  }
+  let motion = Math.max(ballSeconds, runnerSeconds);
+  if (motion < 0.7) motion = ball.type === 'hidden' && runners.length === 0 ? 1.5 : 0.8;
+  return {
+    eventId,
+    caption,
+    motion,
+    duration: motion + 0.36,
+    ball,
+    runners,
+    basesBefore,
+    basesAfter,
+  };
+}
+
+function flightSeconds(hitType: string | null): number {
+  if (hitType === 'fly_ball') return 1.55;
+  if (hitType === 'pop_up') return 1.5;
+  if (hitType === 'line_drive') return 1.05;
+  if (hitType === 'grounder') return 0.95;
+  return 1.05;
+}
+
+function diffRunners(
+  before: Bases,
+  after: Bases,
+  scored: number[],
+  batterId: number | null,
+  names: Map<number, string>,
+  halfEnded: boolean,
+): RunnerCue[] {
+  const cues: RunnerCue[] = [];
+  const seen = new Set<number>();
+  for (const bag of ['first', 'second', 'third'] as const) {
+    const occupant = before[bag];
+    if (!occupant) continue;
+    seen.add(occupant.id);
+    const dest = bagOf(after, occupant.id);
+    if (scored.includes(occupant.id)) {
+      cues.push(moveCue(occupant, bag, 'home', 'score'));
+      continue;
+    }
+    if (dest && dest !== bag) {
+      cues.push(moveCue(occupant, bag, dest, 'run'));
+      continue;
+    }
+    if (!dest || halfEnded) {
+      cues.push(stillCue(occupant, bag, 'fade'));
+    }
+  }
+  if (batterId != null && !seen.has(batterId)) {
+    const dest = bagOf(after, batterId);
+    const occupant = { id: batterId, name: names.get(batterId) || nameOf(null) || 'Batter' };
+    if (scored.includes(batterId)) cues.push(moveCue(occupant, 'home', 'home', 'score'));
+    else if (dest) cues.push(moveCue(occupant, 'home', dest, 'run'));
+  }
+  for (const bag of ['first', 'second', 'third'] as const) {
+    const occupant = after[bag];
+    if (!occupant || seen.has(occupant.id) || occupant.id === batterId) continue;
+    if (cues.some((cue) => cue.id === occupant.id)) continue;
+    cues.push(stillCue(occupant, bag, 'place'));
+  }
+  return cues;
+}
+
+function moveCue(occupant: Occupant, from: Stand, to: Stand, action: 'run' | 'score'): RunnerCue {
+  const routed = routePoints(from, to, action === 'score');
+  return { id: occupant.id, name: occupant.name, action, points: routed.points, steps: routed.steps };
+}
+
+function stillCue(occupant: Occupant, bag: Bag, action: 'fade' | 'place'): RunnerCue {
+  const spot = standPoint(bag);
+  const point = fieldToWorld(spot.x, spot.y, 0);
+  return { id: occupant.id, name: occupant.name, action, points: [point], steps: 1 };
+}
+
+function routePoints(from: Stand, to: Stand, score: boolean): { points: WorldPoint[]; steps: number } {
+  let keys: Stand[];
+  if (score && from === 'home') {
+    keys = ['home', 'first', 'second', 'third', 'home'];
+  } else if (score) {
+    const order: Bag[] = ['first', 'second', 'third'];
+    const start = Math.max(0, order.indexOf(from as Bag));
+    keys = [...order.slice(start), 'home'];
+  } else {
+    const order: Stand[] = ['home', 'first', 'second', 'third'];
+    const a = order.indexOf(from);
+    const b = order.indexOf(to);
+    keys = a <= b ? order.slice(a, b + 1) : [from, to];
+  }
+  const stops = keys.map((key, index) => {
+    if (score && index === keys.length - 1) return { x: 150, y: 184 };
+    return standPoint(key);
+  });
+  return { points: resample(stops), steps: Math.max(1, keys.length - 1) };
+}
+
+export function standingPoint(base: Bag): WorldPoint {
+  const spot = standPoint(base);
+  return fieldToWorld(spot.x, spot.y, 0);
+}
+
+function standPoint(base: Stand): { x: number; y: number } {
+  if (base === 'home') return { x: 158, y: 186 };
+  const spot = FIELD_LANDMARKS[base];
+  const dx = 150 - spot.x;
+  const dy = 130 - spot.y;
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: spot.x + (dx / len) * 7, y: spot.y + (dy / len) * 7 };
+}
+
+function resample(stops: { x: number; y: number }[]): WorldPoint[] {
+  if (stops.length === 0) return [];
+  const dense: { x: number; y: number }[] = [];
+  for (let index = 0; index < stops.length - 1; index++) {
+    const a = stops[index]!;
+    const b = stops[index + 1]!;
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    const steps = Math.max(2, Math.round(dist / 4));
+    for (let step = 0; step < steps; step++) {
+      const t = step / steps;
+      dense.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  }
+  dense.push(stops[stops.length - 1]!);
+  return dense.map((point) => fieldToWorld(point.x, point.y, 0));
+}
+
+function bagOf(bases: Bases, id: number): Bag | null {
+  if (bases.first?.id === id) return 'first';
+  if (bases.second?.id === id) return 'second';
+  if (bases.third?.id === id) return 'third';
+  return null;
+}
+
+function snapshotBases(event: ReplaySource, names: Map<number, string>): Bases {
+  return {
+    first: occupant(event.runnerFirstId, names),
+    second: occupant(event.runnerSecondId, names),
+    third: occupant(event.runnerThirdId, names),
+  };
+}
+
+function basesFromIds(
+  bases: { first: number | null; second: number | null; third: number | null },
+  names: Map<number, string>,
+): Bases {
+  return {
+    first: occupant(bases.first, names),
+    second: occupant(bases.second, names),
+    third: occupant(bases.third, names),
+  };
+}
+
+function occupant(id: number | null | undefined, names: Map<number, string>): Occupant | null {
+  if (id == null) return null;
+  return { id, name: names.get(id) || 'Runner' };
+}
+
+function rememberNames(event: ReplaySource, names: Map<number, string>) {
+  remember(names, event.batterId, event.batterName);
+  remember(names, event.runnerFirstId, event.runnerFirstName);
+  remember(names, event.runnerSecondId, event.runnerSecondName);
+  remember(names, event.runnerThirdId, event.runnerThirdName);
+  const scored = event.runnersScored ?? [];
+  const scoredNames = event.runnersScoredNames ?? [];
+  for (let i = 0; i < scored.length; i++) remember(names, scored[i], scoredNames[i]);
+  if (event.eventType !== 'substitution' || !event.eventDetail) return;
+  try {
+    const detail = JSON.parse(event.eventDetail) as { inPlayerId?: number; inName?: string; outPlayerId?: number; outName?: string };
+    remember(names, detail.inPlayerId, detail.inName);
+    remember(names, detail.outPlayerId, detail.outName);
+  } catch {
+    // A substitution with a bad payload still keeps the runners already on base.
+  }
+}
+
+function remember(names: Map<number, string>, id: number | null | undefined, name: string | null | undefined) {
+  if (id == null || !name?.trim()) return;
+  names.set(id, name.trim());
+}
+
+function nameOf(name: string | null | undefined): string {
+  return name?.trim() || '';
+}
+
+function finite(value: number | string | null | undefined): number | null {
+  if (value == null || value === '') return null;
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function isAutomaticOut(detail: string | null): boolean {
+  return (detail || '').toLowerCase() === 'automatic_out_empty_slot';
+}
+
+export function pitchCaption(detail: string | null | undefined): string {
+  const value = (detail || '').toLowerCase();
+  if (value === 'ball') return 'Ball';
+  if (value === 'foul') return 'Foul';
+  if (value === 'called_strike') return 'Called strike';
+  if (value === 'swinging_strike') return 'Swinging strike';
+  if (value === 'strike') return 'Strike';
+  if (value === 'in_play') return 'In play';
+  if (!value) return 'Pitch';
+  return value.replace(/_/g, ' ');
+}
+
+function normalizeHalf(half: string): 'top' | 'bot' {
+  const value = half.trim().toLowerCase();
+  return value === 'bot' || value === 'bottom' ? 'bot' : 'top';
+}
+
+function toPlayInput(event: ReplaySource): PlayInput {
+  return {
+    eventType: event.eventType,
+    batterName: event.batterName,
+    pitcherName: event.pitcherName ?? null,
+    fieldingSequence: event.fieldingSequence,
+    rbi: event.rbi ?? 0,
+    runsScored: event.runsScored ?? 0,
+    outsRecorded: event.outsRecorded ?? 0,
+    runnersScoredNames: event.runnersScoredNames ?? [],
+    runnerFirstName: event.runnerFirstName ?? null,
+    runnerSecondName: event.runnerSecondName ?? null,
+    runnerThirdName: event.runnerThirdName ?? null,
+    runnerFirstId: event.runnerFirstId,
+    runnerSecondId: event.runnerSecondId,
+    runnerThirdId: event.runnerThirdId,
+    eventDetail: event.eventDetail,
+    balls: event.balls,
+    strikes: event.strikes,
+    half: normalizeHalf(event.half),
+  };
+}
+
+function asEngineEvent(event: ReplaySource): GameEvent {
+  return {
+    id: event.id,
+    gameId: 0,
+    eventNumber: event.eventNumber,
+    inning: event.inning,
+    half: normalizeHalf(event.half),
+    batterId: event.batterId,
+    pitcherId: null,
+    eventType: event.eventType as GameEvent['eventType'],
+    eventDetail: event.eventDetail,
+    rbi: event.rbi ?? 0,
+    runsScored: event.runsScored ?? 0,
+    outsRecorded: event.outsRecorded ?? 0,
+    errorsOnPlay: 0,
+    balls: event.balls ?? 0,
+    strikes: event.strikes ?? 0,
+    runnerFirstId: event.runnerFirstId,
+    runnerSecondId: event.runnerSecondId,
+    runnerThirdId: event.runnerThirdId,
+    runnersScored: event.runnersScored ?? [],
+    isDeleted: false,
+    createdAt: '',
+    createdBy: null,
+  };
+}
+
+export function samplePath(points: WorldPoint[], t: number): WorldPoint {
+  if (points.length === 0) return { x: 0, y: 0, z: 0 };
+  if (points.length === 1 || t <= 0) return points[0]!;
+  if (t >= 1) return points[points.length - 1]!;
+  const scaled = t * (points.length - 1);
+  const index = Math.min(points.length - 2, Math.floor(scaled));
+  const span = scaled - index;
+  const a = points[index]!;
+  const b = points[index + 1]!;
+  return {
+    x: a.x + (b.x - a.x) * span,
+    y: a.y + (b.y - a.y) * span,
+    z: a.z + (b.z - a.z) * span,
+  };
+}
+
+export function ordinalInning(inning: number): string {
+  if (inning % 100 >= 11 && inning % 100 <= 13) return `${inning}th`;
+  const suffix = inning % 10 === 1 ? 'st' : inning % 10 === 2 ? 'nd' : inning % 10 === 3 ? 'rd' : 'th';
+  return `${inning}${suffix}`;
+}
+
+export function halfLabel(half: string, inning: number): string {
+  return `${half === 'bot' ? 'Bottom' : 'Top'} ${ordinalInning(inning)}`;
+}
