@@ -342,7 +342,7 @@ export function SeasonsPage() {
                   <p className="mt-1.5 text-xs text-text-muted">
                     This is the children’s league for the year. It shows under Junioriem, and its stats stay off
                     the adult all-time totals. Leave the adult season active. After saving, open Age groups and add
-                    U12, U15, and so on. Tick each group’s clubs in Season setup, and put each game in an age group.
+                    U12, U15, and so on, then put each game in an age group.
                     The lineup has no fielder or batting-order limit. End an inning from the scorer when you want to;
                     that records no out.
                   </p>

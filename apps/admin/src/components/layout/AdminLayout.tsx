@@ -2,12 +2,13 @@ import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { useAdminSeason, type AdminSeasonRow } from '@/context/AdminSeasonContext';
+import { showSeasonSetup } from '@/lib/features';
 
 const sidebarItems = [
   { label: 'Dashboard', href: '/' },
   { label: 'Seasons', href: '/seasons' },
   { label: 'Leagues', href: '/leagues' },
-  { label: 'Season setup', href: '/season-setup' },
+  ...(showSeasonSetup ? [{ label: 'Season setup', href: '/season-setup' }] : []),
   { label: 'Teams', href: '/teams' },
   { label: 'Players', href: '/players' },
   { label: 'Games', href: '/games' },

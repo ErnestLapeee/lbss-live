@@ -87,14 +87,14 @@ async function assertGameTeamsInLeague(
     return {
       ok: false,
       message:
-        'Home team is not registered in this league. Add the club under Season setup for this league, then try again.',
+        'Home team is not registered in this league. Add the club to this league, then try again.',
     };
   }
   if (!allowed.has(awayTeamId)) {
     return {
       ok: false,
       message:
-        'Away team is not registered in this league. Add the club under Season setup for this league, then try again.',
+        'Away team is not registered in this league. Add the club to this league, then try again.',
     };
   }
   return { ok: true };

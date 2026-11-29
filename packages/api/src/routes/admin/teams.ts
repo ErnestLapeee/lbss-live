@@ -571,7 +571,7 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
       if (inLeague) {
         return reply.status(409).send({
           message:
-            'This club is still registered in one or more leagues. To stop it competing in the current season only, open Season setup, uncheck it for that league, and click Save team membership. That removes the league link without hiding the club in other years.',
+            'This club is still registered in one or more leagues. Remove it from those leagues before deactivating the organization.',
         });
       }
 
@@ -583,7 +583,7 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
       if (onRoster) {
         return reply.status(409).send({
           message:
-            'This club still has roster rows in player history. Remove players from rosters (or transfer them) before deactivating the organization, or use Season setup to remove the club from a league for one season only.',
+            'This club still has roster rows in player history. Remove players from rosters (or transfer them) before deactivating the organization.',
         });
       }
 

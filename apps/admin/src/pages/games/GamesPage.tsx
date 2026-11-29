@@ -550,8 +550,8 @@ export function GamesPage() {
               {form.leagueId && formLeagueTeams.length === 0 && (
                 <p className="text-xs text-amber-800 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
                   {ageGroups
-                    ? 'This age group has no teams yet. Add clubs under Season setup, then pick home and away here.'
-                    : 'This league has no teams yet. Add clubs under Season setup, then pick home and away here.'}
+                    ? 'This age group has no teams yet. Add clubs under Teams, then pick home and away here.'
+                    : 'This league has no teams yet. Add clubs under Teams, then pick home and away here.'}
                 </p>
               )}
               <div>

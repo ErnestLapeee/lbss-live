@@ -286,7 +286,7 @@ export function TeamsPage() {
   const handleDeleteTeam = async (teamId: number) => {
     if (
       !confirm(
-        'Deactivate this club for the whole organization? This is blocked while the team is in a league, has roster rows, or appears on games. To drop it from the current season only, use Season setup instead.',
+        'Deactivate this club for the whole organization? This is blocked while the team is in a league, has roster rows, or appears on games.',
       )
     ) {
       return;
