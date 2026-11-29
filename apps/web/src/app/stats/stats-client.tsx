@@ -620,8 +620,13 @@ export function StatsClient({
     (tab === 'batting' && battingCategory === 'hittype') ||
     (tab === 'pitching' && pitchingCategory === 'hittype') ||
     (tab === 'fielding' && ageGroupLeaders.length > 0);
-  const leaderBlocks = (ageGroupLeaders.length > 0
-    ? ageGroupLeaders.map((group) => ({
+  const selectedAgeGroupId = activeLeagueId ?? ageGroups[0]?.id ?? null;
+  const leadersForSelectedGroup =
+    selectedAgeGroupId == null
+      ? ageGroupLeaders
+      : ageGroupLeaders.filter((group) => group.id === selectedAgeGroupId);
+  const leaderBlocks = (leadersForSelectedGroup.length > 0
+    ? leadersForSelectedGroup.map((group) => ({
         key: String(group.id),
         title: `${tab === 'batting' ? 'Batting' : 'Pitching'} Leaders — ${group.name}`,
         leaders: tab === 'batting' ? group.batting : group.pitching,
