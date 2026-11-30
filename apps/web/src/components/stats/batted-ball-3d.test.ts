@@ -27,6 +27,7 @@ function draw(hitType: 'fly_ball' | 'line_drive' | 'grounder' | 'pop_up', eventT
       hitType,
       hitHardness: hitType === 'grounder' ? 'soft' : 'hard',
       showMarker: true,
+      hitIndex: 4,
     },
     trackGeometry,
     colorMaterial,
@@ -44,9 +45,11 @@ describe('batted ball meshes', () => {
     const line = draw('line_drive', 'single');
     const ground = draw('grounder', 'ground_out');
     const tubes = (group: THREE.Group) => group.children.filter((child) => child instanceof THREE.Mesh && child.geometry.type === 'TubeGeometry');
-    expect(tubes(fly.parent)).toHaveLength(2);
-    expect(tubes(pop.parent)).toHaveLength(2);
-    expect(tubes(line.parent)).toHaveLength(2);
+    expect(tubes(fly.parent)).toHaveLength(3);
+    expect(tubes(pop.parent)).toHaveLength(3);
+    expect(tubes(line.parent)).toHaveLength(3);
+    const grab = tubes(fly.parent).find((mesh) => mesh.material instanceof THREE.MeshBasicMaterial && mesh.material.opacity === 0);
+    expect(grab?.userData.hitIndex).toBe(4);
     expect(tubes(ground.parent)).toHaveLength(0);
     expect(ground.parent.children.some((child) => child instanceof THREE.Mesh && child.geometry.type === 'BufferGeometry')).toBe(true);
 

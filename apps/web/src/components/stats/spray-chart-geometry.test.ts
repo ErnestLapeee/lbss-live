@@ -7,6 +7,8 @@ import {
   markerShape,
   maxLift,
   maxWorldHeight,
+  sprayHitDetail,
+  sprayHitFromRecord,
   sprayResult,
   trajectoryKind,
   type SprayChartHit,
@@ -81,6 +83,60 @@ describe('spray chart trajectories', () => {
     expect(sprayResult('double')).toBe('hit');
     expect(sprayResult('fly_out')).toBe('out');
     expect(sprayResult('error')).toBe('error');
+  });
+
+  it('describes the game, inning, count, and pitcher for one ball', () => {
+    const detail = sprayHitDetail({
+      ...hit({ hitType: 'line_drive', hitHardness: 'hard', eventType: 'double' }),
+      awayTeam: 'Riga',
+      homeTeam: 'Liepaja',
+      playedOn: '2026-06-14T15:00:00.000Z',
+      inning: 4,
+      half: 'bot',
+      balls: 2,
+      strikes: 1,
+      pitcherName: 'Anna Berzina',
+    });
+    expect(detail.title).toBe('Double, line drive, hard');
+    expect(detail.lines).toEqual([
+      'Riga at Liepaja',
+      '14 Jun 2026',
+      'Bottom 4',
+      'Count 2–1',
+      'Pitcher Anna Berzina',
+    ]);
+  });
+
+  it('reads a spray row from either the player or the team query', () => {
+    const ball = sprayHitFromRecord({
+      hit_location_x: '188.1',
+      hit_location_y: '79.3',
+      hit_type: 'grounder',
+      hit_hardness: 'soft',
+      event_type: 'single',
+      outs_recorded: 0,
+      game_id: 80,
+      away_team: 'Away',
+      home_team: 'Home',
+      pitcher_first: 'Janis',
+      pitcher_last: 'Ozols',
+      balls: 0,
+      strikes: 2,
+      inning: 1,
+      half: 'top',
+    });
+    expect(ball.hitLocationX).toBe(188.1);
+    expect(ball.gameId).toBe(80);
+    expect(ball.pitcherName).toBe('Janis Ozols');
+    expect(ball.balls).toBe(0);
+    expect(ball.isOut).toBe(false);
+    expect(sprayHitFromRecord({
+      hitLocationX: 10,
+      hitLocationY: 20,
+      eventType: 'fly_out',
+      outsRecorded: 1,
+      pitcherName: 'Already Named',
+    }).pitcherName).toBe('Already Named');
   });
 });
 

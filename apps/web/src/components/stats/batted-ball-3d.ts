@@ -35,6 +35,7 @@ export interface BattedBallDraw {
   hitHardness: string | null | undefined;
   showMarker: boolean;
   label?: string;
+  hitIndex?: number;
 }
 
 type TrackGeometry = (geometry: THREE.BufferGeometry) => THREE.BufferGeometry;
@@ -58,7 +59,11 @@ export function addBattedBall(
   include?: (point: THREE.Vector3) => void,
 ): THREE.Object3D[] {
   const pickables: THREE.Object3D[] = [];
-  const { trajectory, landing, color, label } = ball;
+  const { trajectory, landing, color, label, hitIndex } = ball;
+  const tag = (object: THREE.Object3D) => {
+    if (label) object.userData.label = label;
+    if (hitIndex != null) object.userData.hitIndex = hitIndex;
+  };
 
   if (trajectory) {
     const air = trajectory.points.map((point) => {
@@ -68,10 +73,18 @@ export function addBattedBall(
     });
     const ground = trajectory.ground.map((point) => liftPoint(point, 0.04));
     if (trajectory.kind === 'ground') {
-      const mesh = new THREE.Mesh(trackGeometry(ribbonGeometry(ground, 0.055, true)), ballMaterial(color));
-      if (label) mesh.userData.label = label;
+      const mesh = new THREE.Mesh(trackGeometry(ribbonGeometry(ground, 0.22, false)), trackMaterial(new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      })));
+      tag(mesh);
       parent.add(mesh);
       pickables.push(mesh);
+      const visible = new THREE.Mesh(trackGeometry(ribbonGeometry(ground, 0.055, true)), ballMaterial(color));
+      tag(visible);
+      parent.add(visible);
+      pickables.push(visible);
     } else {
       const radius = trajectory.kind === 'line' ? 0.05 : trajectory.kind === 'pop' ? 0.068 : 0.078;
       const curve = new PolylineCurve(air);
@@ -84,9 +97,16 @@ export function addBattedBall(
         trackGeometry(new THREE.TubeGeometry(curve, segments, radius, 7, false)),
         ballMaterial(color),
       );
-      if (label) tube.userData.label = label;
+      tag(tube);
       parent.add(tube);
       pickables.push(tube);
+      const grab = new THREE.Mesh(
+        trackGeometry(new THREE.TubeGeometry(curve, segments, 0.28, 6, false)),
+        trackMaterial(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })),
+      );
+      tag(grab);
+      parent.add(grab);
+      pickables.push(grab);
       parent.add(new THREE.Mesh(trackGeometry(ribbonGeometry(ground, 0.04, true)), dashMaterial(color)));
     }
   }
@@ -104,7 +124,7 @@ export function addBattedBall(
   const markerLift = shape === 'square' ? radius * 0.45 : radius;
   marker.position.set(landing.x, BALLPARK_SURFACE + 0.045 + markerLift, landing.z);
   if (shape === 'diamond') marker.rotation.y = Math.PI / 4;
-  if (label) marker.userData.label = label;
+  tag(marker);
   parent.add(marker);
   pickables.push(marker);
   include?.(marker.position);

@@ -14,6 +14,7 @@ import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 import { playerProfilePath } from '@/lib/player-profile-nav';
 import { POS_LABELS } from '@/lib/derive-primary-position';
 import { seasonOptionLabel } from '@/lib/season-label';
+import { sprayHitFromRecord } from '@/components/stats/spray-chart-geometry';
 
 
 interface Season {
@@ -1491,14 +1492,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
           {sprayData && sprayData.length > 0 ? (
             <div className="rounded-xl border border-border bg-surface p-4">
               <SprayChart
-                hits={sprayData.map((h: any) => ({
-                  hitLocationX: Number(h.hit_location_x),
-                  hitLocationY: Number(h.hit_location_y),
-                  hitType: h.hit_type,
-                  hitHardness: h.hit_hardness,
-                  eventType: h.event_type,
-                  isOut: (h.outs_recorded ?? 0) > 0,
-                }))}
+                hits={sprayData.map((h: Record<string, unknown>) => sprayHitFromRecord(h))}
               />
             </div>
           ) : (

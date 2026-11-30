@@ -15,6 +15,7 @@ import {
   gameLineups,
 } from '../../db/schema/index.js';
 import { eq, desc, asc, and, sql, gte, ne } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { rowsFromExecute } from '../../lib/pg-result.js';
 import { seasonLeagueFields, seasonWithPlayoffDefaults } from '../../lib/season-playoff-response.js';
 import { getSeasonsColumnFlagsCached } from '../../lib/seasons-playoff-columns-cache.js';
@@ -1581,6 +1582,37 @@ export async function statsRoutes(app: FastifyInstance) {
     }
   });
 
+  const sprayHomeTeams = alias(teams, 'spray_home_team');
+  const sprayAwayTeams = alias(teams, 'spray_away_team');
+  const sprayPitchers = alias(players, 'spray_pitcher');
+
+  function sprayContext(row: {
+    gameId: number;
+    playedOn: Date | string | null;
+    inning: number;
+    half: string;
+    balls: number | null;
+    strikes: number | null;
+    awayTeam: string | null;
+    homeTeam: string | null;
+    pitcherFirst: string | null;
+    pitcherLast: string | null;
+  }) {
+    const pitcherName = [row.pitcherFirst, row.pitcherLast].filter(Boolean).join(' ') || null;
+    const played = row.playedOn instanceof Date ? row.playedOn.toISOString() : row.playedOn;
+    return {
+      gameId: row.gameId,
+      awayTeam: row.awayTeam,
+      homeTeam: row.homeTeam,
+      playedOn: played,
+      inning: row.inning,
+      half: row.half,
+      balls: row.balls,
+      strikes: row.strikes,
+      pitcherName,
+    };
+  }
+
   const BATTED_BALL_TYPES = [
     'single', 'double', 'triple', 'home_run', 'inside_park_hr', 'ground_rule_double',
     'ground_out', 'fly_out', 'line_out', 'pop_out', 'bunt_out', 'bunt_single',
@@ -1607,11 +1639,24 @@ export async function statsRoutes(app: FastifyInstance) {
           hitHardness: gameEvents.hitHardness,
           eventType: gameEvents.eventType,
           outsRecorded: gameEvents.outsRecorded,
+          gameId: gameEvents.gameId,
+          playedOn: games.scheduledAt,
+          inning: gameEvents.inning,
+          half: gameEvents.half,
+          balls: gameEvents.balls,
+          strikes: gameEvents.strikes,
+          awayTeam: sprayAwayTeams.name,
+          homeTeam: sprayHomeTeams.name,
+          pitcherFirst: sprayPitchers.firstName,
+          pitcherLast: sprayPitchers.lastName,
         })
         .from(gameEvents)
         .innerJoin(games, eq(gameEvents.gameId, games.id))
         .innerJoin(leagues, eq(games.leagueId, leagues.id))
         .innerJoin(gameLineups, and(eq(gameLineups.gameId, gameEvents.gameId), eq(gameLineups.playerId, gameEvents.batterId)))
+        .leftJoin(sprayAwayTeams, eq(games.awayTeamId, sprayAwayTeams.id))
+        .leftJoin(sprayHomeTeams, eq(games.homeTeamId, sprayHomeTeams.id))
+        .leftJoin(sprayPitchers, eq(gameEvents.pitcherId, sprayPitchers.id))
         .where(
           and(
             eq(leagues.seasonId, seasonIdNum),
@@ -1629,6 +1674,7 @@ export async function statsRoutes(app: FastifyInstance) {
         hitHardness: r.hitHardness,
         eventType: r.eventType ?? '',
         isOut: (r.outsRecorded ?? 0) > 0,
+        ...sprayContext(r),
       }));
       return reply.send(result);
     } catch (err) {
@@ -1656,12 +1702,25 @@ export async function statsRoutes(app: FastifyInstance) {
           hitHardness: gameEvents.hitHardness,
           eventType: gameEvents.eventType,
           outsRecorded: gameEvents.outsRecorded,
+          gameId: gameEvents.gameId,
+          playedOn: games.scheduledAt,
+          inning: gameEvents.inning,
+          half: gameEvents.half,
+          balls: gameEvents.balls,
+          strikes: gameEvents.strikes,
+          awayTeam: sprayAwayTeams.name,
+          homeTeam: sprayHomeTeams.name,
+          pitcherFirst: sprayPitchers.firstName,
+          pitcherLast: sprayPitchers.lastName,
         })
         .from(gameEvents)
         .innerJoin(games, eq(gameEvents.gameId, games.id))
         .innerJoin(leagues, eq(games.leagueId, leagues.id))
         .innerJoin(gameLineups, and(eq(gameLineups.gameId, gameEvents.gameId), eq(gameLineups.playerId, gameEvents.batterId)))
         .innerJoin(players, eq(players.id, gameEvents.batterId))
+        .leftJoin(sprayAwayTeams, eq(games.awayTeamId, sprayAwayTeams.id))
+        .leftJoin(sprayHomeTeams, eq(games.homeTeamId, sprayHomeTeams.id))
+        .leftJoin(sprayPitchers, eq(gameEvents.pitcherId, sprayPitchers.id))
         .where(
           and(
             eq(leagues.seasonId, seasonIdNum),
@@ -1691,7 +1750,23 @@ export async function statsRoutes(app: FastifyInstance) {
 
       // Group hits by player
       const playerMap = new Map<number, { playerId: number; name: string; atBats: number; hits: SprayHit[] }>();
-      type SprayHit = { hitLocationX: number; hitLocationY: number; hitType: string | null; hitHardness: string | null; eventType: string; isOut: boolean };
+      type SprayHit = {
+        hitLocationX: number;
+        hitLocationY: number;
+        hitType: string | null;
+        hitHardness: string | null;
+        eventType: string;
+        isOut: boolean;
+        gameId: number;
+        awayTeam: string | null;
+        homeTeam: string | null;
+        playedOn: string | null;
+        inning: number;
+        half: string;
+        balls: number | null;
+        strikes: number | null;
+        pitcherName: string | null;
+      };
       for (const r of rows) {
         const pid = r.playerId!;
         if (!playerMap.has(pid)) {
@@ -1710,6 +1785,7 @@ export async function statsRoutes(app: FastifyInstance) {
           hitHardness: r.hitHardness,
           eventType: r.eventType ?? '',
           isOut: (r.outsRecorded ?? 0) > 0,
+          ...sprayContext(r),
         });
       }
 

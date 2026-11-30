@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { SprayChart } from '@/components/stats/spray-chart';
+import { sprayHitFromRecord } from '@/components/stats/spray-chart-geometry';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 import { playerProfilePath } from '@/lib/player-profile-nav';
 import { derivePrimaryPositionLabel, POS_LABELS } from '@/lib/derive-primary-position';
@@ -672,14 +673,7 @@ export function PlayerModal({ slug, firstName, lastName, onClose }: PlayerModalP
                   </div>
                   {sprayData && sprayData.length > 0 ? (
                     <div className="-mx-2">
-                      <SprayChart hits={sprayData.map((h: any) => ({
-                        hitLocationX: Number(h.hit_location_x),
-                        hitLocationY: Number(h.hit_location_y),
-                        hitType: h.hit_type,
-                        hitHardness: h.hit_hardness,
-                        eventType: h.event_type,
-                        isOut: (h.outs_recorded ?? 0) > 0,
-                      }))} />
+                      <SprayChart hits={sprayData.map((h: Record<string, unknown>) => sprayHitFromRecord(h))} />
                     </div>
                   ) : (
                     <p className="text-sm text-[#64748b] text-center py-6">No spray chart data available.</p>

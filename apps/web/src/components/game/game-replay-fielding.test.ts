@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
+import { FIELD_LANDMARKS, FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
 import { fieldToWorld } from '@/components/stats/spray-chart-geometry';
 import {
   buildDefenseBook,
@@ -109,6 +109,54 @@ describe('fielding sequence', () => {
     expect(error.throws).toHaveLength(2);
     expect(error.moves.find((move) => move.position === 3)?.result).toBe('error');
     expect(error.moves.some((move) => move.result === 'out')).toBe(false);
+  });
+
+  it('carries the fielder onto the ball and the base', () => {
+    const landing = { x: 124, y: 101 };
+    const plan = planFielding({
+      eventType: 'ground_out',
+      fieldingSequence: '6-3',
+      landing,
+      batted: true,
+      flightSec: 0.95,
+      fielders: fielders([3, 6]),
+    })!;
+    const end = (position: number) => {
+      const move = plan.moves.find((item) => item.position === position)!;
+      return move.points[move.points.length - 1]!;
+    };
+    const ball = fieldToWorld(landing.x, landing.y, 0);
+    const bag = fieldToWorld(FIELD_LANDMARKS.first.x, FIELD_LANDMARKS.first.y, 0);
+    expect(end(6).x).toBeCloseTo(ball.x, 4);
+    expect(end(6).z).toBeCloseTo(ball.z, 4);
+    expect(end(3).x).toBeCloseTo(bag.x, 4);
+    expect(end(3).z).toBeCloseTo(bag.z, 4);
+  });
+
+  it('keeps the pitcher and infield on the dirt and the catcher behind the plate', () => {
+    const dirt = [
+      { x: 150, y: 78 },
+      { x: 202, y: 130 },
+      { x: 150, y: 182 },
+      { x: 98, y: 130 },
+    ];
+    const inside = (point: { x: number; y: number }) => {
+      let contained = false;
+      for (let i = 0, j = dirt.length - 1; i < dirt.length; j = i++) {
+        const a = dirt[i]!;
+        const b = dirt[j]!;
+        const crosses = (a.y > point.y) !== (b.y > point.y)
+          && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x;
+        if (crosses) contained = !contained;
+      }
+      return contained;
+    };
+    for (const position of [1, 3, 4, 5, 6]) {
+      expect(inside(FIELDER_SPOTS[position]!), String(position)).toBe(true);
+    }
+    expect(FIELDER_SPOTS[2]!.y).toBeGreaterThan(FIELD_LANDMARKS.home.y);
+    expect(FIELDER_SPOTS[2]!.x).toBeGreaterThan(122);
+    expect(FIELDER_SPOTS[2]!.x).toBeLessThan(178);
   });
 
   it('does not throw to a fielder the lineup does not have', () => {

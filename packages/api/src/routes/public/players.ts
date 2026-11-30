@@ -1215,10 +1215,19 @@ export async function playersRoutes(app: FastifyInstance) {
 
       const hitData = await db.execute(sql`
         SELECT ge.hit_location_x, ge.hit_location_y, ge.hit_type, ge.hit_hardness,
-          ge.event_type, ge.outs_recorded
+          ge.event_type, ge.outs_recorded,
+          ge.game_id, ge.inning, ge.half, ge.balls, ge.strikes,
+          g.scheduled_at AS played_on,
+          away.name AS away_team,
+          home.name AS home_team,
+          pitcher.first_name AS pitcher_first,
+          pitcher.last_name AS pitcher_last
         FROM game_events ge
         JOIN games g ON ge.game_id = g.id
         JOIN leagues l ON g.league_id = l.id
+        LEFT JOIN teams away ON g.away_team_id = away.id
+        LEFT JOIN teams home ON g.home_team_id = home.id
+        LEFT JOIN players pitcher ON ge.pitcher_id = pitcher.id
         WHERE ge.batter_id = ${player.id}
           AND ge.is_deleted = false
           AND ge.hit_location_x IS NOT NULL

@@ -5,6 +5,15 @@ export interface SprayChartHit {
   hitHardness: string | null;
   eventType: string;
   isOut: boolean;
+  gameId?: number | null;
+  awayTeam?: string | null;
+  homeTeam?: string | null;
+  playedOn?: string | null;
+  inning?: number | null;
+  half?: string | null;
+  balls?: number | null;
+  strikes?: number | null;
+  pitcherName?: string | null;
 }
 
 /** Same field drawing as the flat chart, with a slight vertical tilt and room for arcs. */
@@ -169,6 +178,106 @@ export function pointsToPath(points: SprayPoint[]): string {
   return points
     .map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
     .join(' ');
+}
+
+const EVENT_TITLE: Record<string, string> = {
+  single: 'Single',
+  bunt_single: 'Bunt single',
+  double: 'Double',
+  ground_rule_double: 'Ground-rule double',
+  triple: 'Triple',
+  home_run: 'Home run',
+  inside_park_hr: 'Inside-the-park home run',
+  ground_out: 'Ground out',
+  fly_out: 'Fly out',
+  line_out: 'Line out',
+  pop_out: 'Pop out',
+  bunt_out: 'Bunt out',
+  foul_out: 'Foul out',
+  sacrifice_fly: 'Sacrifice fly',
+  sacrifice_bunt: 'Sacrifice bunt',
+  infield_fly: 'Infield fly',
+  fielders_choice: "Fielder's choice",
+  error: 'Error',
+  sac_bunt_error: 'Sacrifice bunt, error',
+  sac_fly_error: 'Sacrifice fly, error',
+};
+
+function textOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function numberOf(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** One chart ball from either the player query (snake_case) or the team query (camelCase). */
+export function sprayHitFromRecord(row: Record<string, unknown>): SprayChartHit {
+  const pitcherFirst = textOf(row.pitcherFirst ?? row.pitcher_first);
+  const pitcherLast = textOf(row.pitcherLast ?? row.pitcher_last);
+  const pitcherName = textOf(row.pitcherName ?? row.pitcher_name)
+    ?? ([pitcherFirst, pitcherLast].filter(Boolean).join(' ') || null);
+  const played = row.playedOn ?? row.played_on ?? row.scheduledAt ?? row.scheduled_at;
+  return {
+    hitLocationX: Number(row.hitLocationX ?? row.hit_location_x ?? 0),
+    hitLocationY: Number(row.hitLocationY ?? row.hit_location_y ?? 0),
+    hitType: textOf(row.hitType ?? row.hit_type),
+    hitHardness: textOf(row.hitHardness ?? row.hit_hardness),
+    eventType: String(row.eventType ?? row.event_type ?? ''),
+    isOut: row.isOut === true || Number(row.outsRecorded ?? row.outs_recorded ?? 0) > 0,
+    gameId: numberOf(row.gameId ?? row.game_id),
+    awayTeam: textOf(row.awayTeam ?? row.away_team),
+    homeTeam: textOf(row.homeTeam ?? row.home_team),
+    playedOn: played == null ? null : String(played),
+    inning: numberOf(row.inning),
+    half: textOf(row.half),
+    balls: numberOf(row.balls),
+    strikes: numberOf(row.strikes),
+    pitcherName,
+  };
+}
+
+export function sprayHitDetail(hit: SprayChartHit): { title: string; lines: string[] } {
+  const namedPlay = EVENT_TITLE[hit.eventType];
+  const typeWord = hit.hitType === 'fly_ball'
+    ? 'fly ball'
+    : hit.hitType === 'pop_up'
+      ? 'pop-up'
+      : hit.hitType === 'line_drive'
+        ? 'line drive'
+        : hit.hitType === 'grounder'
+          ? 'ground ball'
+          : null;
+  const hardness = hit.hitHardness === 'hard' || hit.hitHardness === 'soft' || hit.hitHardness === 'medium'
+    ? hit.hitHardness
+    : null;
+  const title = namedPlay
+    ? [namedPlay, typeWord, hardness].filter(Boolean).join(', ')
+    : [ballLabel(hit), hardness].filter(Boolean).join(', ');
+  const lines: string[] = [];
+  if (hit.awayTeam && hit.homeTeam) lines.push(`${hit.awayTeam} at ${hit.homeTeam}`);
+  if (hit.playedOn) {
+    const date = new Date(hit.playedOn);
+    if (!Number.isNaN(date.getTime())) {
+      lines.push(new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Riga',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }).format(date));
+    }
+  }
+  if (hit.inning != null) {
+    const half = hit.half === 'bot' || hit.half === 'bottom' ? 'Bottom' : 'Top';
+    lines.push(`${half} ${hit.inning}`);
+  }
+  if (hit.balls != null && hit.strikes != null) lines.push(`Count ${hit.balls}–${hit.strikes}`);
+  if (hit.pitcherName) lines.push(`Pitcher ${hit.pitcherName}`);
+  return { title, lines };
 }
 
 export function ballLabel(hit: Pick<SprayChartHit, 'eventType' | 'hitType'>): string {

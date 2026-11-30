@@ -435,10 +435,10 @@ export function planFielding(input: {
   const homes = resolved.map((item) => FIELDER_SPOTS[item.step.position]!);
   const spots = resolved.map((item, index) => {
     const home = homes[index]!;
-    if (index === 0 && input.batted && input.landing) return approach(home, input.landing, 8);
+    if (index === 0 && input.batted && input.landing) return approach(home, input.landing, 0);
     if (index === 0) return home;
     const bag = RECEIVER_BAG[item.step.position];
-    if (bag) return approach(home, bag, 6);
+    if (bag) return approach(home, bag, 0);
     return home;
   });
 

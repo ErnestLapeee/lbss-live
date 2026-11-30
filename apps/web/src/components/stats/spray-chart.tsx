@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { useEffect, useId, useState } from 'react';
 import {
   SPRAY_VIEW,
@@ -12,6 +13,7 @@ import {
   markerSize,
   pointsToPath,
   resultColor,
+  sprayHitDetail,
   sprayResult,
   type BallTrajectory,
   type SprayChartHit,
@@ -25,6 +27,7 @@ interface SprayChartProps {
   height?: number;
   compact?: boolean;
   showLegend?: boolean;
+  onSelect?: (index: number | null) => void;
 }
 
 const SprayChart3D = dynamic(
@@ -50,10 +53,15 @@ function supportsWebGL(): boolean {
 export function SprayChart(props: SprayChartProps) {
   const { hits, compact = false } = props;
   const [flat, setFlat] = useState(compact);
+  const [selected, setSelected] = useState<number | null>(null);
 
   useEffect(() => {
     setFlat(compact || !supportsWebGL());
   }, [compact]);
+
+  useEffect(() => {
+    setSelected(null);
+  }, [hits]);
 
   if (hits.length === 0 && !compact) {
     return (
@@ -63,8 +71,41 @@ export function SprayChart(props: SprayChartProps) {
     );
   }
 
-  if (!flat) return <SprayChart3D {...props} />;
-  return <SprayChartFlat {...props} />;
+  const chosen = selected != null ? hits[selected] : null;
+  const chart = !flat
+    ? <SprayChart3D {...props} onSelect={compact ? undefined : setSelected} />
+    : <SprayChartFlat {...props} onSelect={compact ? undefined : setSelected} />;
+
+  return (
+    <div>
+      {chart}
+      {chosen && !compact ? <SprayHitCard hit={chosen} onClose={() => setSelected(null)} /> : null}
+    </div>
+  );
+}
+
+function SprayHitCard({ hit, onClose }: { hit: SprayChartHit; onClose: () => void }) {
+  const detail = sprayHitDetail(hit);
+  return (
+    <div className="mx-auto mt-3 max-w-4xl rounded-xl border border-border bg-surface px-4 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-text">{detail.title}</p>
+          {detail.lines.map((line, index) => (
+            <p key={`${index}-${line}`} className="text-sm text-text-muted">{line}</p>
+          ))}
+        </div>
+        <button type="button" onClick={onClose} className="text-xs font-medium text-text-muted hover:text-text">
+          Close
+        </button>
+      </div>
+      {hit.gameId != null ? (
+        <Link href={`/games/${hit.gameId}/live`} className="mt-2 inline-block text-sm font-medium text-accent hover:text-accent-light">
+          Open game
+        </Link>
+      ) : null}
+    </div>
+  );
 }
 
 const DRAW_ORDER: Record<BallTrajectory['kind'], number> = {
@@ -110,7 +151,7 @@ function LegendSwatch({ kind }: { kind: 'fly' | 'pop' | 'line' | 'ground' }) {
   );
 }
 
-function SprayChartFlat({ hits, width = 720, height = 480, compact = false, showLegend = true }: SprayChartProps) {
+function SprayChartFlat({ hits, width = 720, height = 480, compact = false, showLegend = true, onSelect }: SprayChartProps) {
   const skyId = `spray-sky-${useId().replace(/:/g, '')}`;
 
   if (hits.length === 0 && !compact) {
@@ -215,12 +256,23 @@ function SprayChartFlat({ hits, width = 720, height = 480, compact = false, show
               <path
                 d={d}
                 fill="none"
+                stroke="transparent"
+                strokeWidth={style.width + 8}
+                strokeLinecap="round"
+                className={onSelect ? 'cursor-pointer' : undefined}
+                onClick={() => onSelect?.(index)}
+              />
+              <path
+                d={d}
+                fill="none"
                 stroke={color}
                 strokeWidth={style.width}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 strokeDasharray={style.dash}
                 opacity={style.opacity}
+                className={onSelect ? 'cursor-pointer' : undefined}
+                onClick={() => onSelect?.(index)}
               >
                 <title>{label}</title>
               </path>
@@ -256,6 +308,8 @@ function SprayChartFlat({ hits, width = 720, height = 480, compact = false, show
                 fill={color}
                 stroke="#0f172a"
                 strokeWidth="0.35"
+                className={onSelect ? 'cursor-pointer' : undefined}
+                onClick={() => onSelect?.(index)}
               >
                 <title>{label}</title>
               </rect>
@@ -273,6 +327,8 @@ function SprayChartFlat({ hits, width = 720, height = 480, compact = false, show
                 stroke="#0f172a"
                 strokeWidth="0.35"
                 transform={`rotate(45 ${point.x} ${point.y})`}
+                className={onSelect ? 'cursor-pointer' : undefined}
+                onClick={() => onSelect?.(index)}
               >
                 <title>{label}</title>
               </rect>
@@ -287,6 +343,8 @@ function SprayChartFlat({ hits, width = 720, height = 480, compact = false, show
               fill={color}
               stroke="#0f172a"
               strokeWidth="0.32"
+              className={onSelect ? 'cursor-pointer' : undefined}
+              onClick={() => onSelect?.(index)}
             >
               <title>{label}</title>
             </circle>

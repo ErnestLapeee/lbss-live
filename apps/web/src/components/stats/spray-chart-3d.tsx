@@ -20,6 +20,7 @@ interface SprayChart3DProps {
   width?: number;
   height?: number;
   showLegend?: boolean;
+  onSelect?: (index: number | null) => void;
 }
 
 const SURFACE = BALLPARK_SURFACE;
@@ -46,9 +47,11 @@ function LegendSwatch({ kind }: { kind: 'fly' | 'pop' | 'line' | 'ground' }) {
   );
 }
 
-export function SprayChart3D({ hits, width = 720, height = 480, showLegend = true }: SprayChart3DProps) {
+export function SprayChart3D({ hits, width = 720, height = 480, showLegend = true, onSelect }: SprayChart3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const resetRef = useRef<(() => void) | null>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
   const [hover, setHover] = useState<{ text: string; x: number; y: number } | null>(null);
   const signature = hits
     .map((hit) => [hit.hitLocationX, hit.hitLocationY, hit.hitType ?? '', hit.hitHardness ?? '', hit.eventType, hit.isOut ? 1 : 0].join(':'))
@@ -131,8 +134,8 @@ export function SprayChart3D({ hits, width = 720, height = 480, showLegend = tru
       include(liftPoint(corner));
     }
 
-    for (const hit of hits) {
-      if (!isPlottable(hit)) continue;
+    hits.forEach((hit, hitIndex) => {
+      if (!isPlottable(hit)) return;
       const color = resultColor(sprayResult(hit.eventType));
       const label = ballLabel(hit);
       const landing = fieldToWorld(hit.hitLocationX, hit.hitLocationY, 0);
@@ -148,6 +151,7 @@ export function SprayChart3D({ hits, width = 720, height = 480, showLegend = tru
           hitHardness: hit.hitHardness,
           showMarker: true,
           label,
+          hitIndex,
         },
         trackGeometry,
         ballMaterial,
@@ -157,7 +161,7 @@ export function SprayChart3D({ hits, width = 720, height = 480, showLegend = tru
         include,
       );
       pickables.push(...picked);
-    }
+    });
 
     if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-8, 0, 0), new THREE.Vector3(8, 2, 16));
     const center = bounds.getCenter(new THREE.Vector3());
@@ -211,6 +215,7 @@ export function SprayChart3D({ hits, width = 720, height = 480, showLegend = tru
       raycaster.setFromCamera(pointer, camera);
       const found = raycaster.intersectObjects(pickables, false);
       const text = found[0]?.object.userData.label as string | undefined;
+      renderer.domElement.style.cursor = typeof found[0]?.object.userData.hitIndex === 'number' ? 'pointer' : '';
       if (!text) {
         setHover(null);
         return;
@@ -221,9 +226,32 @@ export function SprayChart3D({ hits, width = 720, height = 480, showLegend = tru
         y: event.clientY - el.getBoundingClientRect().top + 14,
       });
     };
-    const onLeave = () => setHover(null);
+    const onLeave = () => {
+      renderer.domElement.style.cursor = '';
+      setHover(null);
+    };
+    let press: { x: number; y: number } | null = null;
+    const onDown = (event: PointerEvent) => {
+      press = { x: event.clientX, y: event.clientY };
+    };
+    const onUp = (event: PointerEvent) => {
+      if (!press) return;
+      const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y);
+      press = null;
+      if (moved > 6) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const found = raycaster.intersectObjects(pickables, false);
+      const index = found[0]?.object.userData.hitIndex;
+      onSelectRef.current?.(typeof index === 'number' ? index : null);
+    };
     renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerleave', onLeave);
+    renderer.domElement.addEventListener('pointerdown', onDown);
+    renderer.domElement.addEventListener('pointerup', onUp);
 
     const resize = () => {
       const nextWidth = el.clientWidth;
@@ -251,6 +279,8 @@ export function SprayChart3D({ hits, width = 720, height = 480, showLegend = tru
       observer.disconnect();
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerleave', onLeave);
+      renderer.domElement.removeEventListener('pointerdown', onDown);
+      renderer.domElement.removeEventListener('pointerup', onUp);
       controls.dispose();
       for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();

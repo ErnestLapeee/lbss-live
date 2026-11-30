@@ -51,21 +51,21 @@ export function batterBoxPoint(bats?: string | null): { x: number; y: number } {
  * 10 is the designated hitter and has no spot.
  */
 export const FIELDER_SPOTS: Record<number, { x: number; y: number }> = {
-  1: { x: 150, y: 142 },
-  2: { x: 150, y: 192 },
-  3: { x: 188, y: 118 },
-  4: { x: 168, y: 88 },
-  5: { x: 112, y: 118 },
-  6: { x: 132, y: 88 },
-  7: { x: 98, y: 48 },
-  8: { x: 150, y: 26 },
-  9: { x: 202, y: 48 },
-  11: { x: 150, y: 56 },
-  12: { x: 122, y: 40 },
-  13: { x: 178, y: 40 },
-  14: { x: 86, y: 60 },
-  15: { x: 214, y: 60 },
-  16: { x: 168, y: 64 },
+  1: { x: 150, y: 129 },
+  2: { x: 150, y: 194 },
+  3: { x: 192, y: 138 },
+  4: { x: 174, y: 110 },
+  5: { x: 108, y: 138 },
+  6: { x: 126, y: 110 },
+  7: { x: 108, y: 38 },
+  8: { x: 150, y: 14 },
+  9: { x: 192, y: 38 },
+  11: { x: 150, y: 52 },
+  12: { x: 128, y: 28 },
+  13: { x: 172, y: 28 },
+  14: { x: 84, y: 58 },
+  15: { x: 216, y: 58 },
+  16: { x: 150, y: 70 },
 };
 
 export function liftPoint(point: WorldPoint, extra = 0) {
@@ -171,7 +171,8 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
 
   const grassMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0x3fa45f, side: THREE.DoubleSide }));
   const dirtMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xc98545, side: THREE.DoubleSide }));
-  const moundMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0x46a864, side: THREE.DoubleSide }));
+  const moundMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xd7a15c, side: THREE.DoubleSide }));
+  const trackDirtMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xb08968, side: THREE.DoubleSide }));
   const chalkMaterial = trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide }));
   const stripeMaterial = trackMaterial(new THREE.MeshBasicMaterial({ color: 0x2f8a50, transparent: true, opacity: 0.45, side: THREE.DoubleSide }));
   const fenceMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xb7c4d0, side: THREE.DoubleSide }));
@@ -194,6 +195,17 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
   dirtGeometry.translate(0, BALLPARK_SURFACE + 0.012, 0);
   scene.add(new THREE.Mesh(dirtGeometry, dirtMaterial));
 
+  const catcherBox = [
+    { x: 124, y: 172 },
+    { x: 176, y: 172 },
+    { x: 178, y: 206 },
+    { x: 122, y: 206 },
+  ];
+  const catcherGeometry = trackGeometry(new THREE.ShapeGeometry(shapeFromField(catcherBox)));
+  catcherGeometry.rotateX(-Math.PI / 2);
+  catcherGeometry.translate(0, BALLPARK_SURFACE + 0.013, 0);
+  scene.add(new THREE.Mesh(catcherGeometry, dirtMaterial));
+
   const moundGeometry = trackGeometry(new THREE.ShapeGeometry(shapeFromField(circleSamples(150, 130, 10))));
   moundGeometry.rotateX(-Math.PI / 2);
   moundGeometry.translate(0, BALLPARK_SURFACE + 0.02, 0);
@@ -212,6 +224,15 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
   addRibbon(fieldLine([{ x: 98, y: 130 }, { x: 150, y: 78 }]), 0.045, chalkMaterial);
   addRibbon(fieldLine([{ x: 202, y: 130 }, { x: 150, y: 78 }]), 0.045, chalkMaterial);
 
+  const warning = sampleQuad({ x: 54, y: 80 }, { x: 150, y: -6 }, { x: 246, y: 80 }, 48);
+  addRibbon(fieldLine(warning, 0.025), 0.85, trackDirtMaterial);
+
+  const box = (x0: number, x1: number, y0: number, y1: number) => {
+    addRibbon(fieldLine([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }, { x: x0, y: y0 }], 0.05), 0.035, chalkMaterial);
+  };
+  box(136, 145, 176, 198);
+  box(155, 164, 176, 198);
+
   const stripes = [
     [{ x: 64, y: 86 }, { x: 150, y: 6 }, { x: 236, y: 86 }],
     [{ x: 82, y: 96 }, { x: 150, y: 30 }, { x: 218, y: 96 }],
@@ -226,7 +247,7 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
   scene.add(fenceMesh);
 
   for (const spot of [FIELD_LANDMARKS.second, FIELD_LANDMARKS.first, FIELD_LANDMARKS.third]) {
-    const base = new THREE.Mesh(trackGeometry(new THREE.BoxGeometry(0.36, 0.045, 0.36)), plateMaterial);
+    const base = new THREE.Mesh(trackGeometry(new THREE.BoxGeometry(0.48, 0.05, 0.48)), plateMaterial);
     const world = fieldToWorld(spot.x, spot.y);
     base.position.set(world.x, BALLPARK_SURFACE + 0.05, world.z);
     base.rotation.y = Math.PI / 4;

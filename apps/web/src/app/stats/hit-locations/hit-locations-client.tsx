@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { SprayChart } from '@/components/stats/spray-chart';
 import type { SprayChartHit } from '@/components/stats/spray-chart';
+import { sprayHitFromRecord } from '@/components/stats/spray-chart-geometry';
 
 interface Season {
   id: number;
@@ -43,8 +44,11 @@ export function HitLocationsClient({ seasons, teams }: HitLocationsClientProps) 
       fetch(`/api/proxy/public/stats/team-hit-locations?seasonId=${seasonId}&teamId=${teamId}`).then(r => r.json()).catch(() => []),
       fetch(`/api/proxy/public/stats/team-hit-locations-by-player?seasonId=${seasonId}&teamId=${teamId}`).then(r => r.json()).catch(() => []),
     ]).then(([team, players]) => {
-      setTeamHits(Array.isArray(team) ? team : []);
-      setPlayerData(Array.isArray(players) ? players : []);
+      setTeamHits(Array.isArray(team) ? team.map((row: Record<string, unknown>) => sprayHitFromRecord(row)) : []);
+      setPlayerData(Array.isArray(players) ? players.map((player: PlayerHitData) => ({
+        ...player,
+        hits: Array.isArray(player.hits) ? player.hits.map((row) => sprayHitFromRecord(row as unknown as Record<string, unknown>)) : [],
+      })) : []);
     }).finally(() => setLoading(false));
   }, [seasonId, teamId]);
 
