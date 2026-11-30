@@ -4261,7 +4261,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                       setMiscGhostRunnerId(sug ?? fallback);
                       setStep('misc_runner_second');
                     } },
-                    { label: youthGame ? 'End inning (no out)' : 'End Half Inning', fn: handleEndHalfInning },
+                    { label: youthGame ? 'End half inning (no out)' : 'End half inning', fn: handleEndHalfInning },
                     { label: 'Adjust Score', fn: openAdjustScore },
                     { label: 'Adjust active lineups', fn: openLineupAdjust },
                     { label: 'End Game', fn: handleFinalize },
