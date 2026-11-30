@@ -37,7 +37,24 @@ function resolveUpstreamOrigin() {
 const upstreamOrigin = resolveUpstreamOrigin();
 
 fs.mkdirSync(distDir, { recursive: true });
-fs.writeFileSync(path.join(distDir, 'config.js'), 'window.__LBSS_API_URL__="";\n', 'utf8');
+function resolvePublicWebOrigin() {
+  const raw = (process.env.WEB_URL || process.env.VITE_WEB_URL || '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    return url.origin;
+  } catch {
+    return '';
+  }
+}
+
+const publicWebOrigin = resolvePublicWebOrigin();
+fs.writeFileSync(
+  path.join(distDir, 'config.js'),
+  `window.__LBSS_API_URL__="";\nwindow.__LBSS_WEB_URL__=${JSON.stringify(publicWebOrigin)};\n`,
+  'utf8',
+);
 
 const mime = {
   '.html': 'text/html; charset=utf-8',

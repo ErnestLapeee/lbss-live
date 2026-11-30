@@ -40,6 +40,8 @@ Admin sessions are random IDs stored in Postgres, so no session secret is needed
 
 The admin app (`apps/admin/start.mjs`) serves the dashboard and forwards `/api` to the API so login cookies stay first-party. Set **`API_URL`** on the admin service to the API's URL (e.g. `https://your-api-service.up.railway.app`).
 
+The live scoring page shows an OBS overlay link for the current game. It uses **`WEB_URL`** on the admin service when that variable is set. When it is not set, the link uses the production public site `https://lbssweb-production.up.railway.app`.
+
 ## Bot / scraper protection
 
 - **`/robots.txt`** tells well-behaved crawlers not to fetch `/api/` or duplicate `?from=` player URLs, and disallows AI/SEO crawlers entirely.

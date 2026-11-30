@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, memo, startTransition } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { ObsOverlayLink } from '@/components/ObsOverlayLink';
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete, isUnreachableError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { groupScoringLog, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogGroup } from '@/lib/scoring-log';
@@ -2341,6 +2342,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
             </button>
           </div>
         </div>
+        <ObsOverlayLink gameId={gameId} />
         <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden px-3 py-3 sm:p-4">
           <div className="mb-3 shrink-0 grid gap-3 rounded-lg border border-white/10 bg-white/5 p-4 sm:grid-cols-2">
             <label className="block">
@@ -2854,6 +2856,8 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           </div>
         </div>
       </div>
+
+      <ObsOverlayLink gameId={gameId} />
 
       {/* ── Main content: stack on phone/tablet, row on lg+ ── */}
       <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row ${isWizardFocus ? 'max-w-none' : 'max-w-6xl'}`}>
