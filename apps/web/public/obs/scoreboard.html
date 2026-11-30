@@ -10,165 +10,194 @@
       overflow: hidden;
     }
     body {
-      font-family: Inter, "Liberation Sans", Arial, sans-serif;
+      font-family: Inter, "Liberation Sans", Arial, Helvetica, sans-serif;
       color: #fff;
+      -webkit-font-smoothing: antialiased;
     }
     .board {
       display: none;
       position: relative;
-      width: 620px;
-      height: 136px;
       box-sizing: border-box;
-      background: #3a3a3a;
+      width: 680px;
+      height: 162px;
+      background: #262626;
+      border-left: 3px solid #fff;
       border-radius: 5px;
       overflow: hidden;
     }
-    .board.on { display: flex; }
-    .logos {
-      width: 116px;
-      flex: none;
-      display: flex;
-      flex-direction: column;
-      box-shadow: inset 4px 0 0 #fff;
+    .board.on {
+      display: grid;
+      grid-template-columns: 116px minmax(0, 1fr) 156px;
+      grid-template-rows: 1fr 1fr;
     }
+    .logos { display: contents; }
     .logo {
-      flex: 1;
+      grid-column: 1;
+      min-width: 0;
       min-height: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 4px 6px 4px 10px;
+      overflow: hidden;
+      padding: 5px 6px;
+      box-sizing: border-box;
     }
+    #away-logo { grid-row: 1; }
+    #home-logo { grid-row: 2; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38); }
     .logo img {
       display: block;
-      max-width: 96px;
-      max-height: 60px;
+      width: 100%;
+      height: 100%;
       object-fit: contain;
     }
     .mono {
-      font-size: 28px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-      line-height: 1;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      width: 100%;
+      max-height: 100%;
+      overflow: hidden;
+      text-align: center;
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: 0.01em;
       text-transform: uppercase;
+      word-break: break-word;
     }
     .teams {
-      flex: 1;
+      grid-column: 2;
+      grid-row: 1 / span 2;
       min-width: 0;
-      display: flex;
-      flex-direction: column;
+      display: grid;
+      grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
+      grid-template-rows: 1fr 1fr;
+      column-gap: 12px;
+      padding: 0 2px 0 12px;
+      box-sizing: border-box;
     }
     .row {
-      flex: 1;
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: subgrid;
+      grid-template-rows: auto auto;
+      align-content: center;
+      row-gap: 2px;
       min-width: 0;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      padding: 0 14px 0 8px;
+      min-height: 0;
+      overflow: hidden;
     }
-    .row + .row { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16); }
-    .main {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 10px;
-      min-width: 0;
-    }
+    .row + .row { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38); }
     .abbr {
+      grid-column: 1;
+      grid-row: 1;
+      align-self: baseline;
       min-width: 0;
-      font-size: 36px;
-      font-weight: 700;
-      letter-spacing: 0.01em;
+      overflow: hidden;
+      font-size: 40px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
       line-height: 0.9;
       text-transform: uppercase;
       white-space: nowrap;
-      overflow: hidden;
       text-overflow: ellipsis;
     }
     .score {
-      flex: none;
+      grid-column: 2;
+      grid-row: 1;
+      align-self: baseline;
+      justify-self: end;
+      min-width: 0.7em;
       font-size: 46px;
-      font-weight: 700;
-      line-height: 0.8;
+      font-weight: 800;
+      line-height: 0.82;
+      text-align: right;
       font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
     }
     .sub {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      align-self: start;
+      min-width: 0;
       height: 16px;
-      margin-top: 4px;
-      font-size: 14px;
+      overflow: hidden;
+      font-size: 15px;
       font-weight: 700;
-      letter-spacing: 0.03em;
+      letter-spacing: 0.045em;
       line-height: 16px;
       text-transform: uppercase;
       white-space: nowrap;
-      overflow: hidden;
       text-overflow: ellipsis;
     }
     .situation {
       position: relative;
-      width: 148px;
-      flex: none;
+      grid-column: 3;
+      grid-row: 1 / span 2;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: flex-end;
-      padding: 16px 4px 6px;
+      justify-content: center;
+      padding: 16px 6px 6px 0;
       box-sizing: border-box;
+      overflow: hidden;
     }
     .inning {
       position: absolute;
-      top: 5px;
-      right: 8px;
+      top: 7px;
+      right: 10px;
       display: flex;
       align-items: center;
       gap: 3px;
-      font-size: 13px;
-      font-weight: 700;
+      font-size: 16px;
+      font-weight: 800;
       line-height: 1;
     }
     .arrow {
       width: 0;
       height: 0;
-      border-left: 4px solid transparent;
-      border-right: 4px solid transparent;
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
     }
-    .arrow.up { border-bottom: 5px solid #fff; }
-    .arrow.down { border-top: 5px solid #fff; }
+    .arrow.up { border-bottom: 7px solid #fff; }
+    .arrow.down { border-top: 7px solid #fff; }
     .arrow.off { display: none; }
     .inning-num.final {
       font-size: 11px;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.12em;
     }
-    .base { fill: none; stroke: #c4c4c4; stroke-width: 2.6; }
-    .base.on { fill: #0c0c0c; stroke: #0c0c0c; }
+    .diamond { display: block; }
+    .base { fill: none; stroke: #ececec; stroke-width: 2.4; stroke-linejoin: miter; }
+    .base.on { fill: #0a0a0a; stroke: #0a0a0a; }
     .count {
       margin-top: 2px;
-      font-size: 30px;
-      font-weight: 700;
-      letter-spacing: 0.01em;
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: 0;
       line-height: 1;
       font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
     }
     .outs {
       display: flex;
       gap: 7px;
-      margin-top: 6px;
-      height: 10px;
+      margin-top: 7px;
+      height: 9px;
     }
     .outs i {
-      display: inline-block;
-      width: 9px;
-      height: 9px;
+      display: block;
+      width: 8px;
+      height: 8px;
       box-sizing: border-box;
       border-radius: 50%;
-      border: 1.5px solid rgba(255, 255, 255, 0.8);
+      border: 1.5px solid #fff;
       background: transparent;
     }
-    .outs i.on { background: #0c0c0c; border-color: #e8e8e8; }
+    .outs i.on { background: #fff; border-color: #fff; }
     .dot {
       position: absolute;
-      top: 6px;
-      left: 6px;
+      top: 7px;
+      left: 8px;
       width: 6px;
       height: 6px;
       border-radius: 50%;
@@ -178,11 +207,11 @@
     .dot.on { display: block; }
     .setup {
       display: none;
-      width: 620px;
+      width: 680px;
       box-sizing: border-box;
       padding: 18px 20px;
-      background: #3a3a3a;
-      border-radius: 4px;
+      background: #262626;
+      border-radius: 5px;
       font-size: 14px;
       line-height: 1.45;
     }
@@ -199,18 +228,14 @@
     </div>
     <div class="teams">
       <div class="row" id="away-row">
-        <div class="main">
-          <span class="abbr" id="away-abbr">Away</span>
-          <span class="score" id="away-score">0</span>
-        </div>
-        <div class="sub" id="away-sub"></div>
+        <span class="abbr" id="away-abbr">Away</span>
+        <span class="score" id="away-score">0</span>
+        <span class="sub" id="away-sub"></span>
       </div>
       <div class="row" id="home-row">
-        <div class="main">
-          <span class="abbr" id="home-abbr">Home</span>
-          <span class="score" id="home-score">0</span>
-        </div>
-        <div class="sub" id="home-sub"></div>
+        <span class="abbr" id="home-abbr">Home</span>
+        <span class="score" id="home-score">0</span>
+        <span class="sub" id="home-sub"></span>
       </div>
     </div>
     <div class="situation">
@@ -218,10 +243,10 @@
         <span class="arrow up" id="arrow"></span>
         <span class="inning-num" id="inning">1</span>
       </div>
-      <svg class="diamond" width="102" height="62" viewBox="0 0 96 72" aria-hidden="true">
-        <polygon id="base-second" class="base" points="48,1 66,19 48,37 30,19" />
-        <polygon id="base-third" class="base" points="24,33 42,51 24,69 6,51" />
-        <polygon id="base-first" class="base" points="72,33 90,51 72,69 54,51" />
+      <svg class="diamond" width="140" height="84" viewBox="0 0 100 62" aria-hidden="true">
+        <polygon id="base-second" class="base" points="50,1 67,18 50,35 33,18" />
+        <polygon id="base-third" class="base" points="28,28 45,45 28,62 11,45" />
+        <polygon id="base-first" class="base" points="72,28 89,45 72,62 55,45" />
       </svg>
       <div class="count" id="count">0-0</div>
       <div class="outs" id="outs"><i></i><i></i><i></i></div>
@@ -231,9 +256,40 @@
   <div class="setup" id="setup">
     <h1>LBSS scoreboard for OBS</h1>
     <p>Add a Browser source. Set the URL to this page with the game id, for example <code>/obs/scoreboard.html?game=123</code>.</p>
-    <p>Width 620, height 152. Turn on the transparent background.</p>
+    <p>Width 680, height 162. Turn on the transparent background.</p>
   </div>
   <script>
+    function resolveTeamLogoUrl(logoUrl) {
+      if (logoUrl == null) return logoUrl;
+      const value = String(logoUrl).trim();
+      if (!value) return null;
+      if (value.startsWith('data:')) return value;
+
+      const absolute = /^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith('//');
+      if (absolute) {
+        let parsed;
+        try {
+          parsed = new URL(value, 'http://placeholder.invalid');
+        } catch {
+          return value;
+        }
+        const match = parsed.pathname.match(/\/api\/(?:proxy\/)?public\/teams\/(\d+)\/logo\/?$/);
+        if (!match) return value;
+        return `/api/proxy/public/teams/${match[1]}/logo${parsed.search}`;
+      }
+
+      const queryAt = value.indexOf('?');
+      const path = queryAt === -1 ? value : value.slice(0, queryAt);
+      let search = queryAt === -1 ? '' : value.slice(queryAt);
+      const hashAt = search.indexOf('#');
+      if (hashAt !== -1) search = search.slice(0, hashAt);
+
+      const match = path.match(/^(?:\/)?(?:api\/(?:proxy\/)?public\/teams\/|public\/teams\/|teams\/)(\d+)\/logo\/?$/);
+      if (match) return `/api/proxy/public/teams/${match[1]}/logo${search}`;
+      if (value.startsWith('/')) return value;
+      return `/${value.replace(/^\.\//, '')}`;
+    }
+
     const params = new URLSearchParams(location.search);
     const gameId = params.get('game');
     const preview = params.get('preview');
@@ -242,34 +298,57 @@
     const setup = document.getElementById('setup');
     const dot = document.getElementById('dot');
 
-    // Uploaded logos are stored as /api/public/teams/:id/logo. This page is on the public site.
-    function logoSrc(url) {
-      if (!url) return '';
-      const value = String(url);
-      if (value.startsWith('/api/public/teams/')) return value.replace(/^\/api\//, '/api/proxy/');
-      return value;
+    function paintMark(slot, abbr) {
+      const text = abbr || '';
+      const size = text.length <= 3 ? '28px' : text.length <= 5 ? '18px' : text.length <= 9 ? '14px' : '12px';
+      slot.textContent = '';
+      const mono = document.createElement('span');
+      mono.className = 'mono';
+      mono.style.fontSize = size;
+      mono.textContent = text;
+      slot.appendChild(mono);
     }
 
+    // Keep a loaded image across polls. Replacing it every tick aborts the request,
+    // and that abort's error handler was wiping the logo back to text.
     function setLogo(slotId, url, abbr) {
       const slot = document.getElementById(slotId);
-      const mark = function () {
-        slot.textContent = '';
-        const mono = document.createElement('span');
-        mono.className = 'mono';
-        mono.textContent = abbr || '';
-        slot.appendChild(mono);
-      };
-      const src = logoSrc(url);
-      if (!src) {
-        mark();
+      const src = resolveTeamLogoUrl(url) || '';
+      const label = abbr || '';
+      const img = slot.querySelector('img');
+      if (src && img && img.getAttribute('src') === src) return;
+      if (src && slot.dataset.logoState === 'fail' && slot.dataset.logoSrc === src) {
+        if (slot.dataset.logoAbbr !== label) paintMark(slot, label);
+        slot.dataset.logoAbbr = label;
         return;
       }
-      const img = document.createElement('img');
-      img.alt = '';
-      img.src = src;
-      img.addEventListener('error', mark);
+      if (!src) {
+        if (slot.dataset.logoState === 'empty' && slot.dataset.logoAbbr === label) return;
+        paintMark(slot, label);
+        slot.dataset.logoState = 'empty';
+        slot.dataset.logoSrc = '';
+        slot.dataset.logoAbbr = label;
+        return;
+      }
+      const next = document.createElement('img');
+      next.alt = '';
+      next.addEventListener('load', () => {
+        if (!slot.contains(next)) return;
+        slot.dataset.logoState = 'ok';
+      });
+      next.addEventListener('error', () => {
+        if (!slot.contains(next)) return;
+        slot.dataset.logoState = 'fail';
+        slot.dataset.logoSrc = src;
+        slot.dataset.logoAbbr = label;
+        paintMark(slot, label);
+      });
+      slot.dataset.logoState = 'load';
+      slot.dataset.logoSrc = src;
+      slot.dataset.logoAbbr = label;
       slot.textContent = '';
-      slot.appendChild(img);
+      slot.appendChild(next);
+      next.src = src;
     }
 
     function avgText(value) {
@@ -278,7 +357,6 @@
       return raw;
     }
 
-    // The batting side shows the hitter. The fielding side shows the pitcher and pitches thrown.
     function pitcherLine(data) {
       const name = String(data.pitcherName || '').trim();
       if (!name || data.status === 'final') return '';
@@ -357,8 +435,8 @@
       }
       return Object.assign({}, base, {
         awayScore: 5, homeScore: 0, status: 'live', inning: 1, half: 'bot',
-        outs: 1, balls: 3, strikes: 2,
-        bases: { first: true, second: false, third: false },
+        outs: 2, balls: 3, strikes: 2,
+        bases: { first: true, second: true, third: true },
         pitcherName: 'Chandler', pitchCount: 7,
         batterName: 'Antonacci', batterOrder: 1, batterAvg: '.268',
       });
