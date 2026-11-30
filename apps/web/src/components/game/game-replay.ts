@@ -71,6 +71,8 @@ export type BallCue =
       kind: TrajectoryKind;
       color: string;
       marker: boolean;
+      /** Field drawing coordinate the baseball is aimed at. */
+      field: { x: number; y: number };
       landing: WorldPoint | null;
       hitType: string | null;
       hitHardness: string | null;
@@ -305,7 +307,10 @@ function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, name
   } else if (CONTACT.has(event.eventType) || chain.some((step) => step.role === 'error')) {
     const fielder = chain[0]?.position ?? firstFielder(event.fieldingSequence);
     const spot = fielder != null ? FIELDER_SPOTS[fielder] : undefined;
-    if (spot) ball = ballTo(spot.x, spot.y, event.hitType ?? null, event.hitHardness ?? null, false, event.eventType);
+    if (spot) {
+      const front = inFrontOf(spot);
+      ball = ballTo(front.x, front.y, event.hitType ?? null, event.hitHardness ?? null, false, event.eventType);
+    }
   } else if (!hadPitches && event.eventType === 'hit_by_pitch') {
     ball = { type: 'pitch', points: PITCH_POINTS };
   } else if (!hadPitches && STRIKEOUTS.has(event.eventType) && !isAutomaticOut(event.eventDetail)) {
@@ -326,7 +331,11 @@ function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook)
     : [];
   const x = finite(event.hitLocationX);
   const y = finite(event.hitLocationY);
-  const landing = beat.ball.type === 'path' && beat.ball.marker && x != null && y != null ? { x, y } : null;
+  const landing = x != null && y != null
+    ? { x, y }
+    : beat.ball.type === 'path'
+      ? beat.ball.field
+      : null;
   const plan = subMoves.length > 0
     ? null
     : planFielding({
@@ -373,6 +382,16 @@ function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook)
   };
 }
 
+/** A spot in front of a fielder, toward home, used only when the scorer did not click a landing. */
+function inFrontOf(spot: { x: number; y: number }): { x: number; y: number } {
+  const plate = FIELD_LANDMARKS.home;
+  const dx = plate.x - spot.x;
+  const dy = plate.y - spot.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const step = Math.min(28, dist * 0.45);
+  return { x: spot.x + (dx / dist) * step, y: spot.y + (dy / dist) * step };
+}
+
 function ballTo(
   x: number,
   y: number,
@@ -392,6 +411,7 @@ function ballTo(
       kind: trajectory.kind,
       color,
       marker,
+      field: { x, y },
       landing: marker ? landing : null,
       hitType,
       hitHardness,
@@ -418,6 +438,7 @@ function ballTo(
     kind: 'none',
     color,
     marker,
+    field: { x, y },
     landing: marker ? landing : null,
     hitType,
     hitHardness,

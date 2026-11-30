@@ -193,9 +193,13 @@ describe('game replay', () => {
     expect(ball.landing).toBeNull();
     expect(ball.color).toBe('#ef4444');
     const fielder = fieldToWorld(FIELDER_SPOTS[1]!.x, FIELDER_SPOTS[1]!.y, 0);
+    const plate = fieldToWorld(FIELD_LANDMARKS.home.x, FIELD_LANDMARKS.home.y, 0);
     const landed = ball.points[ball.points.length - 1]!;
-    expect(landed.x).toBeCloseTo(fielder.x, 5);
-    expect(landed.z).toBeCloseTo(fielder.z, 5);
+    const fromFielder = Math.hypot(landed.x - fielder.x, landed.z - fielder.z);
+    const fromPlate = Math.hypot(landed.x - plate.x, landed.z - plate.z);
+    const span = Math.hypot(fielder.x - plate.x, fielder.z - plate.z);
+    expect(fromFielder).toBeGreaterThan(0.8);
+    expect(fromFielder + fromPlate).toBeCloseTo(span, 1);
     const runner = script.plays[0]?.beats[0]?.runners[0];
     expect(runner).toMatchObject({ id: 4, action: 'out', goal: 'first', steps: 1 });
     const bag = fieldToWorld(FIELD_LANDMARKS.first.x, FIELD_LANDMARKS.first.y, 0);
@@ -567,6 +571,22 @@ describe('game replay', () => {
     expect(ground.fielderMoves.map((move) => move.position)).toEqual([6, 3]);
     expect(ground.throws).toHaveLength(1);
     expect(ground.fielderMoves.find((move) => move.position === 3)?.result).toBe('out');
+    if (ground.ball.type === 'path') {
+      const clicked = fieldToWorld(124.4, 101, 0);
+      const landed = ground.ball.points[ground.ball.points.length - 1]!;
+      expect(landed.x).toBeCloseTo(clicked.x, 4);
+      expect(landed.z).toBeCloseTo(clicked.z, 4);
+      const shortstop = fieldToWorld(FIELDER_SPOTS[6]!.x, FIELDER_SPOTS[6]!.y, 0);
+      expect(Math.hypot(landed.x - shortstop.x, landed.z - shortstop.z)).toBeGreaterThan(0.6);
+      const chase = ground.fielderMoves.find((move) => move.position === 6)!;
+      const arrived = chase.points[chase.points.length - 1]!;
+      expect(arrived.x).toBeCloseTo(clicked.x, 4);
+      expect(arrived.z).toBeCloseTo(clicked.z, 4);
+      expect(ground.throws[0]!.from.x).toBeCloseTo(clicked.x, 4);
+      expect(ground.throws[0]!.from.z).toBeCloseTo(clicked.z, 4);
+      expect(ground.ballArrival).toBeLessThan(chase.end);
+      expect(chase.end).toBeCloseTo(ground.throws[0]!.start, 5);
+    }
     expect(ground.ball.type === 'path' && ground.ball.color).toBe('#ef4444');
     const extra = ground.fielders.find((fielder) => fielder.position === 11)!;
     const center = fieldToWorld(FIELDER_SPOTS[8]!.x, FIELDER_SPOTS[8]!.y, 0);

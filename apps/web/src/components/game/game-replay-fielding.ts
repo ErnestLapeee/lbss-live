@@ -379,6 +379,8 @@ const RECEIVER_BAG: Record<number, { x: number; y: number }> = {
 };
 
 const THROW_SEC = 0.9;
+/** The ball reaches the clicked spot, then the fielder finishes running onto it. */
+const FIELD_LAG = 0.45;
 
 function approach(home: { x: number; y: number }, target: { x: number; y: number }, gap: number): { x: number; y: number } {
   const dx = target.x - home.x;
@@ -443,6 +445,7 @@ export function planFielding(input: {
   });
 
   const flightSec = input.batted ? input.flightSec : 0;
+  const chase = input.batted ? FIELD_LAG : 0;
   const moves: PlannedMove[] = [];
   const first = resolved[0]!;
   const firstPath = fieldPath(homes[0]!, spots[0]!);
@@ -455,13 +458,13 @@ export function planFielding(input: {
       action: 'move',
       points: firstPath ?? [fieldToWorld(homes[0]!.x, homes[0]!.y, 0)],
       startSec: 0,
-      endSec: input.batted ? Math.max(flightSec, 0.2) : 0.2,
+      endSec: (input.batted ? Math.max(flightSec, 0.2) : 0.2) + chase,
       result: firstResult,
     });
   }
 
   const throws: PlannedThrow[] = [];
-  let cursor = flightSec;
+  let cursor = flightSec + chase;
   for (let index = 0; index < resolved.length - 1; index++) {
     const fromSpot = index === 0 && input.batted && input.landing ? input.landing : spots[index]!;
     const toSpot = spots[index + 1]!;
@@ -621,7 +624,7 @@ export function scalePlan(plan: FieldingPlan, motion: number): { moves: FielderM
       start: frac(throwCue.startSec),
       end: frac(throwCue.endSec),
     })),
-    ballArrival: plan.throws.length === 0 ? 1 : frac(plan.flightSec),
+    ballArrival: plan.flightSec > 0 ? frac(plan.flightSec) : 1,
   };
 }
 

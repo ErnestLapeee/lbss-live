@@ -151,10 +151,9 @@ describe('fielding sequence', () => {
       }
       return contained;
     };
-    for (const position of [1, 3, 5]) {
-      expect(inside(FIELDER_SPOTS[position]!), String(position)).toBe(true);
-    }
+    expect(inside(FIELDER_SPOTS[1]!)).toBe(true);
     const mound = FIELDER_SPOTS[1]!;
+    const plate = FIELD_LANDMARKS.home;
     const corners: Array<[number, { x: number; y: number }]> = [
       [3, FIELD_LANDMARKS.first],
       [5, FIELD_LANDMARKS.third],
@@ -163,8 +162,11 @@ describe('fielding sequence', () => {
       const spot = FIELDER_SPOTS[position]!;
       const toBag = Math.hypot(spot.x - bag.x, spot.y - bag.y);
       const toMound = Math.hypot(spot.x - mound.x, spot.y - mound.y);
+      const fromHome = Math.hypot(spot.x - plate.x, spot.y - plate.y);
+      const bagFromHome = Math.hypot(bag.x - plate.x, bag.y - plate.y);
       expect(toBag, String(position)).toBeLessThan(toMound);
       expect(spot.y, String(position)).toBeLessThan(bag.y);
+      expect(fromHome, String(position)).toBeGreaterThan(bagFromHome + 8);
     }
     const baselineY = (x: number) => 78 + Math.abs(x - 150);
     for (const position of [4, 6]) {

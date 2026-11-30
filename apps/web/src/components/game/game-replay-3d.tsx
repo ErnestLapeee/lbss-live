@@ -379,7 +379,7 @@ export function GameReplay3D({
       showHit(beat);
       const throws = beat.throws;
       const arrival = beat.ballArrival ?? 1;
-      const throwing = throws.length > 0 && (beat.ball.type === 'hidden' ? progress >= (throws[0]?.start ?? 0) : progress > arrival + 0.0001);
+      const throwing = throws.length > 0 && progress + 0.0001 >= (throws[0]?.start ?? 1);
       if (beat.ball.type === 'hidden' && !throwing) {
         ball.visible = false;
         trail.visible = false;
@@ -395,7 +395,7 @@ export function GameReplay3D({
       } else if (beat.ball.type === 'path' || beat.ball.type === 'pitch') {
         const points = beat.ball.type === 'path' && beat.ball.kind === 'ground' ? beat.ball.ground : beat.ball.points;
         const along = throws.length > 0 && arrival > 0 ? Math.min(1, progress / arrival) : progress;
-        spot = samplePath(points, easeOut(along));
+        spot = samplePath(points, along);
       } else {
         ball.visible = false;
         trail.visible = false;
@@ -544,11 +544,6 @@ export function GameReplay3D({
 function ease(t: number): number {
   const x = Math.max(0, Math.min(1, t));
   return x * x * (3 - 2 * x);
-}
-
-function easeOut(t: number): number {
-  const x = Math.max(0, Math.min(1, t));
-  return 1 - (1 - x) ** 1.6;
 }
 
 function progressWindow(progress: number, start: number, end: number): number {

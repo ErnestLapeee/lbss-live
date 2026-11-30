@@ -54,9 +54,9 @@ export function batterBoxPoint(bats?: string | null): { x: number; y: number } {
 export const FIELDER_SPOTS: Record<number, { x: number; y: number }> = {
   1: { x: 150, y: 129 },
   2: { x: 150, y: 194 },
-  3: { x: 190, y: 124 },
+  3: { x: 208, y: 108 },
   4: { x: 168, y: 88 },
-  5: { x: 110, y: 124 },
+  5: { x: 92, y: 108 },
   6: { x: 132, y: 88 },
   7: { x: 78, y: 68 },
   8: { x: 150, y: 50 },
