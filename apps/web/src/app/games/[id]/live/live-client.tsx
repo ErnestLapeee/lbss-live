@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useGameSocket } from '@/hooks/useGameSocket';
 import { formatPlayByPlay } from '@/lib/format-play';
@@ -273,6 +273,7 @@ export function LiveGameClient({
   const [tab, setTab] = useState<Tab>('plays');
   const [playMode, setPlayMode] = useState<'compact' | 'expanded'>('compact');
   const [replayOn, setReplayOn] = useState(false);
+  const playListRef = useRef<HTMLDivElement>(null);
   const [replayJump, setReplayJump] = useState<{ eventId: number; nonce: number } | null>(null);
   const [replayCursor, setReplayCursor] = useState<ReplayCursor | null>(null);
   const onReplayCursor = useCallback((cursor: ReplayCursor | null) => {
@@ -1613,6 +1614,7 @@ export function LiveGameClient({
                   jumpEventId={replayJump?.eventId ?? null}
                   jumpNonce={replayJump?.nonce ?? 0}
                   onActiveChange={onReplayCursor}
+                  listRef={playListRef}
                 />
               )}
               {loading ? (
@@ -1620,7 +1622,11 @@ export function LiveGameClient({
               ) : groupedAtBats.length === 0 ? (
                 <p className="text-sm text-text-muted">No plays yet.</p>
               ) : (
-                <div>
+                <div
+                  ref={playListRef}
+                  data-replay-list=""
+                  className={replayOn ? '-mx-4 max-h-[min(36rem,55vh)] overflow-y-auto overscroll-y-contain px-4 sm:-mx-5 sm:px-5' : undefined}
+                >
                   {groupedAtBats.map(group => (
                     <div key={group.key}>
                       <div className="-mx-4 border-y border-border bg-surface-alt px-4 py-1.5 sm:-mx-5 sm:px-5">

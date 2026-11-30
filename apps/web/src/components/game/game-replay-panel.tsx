@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { GameReplay3D } from './game-replay-3d';
 import { halfLabel, type ReplayPlay } from './game-replay';
+import { findReplayRow, scrollReplayRowIntoList } from './game-replay-scroll';
 
 export interface ReplayCursor {
   playId: string;
@@ -14,9 +15,10 @@ interface GameReplayPanelProps {
   jumpEventId: number | null;
   jumpNonce: number;
   onActiveChange: (cursor: ReplayCursor | null) => void;
+  listRef: RefObject<HTMLDivElement | null>;
 }
 
-export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange }: GameReplayPanelProps) {
+export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange, listRef }: GameReplayPanelProps) {
   const [index, setIndex] = useState(0);
   const [beatIndex, setBeatIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -70,16 +72,29 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange 
     }
   }, [plays.length, index]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const current = playsRef.current;
     const play = current[index];
     const beat = play?.beats[beatIndex] ?? play?.beats[0];
     onActiveRef.current(play && beat ? { playId: play.id, eventId: beat.eventId } : null);
-    if (!play || !beat) return;
-    const node = document.querySelector(`[data-replay-event="${beat.eventId}"]`)
-      ?? document.querySelector(`[data-replay-play="${play.id}"]`);
-    node?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [index, beatIndex]);
+
+    const reveal = () => {
+      const active = playsRef.current[index];
+      const activeBeat = active?.beats[beatIndex] ?? active?.beats[0];
+      const list = listRef.current;
+      if (!active || !activeBeat || !list) return;
+      const row = findReplayRow(list, activeBeat.eventId, active.id);
+      // Move only the play list, so the page stays where the viewer left it.
+      if (row) scrollReplayRowIntoList(list, row);
+    };
+    reveal();
+    const list = listRef.current;
+    if (!list) return;
+    // Pitch-by-pitch expands the rows in place. Bring the current line back into the list after that reflow.
+    const observer = new MutationObserver(() => reveal());
+    observer.observe(list, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [index, beatIndex, listRef]);
 
   const play = plays[index] ?? null;
   const beat = play?.beats[beatIndex] ?? play?.beats[0] ?? null;
