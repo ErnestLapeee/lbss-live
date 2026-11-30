@@ -21,7 +21,7 @@
       position: relative;
       box-sizing: border-box;
       width: 680px;
-      height: 162px;
+      height: 148px;
       background: #161616;
       border: 1px solid rgba(255, 255, 255, 0.22);
       border-radius: 4px;
@@ -29,7 +29,7 @@
     }
     .board.on {
       display: grid;
-      grid-template-columns: 118px minmax(0, 1fr) 128px;
+      grid-template-columns: 122px minmax(0, 1fr) 100px;
       grid-template-rows: 1fr 1fr;
     }
     .logos { display: contents; }
@@ -41,7 +41,7 @@
       align-items: center;
       justify-content: center;
       background: transparent;
-      padding: 5px 4px 5px 8px;
+      padding: 1px 0 1px 6px;
       box-sizing: border-box;
       overflow: hidden;
     }
@@ -49,8 +49,8 @@
     #home-logo { grid-row: 2; }
     .logo img {
       display: block;
-      width: 100%;
-      height: 100%;
+      width: 112%;
+      height: 112%;
       object-fit: contain;
       background: transparent;
     }
@@ -58,9 +58,9 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      max-width: 92px;
-      min-height: 28px;
-      padding: 4px 7px;
+      max-width: 104px;
+      min-height: 34px;
+      padding: 5px 8px;
       box-sizing: border-box;
       background: #111;
       border: 1px solid rgba(255, 255, 255, 0.28);
@@ -78,24 +78,38 @@
       grid-row: 1 / span 2;
       min-width: 0;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 70px;
+      grid-template-columns: max-content max-content;
       grid-template-rows: 1fr 1fr;
-      column-gap: 10px;
-      padding: 0 4px 0 6px;
+      column-gap: 14px;
+      justify-content: start;
+      align-content: stretch;
+      position: relative;
+      padding: 0 8px 0 6px;
       box-sizing: border-box;
+    }
+    .teams::after {
+      content: "";
+      position: absolute;
+      left: 4px;
+      right: 0;
+      top: 50%;
+      height: 1px;
+      background: rgba(255, 255, 255, 0.42);
+      pointer-events: none;
     }
     .row {
       grid-column: 1 / -1;
+      position: relative;
       min-width: 0;
       min-height: 0;
       display: grid;
       grid-template-columns: subgrid;
-      grid-template-rows: auto auto;
+      grid-template-rows: auto;
       align-content: center;
-      align-items: baseline;
-      row-gap: 3px;
+      align-items: end;
+      padding: 4px 0 22px;
+      box-sizing: border-box;
     }
-    .row + .row { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42); }
     .abbr {
       grid-column: 1;
       grid-row: 1;
@@ -104,7 +118,7 @@
       font-size: 40px;
       font-weight: 800;
       letter-spacing: -0.03em;
-      line-height: 0.9;
+      line-height: 0.86;
       text-transform: uppercase;
       white-space: nowrap;
       text-overflow: clip;
@@ -112,25 +126,29 @@
     .score {
       grid-column: 2;
       grid-row: 1;
+      position: relative;
+      z-index: 1;
       justify-self: end;
-      width: 100%;
+      align-self: end;
       font-size: 46px;
       font-weight: 800;
-      line-height: 0.86;
+      line-height: 0.8;
       text-align: right;
       font-variant-numeric: tabular-nums;
       font-feature-settings: "tnum" 1;
     }
     .sub {
-      grid-column: 1 / -1;
-      grid-row: 2;
-      min-width: 0;
-      min-height: 16px;
+      position: absolute;
+      left: 0;
+      bottom: 5px;
+      max-width: 268px;
+      min-height: 17px;
       overflow: hidden;
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.045em;
-      line-height: 16px;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.015em;
+      line-height: 17px;
       text-transform: uppercase;
       white-space: nowrap;
       text-overflow: clip;
@@ -144,17 +162,17 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 18px 8px 6px 0;
+      gap: 2px;
+      padding: 4px 8px 4px 0;
       box-sizing: border-box;
     }
     .inning {
-      position: absolute;
-      top: 6px;
-      right: 8px;
+      position: static;
+      align-self: flex-end;
       display: flex;
       align-items: center;
-      gap: 3px;
-      font-size: 14px;
+      gap: 2px;
+      font-size: 13px;
       font-weight: 800;
       line-height: 1;
     }
@@ -171,7 +189,11 @@
       font-size: 11px;
       letter-spacing: 0.12em;
     }
-    .diamond { display: block; }
+    .diamond {
+      display: block;
+      width: 80px;
+      height: 54px;
+    }
     .base {
       fill: transparent;
       stroke: #fff;
@@ -179,21 +201,21 @@
       stroke-linejoin: miter;
       vector-effect: non-scaling-stroke;
     }
-    .base.on { fill: #111; }
+    .base.on { fill: #000; }
     .count {
-      margin-top: 1px;
+      margin-top: 0;
       font-size: 32px;
       font-weight: 800;
       letter-spacing: 0.01em;
-      line-height: 0.95;
+      line-height: 0.88;
       font-variant-numeric: tabular-nums;
       font-feature-settings: "tnum" 1;
     }
     .outs {
       display: flex;
       justify-content: center;
-      gap: 6px;
-      margin-top: 5px;
+      gap: 5px;
+      margin-top: 1px;
       height: 8px;
     }
     .outs i {
@@ -256,7 +278,7 @@
         <span class="arrow up" id="arrow"></span>
         <span class="inning-num" id="inning">1</span>
       </div>
-      <svg class="diamond" width="92" height="60" viewBox="0 0 70 48" aria-hidden="true">
+      <svg class="diamond" viewBox="0 0 70 48" aria-hidden="true">
         <polygon id="base-second" class="base" points="35,1 46,12 35,23 24,12" />
         <polygon id="base-third" class="base" points="22,25 33,36 22,47 11,36" />
         <polygon id="base-first" class="base" points="48,25 59,36 48,47 37,36" />
@@ -269,7 +291,7 @@
   <div class="setup" id="setup">
     <h1>LBSS scoreboard for OBS</h1>
     <p>Add a Browser source. Set the URL to this page with the game id, for example <code>/obs/scoreboard.html?game=123</code>.</p>
-    <p>Width 680, height 162. Turn on the transparent background.</p>
+    <p>Width 680, height 148. Turn on the transparent background.</p>
   </div>
   <script>
     function resolveTeamLogoUrl(logoUrl) {
