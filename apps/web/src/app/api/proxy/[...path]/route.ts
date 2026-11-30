@@ -14,7 +14,7 @@ function upstreamFetchOptions(path: string[], searchParams: URLSearchParams): Re
   if (searchParams.get('status') === 'live') {
     return { cache: 'no-store' };
   }
-  if (/\/games\/\d+\/(events|lineups|boxscore|pitching-boxscore|fielding-boxscore)/.test(p)) {
+  if (/\/games\/\d+\/(events|situation|lineups|boxscore|pitching-boxscore|fielding-boxscore)/.test(p)) {
     return { cache: 'no-store' };
   }
   if (p.startsWith('public/stats/') || p.startsWith('public/standings')) {
@@ -35,7 +35,7 @@ function upstreamFetchOptions(path: string[], searchParams: URLSearchParams): Re
 function responseCacheControl(path: string[], searchParams: URLSearchParams): string {
   const p = proxyPathKey(path);
   if (searchParams.get('status') === 'live') return 'no-store';
-  if (/\/games\/\d+\/(events|lineups|boxscore|pitching-boxscore|fielding-boxscore)/.test(p)) {
+  if (/\/games\/\d+\/(events|situation|lineups|boxscore|pitching-boxscore|fielding-boxscore)/.test(p)) {
     return 'no-store';
   }
   if (p.startsWith('public/stats/') || p.startsWith('public/standings')) {

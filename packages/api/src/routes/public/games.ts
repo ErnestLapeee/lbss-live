@@ -18,7 +18,62 @@ import { eq, and, gte, lte, sql, desc, sum, inArray, or, gt } from 'drizzle-orm'
 import { rowsFromExecute } from '../../lib/pg-result.js';
 import { sqlIntArray } from '../../lib/sql-int-array.js';
 import { gamesTableHasOfficialColumns } from '../../lib/games-official-columns.js';
-import { buildPublicLineScores } from '@lbss/shared';
+import { buildPublicLineScores, reduceGameState, type GameEvent } from '@lbss/shared';
+import { scoreboardSituation } from '../../lib/scoreboard-situation.js';
+
+function toScoreboardEvent(row: {
+  id: number;
+  gameId: number;
+  eventNumber: number;
+  inning: number;
+  half: string;
+  batterId: number | null;
+  pitcherId: number | null;
+  eventType: string;
+  eventDetail: string | null;
+  rbi: number | null;
+  runsScored: number | null;
+  outsRecorded: number | null;
+  errorsOnPlay: number | null;
+  balls: number | null;
+  strikes: number | null;
+  runnerFirstId: number | null;
+  runnerSecondId: number | null;
+  runnerThirdId: number | null;
+  runnersScored: unknown;
+  isDeleted: boolean | null;
+  createdAt: Date | null;
+  createdBy: number | null;
+}): GameEvent {
+  const halfRaw = String(row.half ?? 'top').trim().toLowerCase();
+  const scored = Array.isArray(row.runnersScored)
+    ? row.runnersScored.map((value) => Number(value)).filter((value) => Number.isFinite(value))
+    : [];
+  return {
+    id: row.id,
+    gameId: row.gameId,
+    eventNumber: row.eventNumber,
+    inning: row.inning,
+    half: halfRaw === 'bottom' || halfRaw === 'bot' ? 'bot' : 'top',
+    batterId: row.batterId,
+    pitcherId: row.pitcherId,
+    eventType: row.eventType as GameEvent['eventType'],
+    eventDetail: row.eventDetail,
+    rbi: row.rbi ?? 0,
+    runsScored: row.runsScored ?? 0,
+    outsRecorded: row.outsRecorded ?? 0,
+    errorsOnPlay: row.errorsOnPlay ?? 0,
+    balls: row.balls ?? 0,
+    strikes: row.strikes ?? 0,
+    runnerFirstId: row.runnerFirstId,
+    runnerSecondId: row.runnerSecondId,
+    runnerThirdId: row.runnerThirdId,
+    runnersScored: scored,
+    isDeleted: Boolean(row.isDeleted),
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : '',
+    createdBy: row.createdBy,
+  };
+}
 
 export async function gamesRoutes(app: FastifyInstance) {
   // GET / - list games with optional filters: seasonId, leagueId, status, from/to dates
@@ -561,6 +616,77 @@ export async function gamesRoutes(app: FastifyInstance) {
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch events' });
+    }
+  });
+
+  // GET /:id/situation — score, outs, count, and occupied bases for the OBS scoreboard.
+  app.get<{ Params: { id: string } }>('/:id/situation', async (request, reply) => {
+    try {
+      const id = parseInt(request.params.id, 10);
+      if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
+
+      const [game] = await db
+        .select({
+          id: games.id,
+          status: games.status,
+          homeTeamId: games.homeTeamId,
+          awayTeamId: games.awayTeamId,
+        })
+        .from(games)
+        .where(eq(games.id, id))
+        .limit(1);
+      if (!game) return reply.status(404).send({ message: 'Game not found' });
+
+      const [teamRows, evts] = await Promise.all([
+        db
+          .select({ id: teams.id, name: teams.name, shortName: teams.shortName })
+          .from(teams)
+          .where(inArray(teams.id, [game.homeTeamId, game.awayTeamId])),
+        db
+          .select({
+            id: gameEvents.id,
+            gameId: gameEvents.gameId,
+            eventNumber: gameEvents.eventNumber,
+            inning: gameEvents.inning,
+            half: gameEvents.half,
+            batterId: gameEvents.batterId,
+            pitcherId: gameEvents.pitcherId,
+            eventType: gameEvents.eventType,
+            eventDetail: gameEvents.eventDetail,
+            rbi: gameEvents.rbi,
+            runsScored: gameEvents.runsScored,
+            outsRecorded: gameEvents.outsRecorded,
+            errorsOnPlay: gameEvents.errorsOnPlay,
+            balls: gameEvents.balls,
+            strikes: gameEvents.strikes,
+            runnerFirstId: gameEvents.runnerFirstId,
+            runnerSecondId: gameEvents.runnerSecondId,
+            runnerThirdId: gameEvents.runnerThirdId,
+            runnersScored: gameEvents.runnersScored,
+            isDeleted: gameEvents.isDeleted,
+            createdAt: gameEvents.createdAt,
+            createdBy: gameEvents.createdBy,
+          })
+          .from(gameEvents)
+          .where(and(eq(gameEvents.gameId, id), eq(gameEvents.isDeleted, false)))
+          .orderBy(gameEvents.eventNumber),
+      ]);
+      const teamById = new Map(teamRows.map((team) => [team.id, team]));
+      const away = teamById.get(game.awayTeamId);
+      const home = teamById.get(game.homeTeamId);
+      const state = reduceGameState(evts.map(toScoreboardEvent));
+      return reply.send(scoreboardSituation({
+        id: game.id,
+        status: game.status,
+        state,
+        awayName: away?.name,
+        awayShort: away?.shortName,
+        homeName: home?.name,
+        homeShort: home?.shortName,
+      }));
+    } catch (err) {
+      request.log.error(err);
+      return reply.status(500).send({ message: 'Failed to fetch game situation' });
     }
   });
 
