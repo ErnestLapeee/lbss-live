@@ -44,7 +44,9 @@ describe('batted ball meshes', () => {
     const pop = draw('pop_up', 'fly_out');
     const line = draw('line_drive', 'single');
     const ground = draw('grounder', 'ground_out');
-    const tubes = (group: THREE.Group) => group.children.filter((child) => child instanceof THREE.Mesh && child.geometry.type === 'TubeGeometry');
+    const tubes = (group: THREE.Group) => group.children.filter((child): child is THREE.Mesh => (
+      child instanceof THREE.Mesh && child.geometry.type === 'TubeGeometry'
+    ));
     expect(tubes(fly.parent)).toHaveLength(3);
     expect(tubes(pop.parent)).toHaveLength(3);
     expect(tubes(line.parent)).toHaveLength(3);
