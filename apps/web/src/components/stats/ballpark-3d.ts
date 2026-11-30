@@ -17,6 +17,34 @@ export const FIELD_LANDMARKS = {
 } as const;
 
 /**
+ * Center of the home-plate mesh. A runner who scores, or who is standing at
+ * home, is placed on this same point so the body sits on the plate.
+ */
+export const HOME_PLATE = { x: 150, y: 184 } as const;
+
+/** The four corners of the plate mesh, around {@link HOME_PLATE}. */
+export function homePlateOutline(): { x: number; y: number }[] {
+  return [
+    { x: HOME_PLATE.x, y: HOME_PLATE.y - 4 },
+    { x: HOME_PLATE.x - 3, y: HOME_PLATE.y },
+    { x: HOME_PLATE.x, y: HOME_PLATE.y + 4 },
+    { x: HOME_PLATE.x + 3, y: HOME_PLATE.y },
+  ];
+}
+
+/**
+ * Where a batter stands beside the plate.
+ * Field x grows toward first base. A left-handed batter stands on that side.
+ * A right-handed batter stands on the third-base side. Switch-hitters and
+ * anyone without a recorded hand use the right-handed box.
+ */
+export function batterBoxPoint(bats?: string | null): { x: number; y: number } {
+  const hand = (bats ?? '').trim().toUpperCase();
+  const towardFirst = hand === 'L' ? 1 : -1;
+  return { x: HOME_PLATE.x + towardFirst * 8, y: HOME_PLATE.y + 1 };
+}
+
+/**
  * Defensive spots on this field drawing.
  * 1–9 are the standard positions. 11–16 are youth extra fielders (EF–EF6),
  * placed in the gaps so they do not stand on a regular fielder.
@@ -205,12 +233,7 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
     scene.add(base);
   }
 
-  const plateGeometry = trackGeometry(new THREE.ShapeGeometry(shapeFromField([
-    { x: 150, y: 180 },
-    { x: 147, y: 184 },
-    { x: 150, y: 188 },
-    { x: 153, y: 184 },
-  ])));
+  const plateGeometry = trackGeometry(new THREE.ShapeGeometry(shapeFromField(homePlateOutline())));
   plateGeometry.rotateX(-Math.PI / 2);
   plateGeometry.translate(0, BALLPARK_SURFACE + 0.04, 0);
   scene.add(new THREE.Mesh(plateGeometry, plateMaterial));

@@ -89,6 +89,7 @@ function normalizeGameEventRow(r: Record<string, unknown>): Record<string, unkno
     runnerThirdId: toNullableInt(pick(r, 'runnerThirdId', 'runner_third_id')),
     runnersScored: toNumArray(pick(r, 'runnersScored', 'runners_scored')),
     batterName: (pick<string | null>(r, 'batterName', 'batter_name') ?? null) as string | null,
+    batterBats: (pick<string | null>(r, 'batterBats', 'batter_bats') ?? null) as string | null,
     pitcherName: (pick<string | null>(r, 'pitcherName', 'pitcher_name') ?? null) as string | null,
     runnerFirstName: (pick<string | null>(r, 'runnerFirstName', 'runner_first_name') ?? null) as string | null,
     runnerSecondName: (pick<string | null>(r, 'runnerSecondName', 'runner_second_name') ?? null) as string | null,
