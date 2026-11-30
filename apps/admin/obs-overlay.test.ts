@@ -28,7 +28,9 @@ test('the scoring control shows the full url, a copy button, and the OBS size', 
   const html = renderToStaticMarkup(createElement(ObsOverlayLink, { gameId: 93 }));
   assert.match(html, /https:\/\/lbssweb-production\.up\.railway\.app\/obs\/scoreboard\.html\?game=93/);
   assert.match(html, />Copy</);
-  assert.match(html, /Browser source, 560×160, transparent background/);
+  assert.match(html, /OBS: Browser source, 560×160, transparent background/);
+  assert.match(html, /text-blue-400/);
+  assert.doesNotMatch(html, /max-w-6xl|bg-black\/30/);
   const other = renderToStaticMarkup(createElement(ObsOverlayLink, { gameId: 7 }));
   assert.match(other, /scoreboard\.html\?game=7/);
   assert.doesNotMatch(other, /game=93/);

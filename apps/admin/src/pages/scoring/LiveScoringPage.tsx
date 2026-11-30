@@ -2342,7 +2342,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
             </button>
           </div>
         </div>
-        <ObsOverlayLink gameId={gameId} />
         <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden px-3 py-3 sm:p-4">
           <div className="mb-3 shrink-0 grid gap-3 rounded-lg border border-white/10 bg-white/5 p-4 sm:grid-cols-2">
             <label className="block">
@@ -2856,8 +2855,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           </div>
         </div>
       </div>
-
-      <ObsOverlayLink gameId={gameId} />
 
       {/* ── Main content: stack on phone/tablet, row on lg+ ── */}
       <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row ${isWizardFocus ? 'max-w-none' : 'max-w-6xl'}`}>
@@ -4243,7 +4240,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
             {step === 'misc' && (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-white/10 bg-scoring-panel">
                 <div className="min-h-0 flex-1 divide-y divide-white/5 overflow-y-auto">
-                  {[
+                  {([
                     { label: 'Pitching Change', fn: () => { setSubTeamId(fieldingTeamId ?? null); setSubPosition(1); setStep('sub_defense'); } },
                     { label: 'Replace Lineup Player', fn: () => {
                       if (!currentBatter) return;
@@ -4266,14 +4263,19 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                       setStep('misc_runner_second');
                     } },
                     { label: youthGame ? 'End half inning (no out)' : 'End half inning', fn: handleEndHalfInning },
+                    { obs: true as const },
                     { label: 'Adjust Score', fn: openAdjustScore },
                     { label: 'Adjust active lineups', fn: openLineupAdjust },
                     { label: 'End Game', fn: handleFinalize },
-                  ].map(item => (
-                    <button key={item.label} onClick={item.fn}
-                      className="w-full py-3 px-4 text-sm text-blue-400 hover:bg-white/5 text-center transition-colors">
-                      {item.label}
-                    </button>
+                  ] satisfies Array<{ label: string; fn: () => void } | { obs: true }>).map((item) => (
+                    'obs' in item ? (
+                      <ObsOverlayLink key="obs-overlay" gameId={gameId} />
+                    ) : (
+                      <button key={item.label} onClick={item.fn}
+                        className="w-full py-3 px-4 text-sm text-blue-400 hover:bg-white/5 text-center transition-colors">
+                        {item.label}
+                      </button>
+                    )
                   ))}
                 </div>
                 <button onClick={cancelWizard} className="py-3 text-white/40 text-xs font-bold uppercase border-t border-white/10 hover:text-white/60 shrink-0">CANCEL</button>
