@@ -338,39 +338,30 @@
     const setup = document.getElementById('setup');
     const dot = document.getElementById('dot');
 
-    // Main line is a short broadcast code, about 3–8 letters, always fully
-    // visible. A saved code with no spaces (PIT, CHW) stays. Longer names drop
-    // an age suffix, then use the first word that fits (RED, PLATONE) or initials.
+    // A broadcast label that fits the row in full. Never an ellipsis.
+    // Saved short names of about 10 characters stay. Longer youth names
+    // ("Red Bulls U11") drop the age token or trim to a word that fits.
     function broadcastAbbr(value) {
       const raw = String(value || '').replace(/\s+/g, ' ').trim();
       if (!raw) return '';
-      if (raw.length <= 8 && !/[\s/]/.test(raw)) return raw;
-
-      const stripped = raw
-        .replace(/(?:^|\s)(?:u\s*-?\s*\d{1,2}|\d{1,2}\s*u)(?=\s|$)/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim() || raw;
-      const words = stripped
-        .split(/[\s/]+/)
-        .map((part) => part.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
-        .filter(Boolean);
-      if (!words.length) return raw.replace(/[\s/]+/g, '').slice(0, 8);
-
-      if (words.length >= 3) {
-        const initials = words.map((word) => word.charAt(0)).join('');
-        if (initials.length >= 3 && initials.length <= 8) return initials;
+      if (raw.length <= 10) return raw;
+      const stripped = raw.replace(/\s+(?:u\s*-?\s*\d{1,2}|\d{1,2}\s*u)$/i, '').trim();
+      if (stripped && stripped.length >= 2 && stripped.length <= 10) return stripped;
+      const base = stripped || raw;
+      const parts = base.split(/[\s/]+/).filter(Boolean);
+      if (parts.length >= 2) {
+        let built = '';
+        for (const part of parts) {
+          const next = built ? built + ' ' + part : part;
+          if (next.length > 10) break;
+          if (part.length < 2 && !built) break;
+          built = next;
+        }
+        if (built.length >= 3 && built.length <= 10) return built;
+        const initials = parts.map((part) => part.charAt(0)).join('');
+        if (initials.length >= 2 && initials.length <= 10) return initials;
       }
-
-      const fitted = words.find((word) => word.length >= 3 && word.length <= 8);
-      if (fitted) return fitted;
-
-      if (words.length >= 2) {
-        const initials = words.map((word) => word.charAt(0)).join('');
-        if (initials.length >= 2 && initials.length <= 8) return initials;
-      }
-
-      const stem = words[0];
-      return stem.length <= 8 ? stem : stem.slice(0, 6);
+      return base.slice(0, 10).trim();
     }
 
     function fitAbbr(el, full) {
