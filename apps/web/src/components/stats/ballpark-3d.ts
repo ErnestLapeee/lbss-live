@@ -48,6 +48,7 @@ export function batterBoxPoint(bats?: string | null): { x: number; y: number } {
  * Defensive spots on this field drawing.
  * 1–9 are the standard positions. 11–16 are youth extra fielders (EF–EF6),
  * placed in the gaps so they do not stand on a regular fielder.
+ * Outfielders stay in the grass, in front of the fence.
  * 10 is the designated hitter and has no spot.
  */
 export const FIELDER_SPOTS: Record<number, { x: number; y: number }> = {
@@ -57,15 +58,15 @@ export const FIELDER_SPOTS: Record<number, { x: number; y: number }> = {
   4: { x: 174, y: 110 },
   5: { x: 108, y: 138 },
   6: { x: 126, y: 110 },
-  7: { x: 108, y: 38 },
-  8: { x: 150, y: 14 },
-  9: { x: 192, y: 38 },
-  11: { x: 150, y: 52 },
-  12: { x: 128, y: 28 },
-  13: { x: 172, y: 28 },
-  14: { x: 84, y: 58 },
-  15: { x: 216, y: 58 },
-  16: { x: 150, y: 70 },
+  7: { x: 78, y: 68 },
+  8: { x: 150, y: 50 },
+  9: { x: 222, y: 68 },
+  11: { x: 114, y: 58 },
+  12: { x: 186, y: 58 },
+  13: { x: 150, y: 66 },
+  14: { x: 62, y: 84 },
+  15: { x: 238, y: 84 },
+  16: { x: 168, y: 52 },
 };
 
 export function liftPoint(point: WorldPoint, extra = 0) {
@@ -172,7 +173,6 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
   const grassMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0x3fa45f, side: THREE.DoubleSide }));
   const dirtMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xc98545, side: THREE.DoubleSide }));
   const moundMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xd7a15c, side: THREE.DoubleSide }));
-  const trackDirtMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xb08968, side: THREE.DoubleSide }));
   const chalkMaterial = trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide }));
   const stripeMaterial = trackMaterial(new THREE.MeshBasicMaterial({ color: 0x2f8a50, transparent: true, opacity: 0.45, side: THREE.DoubleSide }));
   const fenceMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xb7c4d0, side: THREE.DoubleSide }));
@@ -183,17 +183,6 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
   const grassGeometry = trackGeometry(new THREE.ExtrudeGeometry(shapeFromField(grass), { depth: BALLPARK_SURFACE, bevelEnabled: false }));
   grassGeometry.rotateX(-Math.PI / 2);
   scene.add(new THREE.Mesh(grassGeometry, grassMaterial));
-
-  const dirt = [
-    { x: 150, y: 78 },
-    { x: 202, y: 130 },
-    { x: 150, y: 182 },
-    { x: 98, y: 130 },
-  ];
-  const dirtGeometry = trackGeometry(new THREE.ShapeGeometry(shapeFromField(dirt)));
-  dirtGeometry.rotateX(-Math.PI / 2);
-  dirtGeometry.translate(0, BALLPARK_SURFACE + 0.012, 0);
-  scene.add(new THREE.Mesh(dirtGeometry, dirtMaterial));
 
   const catcherBox = [
     { x: 124, y: 172 },
@@ -223,9 +212,6 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
   addRibbon(fieldLine([{ x: 150, y: 182 }, { x: 98, y: 130 }]), 0.05, chalkMaterial);
   addRibbon(fieldLine([{ x: 98, y: 130 }, { x: 150, y: 78 }]), 0.045, chalkMaterial);
   addRibbon(fieldLine([{ x: 202, y: 130 }, { x: 150, y: 78 }]), 0.045, chalkMaterial);
-
-  const warning = sampleQuad({ x: 54, y: 80 }, { x: 150, y: -6 }, { x: 246, y: 80 }, 48);
-  addRibbon(fieldLine(warning, 0.025), 0.85, trackDirtMaterial);
 
   const box = (x0: number, x1: number, y0: number, y1: number) => {
     addRibbon(fieldLine([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }, { x: x0, y: y0 }], 0.05), 0.035, chalkMaterial);

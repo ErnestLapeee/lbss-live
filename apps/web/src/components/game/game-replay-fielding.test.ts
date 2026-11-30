@@ -159,6 +159,20 @@ describe('fielding sequence', () => {
     expect(FIELDER_SPOTS[2]!.x).toBeLessThan(178);
   });
 
+  it('keeps every outfielder in the grass in front of the fence', () => {
+    const fenceY = (x: number) => {
+      const t = (x - 46) / 208;
+      return 77 - 190 * t * (1 - t);
+    };
+    for (const position of [7, 8, 9, 11, 12, 13, 14, 15, 16]) {
+      const spot = FIELDER_SPOTS[position]!;
+      expect(spot.y - fenceY(spot.x), String(position)).toBeGreaterThan(14);
+      expect(spot.x, String(position)).toBeGreaterThan(50);
+      expect(spot.x, String(position)).toBeLessThan(250);
+    }
+    expect(FIELDER_SPOTS[9]!.x - FIELDER_SPOTS[7]!.x).toBeGreaterThan(120);
+  });
+
   it('does not throw to a fielder the lineup does not have', () => {
     const plan = planFielding({
       eventType: 'ground_out',
