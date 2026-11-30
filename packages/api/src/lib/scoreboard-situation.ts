@@ -1,4 +1,4 @@
-import type { GameState } from '@lbss/shared';
+import { isPlateAppearanceEvent, type GameState } from '@lbss/shared';
 
 export interface ScoreboardSituation {
   id: number;
@@ -13,6 +13,41 @@ export interface ScoreboardSituation {
   bases: { first: boolean; second: boolean; third: boolean };
   awayName: string;
   homeName: string;
+  /** Saved short name, or the full name when the team has none. */
+  awayAbbr: string;
+  homeAbbr: string;
+  awayLogoUrl: string | null;
+  homeLogoUrl: string | null;
+  pitcherName: string | null;
+  /**
+   * Pitches this pitcher has thrown in the game — the "P:" on the bug.
+   * Null when the events never identify a pitcher.
+   */
+  pitchCount: number | null;
+  batterName: string | null;
+  batterOrder: number | null;
+  /** Season average like ".268", or null when no stat is stored. */
+  batterAvg: string | null;
+}
+
+export interface ScoreboardEventLite {
+  eventNumber: number;
+  inning: number;
+  half: string;
+  batterId: number | null;
+  pitcherId: number | null;
+  eventType: string;
+  eventDetail?: string | null;
+  isDeleted?: boolean | null;
+}
+
+export interface ScoreboardLineupSpot {
+  teamId: number;
+  playerId: number | null;
+  battingOrder: number | null;
+  position: number | null;
+  isStarter?: boolean | null;
+  isActive?: boolean | null;
 }
 
 /** Short name when the team has one, otherwise the full name. */
@@ -23,6 +58,155 @@ export function teamLabel(shortName: string | null | undefined, name: string | n
   return full || 'Team';
 }
 
+function cleanText(value: string | null | undefined): string | null {
+  const text = (value ?? '').trim();
+  return text || null;
+}
+
+/** Last name, the way the bug prints it. Falls back to the given name. */
+export function broadcastPlayerName(first: string | null | undefined, last: string | null | undefined): string | null {
+  return cleanText(last) ?? cleanText(first);
+}
+
+/** ".268" from a stored average. 1.000 stays 1.000. Null when the value is missing. */
+export function formatBattingAvg(value: string | number | null | undefined): string | null {
+  if (value == null || value === '') return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  const fixed = n.toFixed(3);
+  return fixed.startsWith('0') ? fixed.slice(1) : fixed;
+}
+
+/**
+ * Prefer the batting team's stored season average. With more than one team row,
+ * combine that player's hits and at-bats. Never invents a number when at-bats are missing.
+ */
+export function battingAverageFromSeason(
+  rows: Array<{ teamId: number; hits: number | null; atBats: number | null; battingAvg: string | null }>,
+  teamId: number | null,
+): string | null {
+  if (!rows.length) return null;
+  const onTeam = teamId == null ? [] : rows.filter((row) => row.teamId === teamId);
+  const chosen = onTeam.length ? onTeam : rows;
+  if (chosen.length === 1) {
+    const stored = formatBattingAvg(chosen[0].battingAvg);
+    if (stored) return stored;
+  }
+  const hits = chosen.reduce((sum, row) => sum + (row.hits ?? 0), 0);
+  const atBats = chosen.reduce((sum, row) => sum + (row.atBats ?? 0), 0);
+  if (atBats <= 0) return null;
+  return formatBattingAvg(hits / atBats);
+}
+
+function halfOf(value: string | null | undefined): 'top' | 'bot' {
+  const raw = String(value ?? '').trim().toLowerCase();
+  return raw === 'bot' || raw === 'bottom' ? 'bot' : 'top';
+}
+
+/**
+ * One pitch for the "P:" count.
+ * Each pitch event is a pitch. The plate-appearance result is the pitch that
+ * ended the at-bat: the scorer stores ball four, strike three, and the ball in
+ * play as that result, not as a second pitch event. Runner plays are not pitches.
+ */
+function isThrownPitch(eventType: string): boolean {
+  return eventType === 'pitch' || isPlateAppearanceEvent(eventType);
+}
+
+function pitchingChange(detail: string | null | undefined): { teamId: number; playerId: number } | null {
+  if (!detail) return null;
+  try {
+    const parsed = JSON.parse(detail) as { kind?: string; position?: number; teamId?: number; inPlayerId?: number };
+    if (parsed.kind === 'player_change' && parsed.position === 1 && parsed.teamId && parsed.inPlayerId) {
+      return { teamId: parsed.teamId, playerId: parsed.inPlayerId };
+    }
+  } catch {
+    // Substitution detail is free text on older events.
+  }
+  return null;
+}
+
+/**
+ * Current pitcher (the one fielding this half) and the batter of the open plate appearance.
+ * Pitch count is that pitcher's pitches in the game. The batter is whoever has a pitch
+ * in this half since the last plate appearance ended; runner events do not change the batter.
+ */
+export function broadcastMatchup(input: {
+  state: Pick<GameState, 'inning' | 'half'>;
+  homeTeamId: number;
+  awayTeamId: number;
+  events: ScoreboardEventLite[];
+  lineup?: ScoreboardLineupSpot[];
+}): {
+  pitcherId: number | null;
+  pitchCount: number | null;
+  batterId: number | null;
+  batterOrder: number | null;
+} {
+  const lineup = input.lineup ?? [];
+  const startingPitcher = (teamId: number): number | null => {
+    const pitchers = lineup.filter((row) => row.teamId === teamId && row.position === 1 && row.playerId != null);
+    const starter = pitchers.find((row) => row.isStarter === true);
+    if (starter?.playerId != null) return starter.playerId;
+    const active = pitchers.find((row) => row.isActive !== false);
+    return active?.playerId ?? null;
+  };
+
+  let homePitcher = startingPitcher(input.homeTeamId);
+  let awayPitcher = startingPitcher(input.awayTeamId);
+  const pitches = new Map<number, number>();
+  let batterId: number | null = null;
+  const inning = Math.max(1, input.state.inning);
+  const half = input.state.half === 'bot' ? 'bot' : 'top';
+
+  const events = input.events
+    .filter((event) => !event.isDeleted)
+    .slice()
+    .sort((a, b) => a.eventNumber - b.eventNumber);
+
+  for (const event of events) {
+    if (event.eventType === 'substitution') {
+      const change = pitchingChange(event.eventDetail);
+      if (change?.teamId === input.homeTeamId) homePitcher = change.playerId;
+      else if (change?.teamId === input.awayTeamId) awayPitcher = change.playerId;
+      continue;
+    }
+
+    const eventHalf = halfOf(event.half);
+    const fieldingPitcher = eventHalf === 'top' ? homePitcher : awayPitcher;
+    const pitcherId = event.pitcherId ?? fieldingPitcher;
+    if (event.pitcherId != null) {
+      if (eventHalf === 'top') homePitcher = event.pitcherId;
+      else awayPitcher = event.pitcherId;
+    }
+    if (pitcherId != null && isThrownPitch(event.eventType)) {
+      pitches.set(pitcherId, (pitches.get(pitcherId) ?? 0) + 1);
+    }
+
+    if (event.inning !== inning || eventHalf !== half) continue;
+    if (event.eventType === 'pitch' && event.batterId != null) batterId = event.batterId;
+    else if (isPlateAppearanceEvent(event.eventType)) batterId = null;
+  }
+
+  const pitcherId = half === 'top' ? homePitcher : awayPitcher;
+  const battingTeamId = half === 'bot' ? input.homeTeamId : input.awayTeamId;
+  const spot = batterId == null
+    ? undefined
+    : lineup.find((row) =>
+      row.playerId === batterId
+      && row.teamId === battingTeamId
+      && row.isActive !== false
+      && (row.battingOrder ?? 0) > 0,
+    );
+
+  return {
+    pitcherId,
+    pitchCount: pitcherId == null ? null : (pitches.get(pitcherId) ?? 0),
+    batterId,
+    batterOrder: spot?.battingOrder ?? null,
+  };
+}
+
 export function scoreboardSituation(input: {
   id: number;
   status: string | null | undefined;
@@ -31,8 +215,23 @@ export function scoreboardSituation(input: {
   awayShort: string | null | undefined;
   homeName: string | null | undefined;
   homeShort: string | null | undefined;
+  awayLogoUrl?: string | null;
+  homeLogoUrl?: string | null;
+  pitcherName?: string | null;
+  pitchCount?: number | null;
+  batterName?: string | null;
+  batterOrder?: number | null;
+  batterAvg?: string | null;
 }): ScoreboardSituation {
   const outs = Math.max(0, Math.min(3, input.state.outs));
+  const awayAbbr = teamLabel(input.awayShort, input.awayName);
+  const homeAbbr = teamLabel(input.homeShort, input.homeName);
+  const pitchCount = input.pitchCount == null || !Number.isFinite(input.pitchCount)
+    ? null
+    : Math.max(0, Math.floor(input.pitchCount));
+  const order = input.batterOrder == null || !Number.isFinite(input.batterOrder)
+    ? null
+    : Math.floor(input.batterOrder);
   return {
     id: input.id,
     status: (input.status ?? 'scheduled').trim() || 'scheduled',
@@ -48,7 +247,16 @@ export function scoreboardSituation(input: {
       second: input.state.bases.second != null,
       third: input.state.bases.third != null,
     },
-    awayName: teamLabel(input.awayShort, input.awayName),
-    homeName: teamLabel(input.homeShort, input.homeName),
+    awayName: awayAbbr,
+    homeName: homeAbbr,
+    awayAbbr,
+    homeAbbr,
+    awayLogoUrl: cleanText(input.awayLogoUrl),
+    homeLogoUrl: cleanText(input.homeLogoUrl),
+    pitcherName: cleanText(input.pitcherName),
+    pitchCount,
+    batterName: cleanText(input.batterName),
+    batterOrder: order != null && order > 0 ? order : null,
+    batterAvg: formatBattingAvg(input.batterAvg),
   };
 }

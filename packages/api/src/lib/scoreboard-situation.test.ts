@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initialGameState } from '@lbss/shared';
-import { scoreboardSituation, teamLabel } from './scoreboard-situation.js';
+import {
+  battingAverageFromSeason,
+  broadcastMatchup,
+  broadcastPlayerName,
+  formatBattingAvg,
+  scoreboardSituation,
+  teamLabel,
+  type ScoreboardEventLite,
+} from './scoreboard-situation.js';
 
 test('a team label prefers the short name', () => {
   assert.equal(teamLabel('RIG', 'Rigas Lauvas'), 'RIG');
@@ -28,6 +36,13 @@ test('the scoreboard reports occupied bases without runner ids', () => {
     awayShort: 'RIG',
     homeName: 'Liepaja',
     homeShort: null,
+    awayLogoUrl: '/api/public/teams/3/logo?v=2',
+    homeLogoUrl: '  ',
+    pitcherName: 'Chandler',
+    pitchCount: 7,
+    batterName: 'Antonacci',
+    batterOrder: 1,
+    batterAvg: '0.268',
   });
 
   assert.deepEqual(board, {
@@ -43,5 +58,159 @@ test('the scoreboard reports occupied bases without runner ids', () => {
     bases: { first: true, second: false, third: true },
     awayName: 'RIG',
     homeName: 'Liepaja',
+    awayAbbr: 'RIG',
+    homeAbbr: 'Liepaja',
+    awayLogoUrl: '/api/public/teams/3/logo?v=2',
+    homeLogoUrl: null,
+    pitcherName: 'Chandler',
+    pitchCount: 7,
+    batterName: 'Antonacci',
+    batterOrder: 1,
+    batterAvg: '.268',
   });
+});
+
+test('a scheduled game still builds a scorebug when the secondary lines are missing', () => {
+  const board = scoreboardSituation({
+    id: 1,
+    status: null,
+    state: initialGameState(),
+    awayName: 'Away Club',
+    awayShort: null,
+    homeName: null,
+    homeShort: null,
+  });
+  assert.equal(board.status, 'scheduled');
+  assert.equal(board.awayAbbr, 'Away Club');
+  assert.equal(board.homeAbbr, 'Team');
+  assert.equal(board.awayLogoUrl, null);
+  assert.equal(board.pitcherName, null);
+  assert.equal(board.pitchCount, null);
+  assert.equal(board.batterName, null);
+  assert.equal(board.batterAvg, null);
+});
+
+test('batting average drops the leading zero and stays blank when unknown', () => {
+  assert.equal(formatBattingAvg('0.268'), '.268');
+  assert.equal(formatBattingAvg(1), '1.000');
+  assert.equal(formatBattingAvg(null), null);
+  assert.equal(formatBattingAvg(''), null);
+  assert.equal(broadcastPlayerName('Bubba', 'Chandler'), 'Chandler');
+  assert.equal(broadcastPlayerName('Prince', '  '), 'Prince');
+  assert.equal(battingAverageFromSeason([
+    { teamId: 2, hits: 20, atBats: 80, battingAvg: '0.250' },
+  ], 2), '.250');
+  assert.equal(battingAverageFromSeason([
+    { teamId: 2, hits: 1, atBats: 4, battingAvg: null },
+    { teamId: 8, hits: 2, atBats: 4, battingAvg: null },
+  ], 8), '.500');
+  assert.equal(battingAverageFromSeason([], 2), null);
+  assert.equal(battingAverageFromSeason([
+    { teamId: 2, hits: 0, atBats: 0, battingAvg: null },
+  ], 2), null);
+});
+
+function pitch(n: number, batterId: number, pitcherId: number | null, half = 'top'): ScoreboardEventLite {
+  return { eventNumber: n, inning: 1, half, batterId, pitcherId, eventType: 'pitch', eventDetail: 'ball' };
+}
+
+test('P: counts pitches thrown in the game, and the open batter ignores runner events', () => {
+  const events: ScoreboardEventLite[] = [
+    pitch(1, 10, 20),
+    pitch(2, 10, 20),
+    { eventNumber: 3, inning: 1, half: 'top', batterId: 10, pitcherId: 20, eventType: 'single' },
+    { eventNumber: 4, inning: 1, half: 'top', batterId: 10, pitcherId: 20, eventType: 'stolen_base' },
+    pitch(5, 11, 20),
+  ];
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events,
+    lineup: [
+      { teamId: 1, playerId: 20, battingOrder: 9, position: 1, isStarter: true, isActive: true },
+      { teamId: 2, playerId: 11, battingOrder: 2, position: 8, isStarter: true, isActive: true },
+    ],
+  });
+  assert.deepEqual(matchup, {
+    pitcherId: 20,
+    pitchCount: 4,
+    batterId: 11,
+    batterOrder: 2,
+  });
+});
+
+test('a finished plate appearance clears the batter until the next pitch', () => {
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events: [
+      pitch(1, 10, 20),
+      { eventNumber: 2, inning: 1, half: 'top', batterId: 10, pitcherId: 20, eventType: 'ground_out' },
+    ],
+  });
+  assert.equal(matchup.batterId, null);
+  assert.equal(matchup.pitchCount, 2);
+});
+
+test('the bottom half shows the away pitcher and only their pitches after a change', () => {
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'bot' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events: [
+      pitch(1, 10, 20, 'top'),
+      pitch(2, 10, 20, 'top'),
+      {
+        eventNumber: 3,
+        inning: 1,
+        half: 'bot',
+        batterId: null,
+        pitcherId: null,
+        eventType: 'substitution',
+        eventDetail: JSON.stringify({ kind: 'player_change', position: 1, teamId: 2, inPlayerId: 21 }),
+      },
+      pitch(4, 30, 21, 'bot'),
+    ],
+    lineup: [
+      { teamId: 1, playerId: 20, battingOrder: 9, position: 1, isStarter: true, isActive: true },
+      { teamId: 2, playerId: 21, battingOrder: 8, position: 1, isStarter: true, isActive: true },
+      { teamId: 1, playerId: 30, battingOrder: 1, position: 6, isStarter: true, isActive: true },
+    ],
+  });
+  assert.equal(matchup.pitcherId, 21);
+  assert.equal(matchup.pitchCount, 1);
+  assert.equal(matchup.batterId, 30);
+  assert.equal(matchup.batterOrder, 1);
+});
+
+test('no events and no lineup leaves the pitcher and batter empty', () => {
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events: [],
+  });
+  assert.deepEqual(matchup, {
+    pitcherId: null,
+    pitchCount: null,
+    batterId: null,
+    batterOrder: null,
+  });
+});
+
+test('a lineup pitcher is shown with a zero count before the first pitch', () => {
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events: [],
+    lineup: [
+      { teamId: 1, playerId: 20, battingOrder: 9, position: 1, isStarter: true, isActive: true },
+    ],
+  });
+  assert.equal(matchup.pitcherId, 20);
+  assert.equal(matchup.pitchCount, 0);
+  assert.equal(matchup.batterId, null);
 });

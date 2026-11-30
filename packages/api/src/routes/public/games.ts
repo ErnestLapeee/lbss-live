@@ -19,7 +19,12 @@ import { rowsFromExecute } from '../../lib/pg-result.js';
 import { sqlIntArray } from '../../lib/sql-int-array.js';
 import { gamesTableHasOfficialColumns } from '../../lib/games-official-columns.js';
 import { buildPublicLineScores, reduceGameState, type GameEvent } from '@lbss/shared';
-import { scoreboardSituation } from '../../lib/scoreboard-situation.js';
+import {
+  battingAverageFromSeason,
+  broadcastMatchup,
+  broadcastPlayerName,
+  scoreboardSituation,
+} from '../../lib/scoreboard-situation.js';
 
 function toScoreboardEvent(row: {
   id: number;
@@ -619,7 +624,7 @@ export async function gamesRoutes(app: FastifyInstance) {
     }
   });
 
-  // GET /:id/situation — score, outs, count, and occupied bases for the OBS scoreboard.
+  // GET /:id/situation — live scorebug: score, count, bases, logos, and the current pitcher and batter.
   app.get<{ Params: { id: string } }>('/:id/situation', async (request, reply) => {
     try {
       const id = parseInt(request.params.id, 10);
@@ -631,15 +636,17 @@ export async function gamesRoutes(app: FastifyInstance) {
           status: games.status,
           homeTeamId: games.homeTeamId,
           awayTeamId: games.awayTeamId,
+          seasonId: leagues.seasonId,
         })
         .from(games)
+        .leftJoin(leagues, eq(games.leagueId, leagues.id))
         .where(eq(games.id, id))
         .limit(1);
       if (!game) return reply.status(404).send({ message: 'Game not found' });
 
-      const [teamRows, evts] = await Promise.all([
+      const [teamRows, evts, lineupRows] = await Promise.all([
         db
-          .select({ id: teams.id, name: teams.name, shortName: teams.shortName })
+          .select({ id: teams.id, name: teams.name, shortName: teams.shortName, logoUrl: teams.logoUrl })
           .from(teams)
           .where(inArray(teams.id, [game.homeTeamId, game.awayTeamId])),
         db
@@ -670,11 +677,56 @@ export async function gamesRoutes(app: FastifyInstance) {
           .from(gameEvents)
           .where(and(eq(gameEvents.gameId, id), eq(gameEvents.isDeleted, false)))
           .orderBy(gameEvents.eventNumber),
+        db
+          .select({
+            teamId: gameLineups.teamId,
+            playerId: gameLineups.playerId,
+            battingOrder: gameLineups.battingOrder,
+            position: gameLineups.position,
+            isStarter: gameLineups.isStarter,
+            isActive: gameLineups.isActive,
+          })
+          .from(gameLineups)
+          .where(eq(gameLineups.gameId, id)),
       ]);
       const teamById = new Map(teamRows.map((team) => [team.id, team]));
       const away = teamById.get(game.awayTeamId);
       const home = teamById.get(game.homeTeamId);
       const state = reduceGameState(evts.map(toScoreboardEvent));
+      const matchup = broadcastMatchup({
+        state,
+        homeTeamId: game.homeTeamId,
+        awayTeamId: game.awayTeamId,
+        events: evts,
+        lineup: lineupRows,
+      });
+      const nameIds = [...new Set([matchup.pitcherId, matchup.batterId].filter((playerId): playerId is number => playerId != null))];
+      const battingTeamId = state.half === 'bot' ? game.homeTeamId : game.awayTeamId;
+      const [people, avgRows] = await Promise.all([
+        nameIds.length
+          ? db
+            .select({ id: players.id, firstName: players.firstName, lastName: players.lastName })
+            .from(players)
+            .where(inArray(players.id, nameIds))
+          : Promise.resolve([]),
+        matchup.batterId != null && game.seasonId != null
+          ? db
+            .select({
+              teamId: playerSeasonBatting.teamId,
+              hits: playerSeasonBatting.hits,
+              atBats: playerSeasonBatting.atBats,
+              battingAvg: playerSeasonBatting.battingAvg,
+            })
+            .from(playerSeasonBatting)
+            .where(and(
+              eq(playerSeasonBatting.playerId, matchup.batterId),
+              eq(playerSeasonBatting.seasonId, game.seasonId),
+            ))
+          : Promise.resolve([]),
+      ]);
+      const person = (playerId: number | null) => people.find((row) => row.id === playerId);
+      const pitcher = person(matchup.pitcherId);
+      const batter = person(matchup.batterId);
       return reply.send(scoreboardSituation({
         id: game.id,
         status: game.status,
@@ -683,6 +735,13 @@ export async function gamesRoutes(app: FastifyInstance) {
         awayShort: away?.shortName,
         homeName: home?.name,
         homeShort: home?.shortName,
+        awayLogoUrl: away?.logoUrl,
+        homeLogoUrl: home?.logoUrl,
+        pitcherName: pitcher ? broadcastPlayerName(pitcher.firstName, pitcher.lastName) : null,
+        pitchCount: matchup.pitchCount,
+        batterName: batter ? broadcastPlayerName(batter.firstName, batter.lastName) : null,
+        batterOrder: matchup.batterOrder,
+        batterAvg: battingAverageFromSeason(avgRows, battingTeamId),
       }));
     } catch (err) {
       request.log.error(err);
