@@ -6,6 +6,7 @@ import {
   fieldToWorld,
   resultColor,
   sprayResult,
+  type TrajectoryKind,
   type WorldPoint,
 } from '@/components/stats/spray-chart-geometry';
 
@@ -34,6 +35,7 @@ export interface ReplaySource {
   balls?: number;
   strikes?: number;
   hitType?: string | null;
+  hitHardness?: string | null;
   hitLocationX?: number | string | null;
   hitLocationY?: number | string | null;
   isDeleted?: boolean;
@@ -42,7 +44,19 @@ export interface ReplaySource {
 export type BallCue =
   | { type: 'hidden' }
   | { type: 'pitch'; points: WorldPoint[] }
-  | { type: 'path'; points: WorldPoint[]; color: string; marker: boolean; landing: WorldPoint | null };
+  | {
+      type: 'path';
+      /** Air path. The same points `buildTrajectory3D` returns for this landing and type. */
+      points: WorldPoint[];
+      /** Straight track on the ground. Ground balls are drawn from this, as on the spray chart. */
+      ground: WorldPoint[];
+      kind: TrajectoryKind;
+      color: string;
+      marker: boolean;
+      landing: WorldPoint | null;
+      hitType: string | null;
+      hitHardness: string | null;
+    };
 
 export interface Occupant {
   id: number;
@@ -255,11 +269,11 @@ function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, name
   const y = finite(event.hitLocationY);
 
   if (CONTACT.has(event.eventType) && x != null && y != null) {
-    ball = ballTo(x, y, event.hitType ?? null, true, event.eventType);
+    ball = ballTo(x, y, event.hitType ?? null, event.hitHardness ?? null, true, event.eventType);
   } else if (CONTACT.has(event.eventType)) {
     const fielder = firstFielder(event.fieldingSequence);
     const spot = fielder != null ? FIELDER_SPOTS[fielder] : undefined;
-    if (spot) ball = ballTo(spot.x, spot.y, event.hitType ?? null, false, event.eventType);
+    if (spot) ball = ballTo(spot.x, spot.y, event.hitType ?? null, event.hitHardness ?? null, false, event.eventType);
   } else if (!hadPitches && event.eventType === 'hit_by_pitch') {
     ball = { type: 'pitch', points: PITCH_POINTS };
   } else if (!hadPitches && STRIKEOUTS.has(event.eventType) && !isAutomaticOut(event.eventDetail)) {
@@ -269,13 +283,32 @@ function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, name
   return makeBeat(event.id, title, ball, runners, before, basesAfter, event.hitType ?? null);
 }
 
-function ballTo(x: number, y: number, hitType: string | null, marker: boolean, eventType: string): BallCue {
+function ballTo(
+  x: number,
+  y: number,
+  hitType: string | null,
+  hitHardness: string | null,
+  marker: boolean,
+  eventType: string,
+): BallCue {
   const color = resultColor(sprayResult(eventType));
   const trajectory = buildTrajectory3D({ hitLocationX: x, hitLocationY: y, hitType });
   if (trajectory) {
     const landing = trajectory.points[trajectory.points.length - 1] ?? fieldToWorld(x, y, 0);
-    return { type: 'path', points: trajectory.points, color, marker, landing: marker ? landing : null };
+    return {
+      type: 'path',
+      points: trajectory.points,
+      ground: trajectory.ground,
+      kind: trajectory.kind,
+      color,
+      marker,
+      landing: marker ? landing : null,
+      hitType,
+      hitHardness,
+    };
   }
+  // No batted-ball type: the spray chart leaves a marker and does not invent an arc.
+  // These points only carry the baseball. They are not drawn as a path.
   const points: WorldPoint[] = [];
   const samples = 24;
   for (let i = 0; i <= samples; i++) {
@@ -288,7 +321,17 @@ function ballTo(x: number, y: number, hitType: string | null, marker: boolean, e
   }
   const landing = fieldToWorld(x, y, 0);
   points[points.length - 1] = landing;
-  return { type: 'path', points, color, marker, landing: marker ? landing : null };
+  return {
+    type: 'path',
+    points,
+    ground: points,
+    kind: 'none',
+    color,
+    marker,
+    landing: marker ? landing : null,
+    hitType,
+    hitHardness,
+  };
 }
 
 function makeBeat(

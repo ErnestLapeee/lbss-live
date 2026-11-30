@@ -200,7 +200,10 @@ export function maxLift(trajectory: BallTrajectory): number {
 
 /**
  * World units per spray-chart field pixel.
- * Home plate is the origin, +X is first base, +Z is center field, +Y is up.
+ * Home plate is the origin, up is +Y, and center field is +Z.
+ * First base is -X. A camera looking out from home toward center field (+Z)
+ * then has first base on the batter's right, and the bases run
+ * home → first → second → third counterclockwise from above.
  */
 export const FIELD_SCALE = 0.09;
 
@@ -222,7 +225,9 @@ export interface Trajectory3D {
 
 export function fieldToWorld(x: number, y: number, height = 0): WorldPoint {
   return {
-    x: (x - HOME.x) * FIELD_SCALE,
+    // Field x grows toward first base on the chart. Negate it: looking toward
+    // +Z, world +X is on the left, and first base has to be on the right.
+    x: (HOME.x - x) * FIELD_SCALE,
     y: height,
     z: (HOME.y - y) * FIELD_SCALE,
   };

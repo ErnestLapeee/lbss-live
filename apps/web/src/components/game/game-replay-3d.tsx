@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { addBattedBall } from '@/components/stats/batted-ball-3d';
 import { addBallpark, addBallparkLights, BALLPARK_SURFACE, liftPoint } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, type WorldPoint } from '@/components/stats/spray-chart-geometry';
 import { samplePath, standingPoint, type ReplayBeat, type ReplayPlay } from './game-replay';
@@ -114,15 +115,66 @@ export function GameReplay3D({
     shadow.visible = false;
     scene.add(shadow);
 
-    const markerMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0x22c55e }));
-    const marker = new THREE.Mesh(trackGeometry(new THREE.SphereGeometry(0.2, 18, 14)), markerMaterial);
-    marker.visible = false;
-    scene.add(marker);
-    const ringMaterial = trackMaterial(new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.28, side: THREE.DoubleSide }));
-    const ring = new THREE.Mesh(trackGeometry(new THREE.RingGeometry(0.12, 0.34, 20)), ringMaterial);
-    ring.rotation.x = -Math.PI / 2;
-    ring.visible = false;
-    scene.add(ring);
+    const hitBin: { geometries: THREE.BufferGeometry[]; materials: THREE.Material[] } = { geometries: [], materials: [] };
+    let hitGroup: THREE.Group | null = null;
+    let hitKey = '';
+    const dropHit = () => {
+      if (hitGroup) {
+        scene.remove(hitGroup);
+        hitGroup = null;
+      }
+      for (const geometry of hitBin.geometries) geometry.dispose();
+      for (const material of hitBin.materials) material.dispose();
+      hitBin.geometries = [];
+      hitBin.materials = [];
+      hitKey = '';
+    };
+    const trackHitGeometry = (geometry: THREE.BufferGeometry) => {
+      hitBin.geometries.push(geometry);
+      return geometry;
+    };
+    const trackHitMaterial = <T extends THREE.Material>(material: T) => {
+      hitBin.materials.push(material);
+      return material;
+    };
+    const showHit = (beat: ReplayBeat) => {
+      const ball = beat.ball;
+      if (ball.type !== 'path') {
+        dropHit();
+        return;
+      }
+      const landing = ball.landing ?? ball.points[ball.points.length - 1] ?? null;
+      const key = [beat.eventId, ball.kind, ball.color, ball.hitType ?? '', ball.hitHardness ?? '', ball.marker ? 1 : 0, landing?.x ?? '', landing?.z ?? ''].join('|');
+      if (key === hitKey) return;
+      dropHit();
+      hitKey = key;
+      hitGroup = new THREE.Group();
+      const ballMaterialFor = (hex: string) => trackHitMaterial(new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide }));
+      const dashMaterialFor = (hex: string) => trackHitMaterial(new THREE.MeshBasicMaterial({
+        color: hex,
+        transparent: true,
+        opacity: 0.4,
+        side: THREE.DoubleSide,
+      }));
+      const outlineMaterial = trackHitMaterial(new THREE.MeshBasicMaterial({ color: 0x1e293b, side: THREE.BackSide }));
+      addBattedBall(
+        hitGroup,
+        {
+          trajectory: ball.kind === 'none' ? null : { kind: ball.kind, points: ball.points, ground: ball.ground },
+          landing: landing ?? { x: 0, y: 0, z: 0 },
+          color: ball.color,
+          hitType: ball.hitType,
+          hitHardness: ball.hitHardness,
+          showMarker: Boolean(ball.marker && landing),
+        },
+        trackHitGeometry,
+        ballMaterialFor,
+        dashMaterialFor,
+        outlineMaterial,
+        trackHitMaterial,
+      );
+      scene.add(hitGroup);
+    };
 
     const runners: RunnerView[] = [];
     for (let index = 0; index < RUNNER_POOL; index++) {
@@ -260,33 +312,35 @@ export function GameReplay3D({
         setLabel(view, runner.name);
       });
 
+      showHit(beat);
       if (beat.ball.type === 'hidden') {
         ball.visible = false;
         trail.visible = false;
         shadow.visible = false;
-        marker.visible = false;
-        ring.visible = false;
         return;
       }
 
-      const points = beat.ball.points;
+      const points = beat.ball.type === 'path' && beat.ball.kind === 'ground' ? beat.ball.ground : beat.ball.points;
       const spot = samplePath(points, progress);
       place(ball, spot, 0.16);
       ball.visible = true;
-      const color = beat.ball.type === 'pitch' ? '#f7f4ee' : beat.ball.color;
-      ballMaterial.color.set(color);
-      trailMaterial.color.set(color);
+      ballMaterial.color.set('#f7f4ee');
 
-      const count = Math.max(2, Math.min(points.length, Math.round(progress * (points.length - 1)) + 1));
-      for (let index = 0; index < count; index++) {
-        const point = index === count - 1 ? spot : points[Math.min(index, points.length - 1)]!;
-        trailPositions[index * 3] = point.x;
-        trailPositions[index * 3 + 1] = point.y + BALLPARK_SURFACE + 0.08;
-        trailPositions[index * 3 + 2] = point.z;
+      if (beat.ball.type === 'pitch') {
+        trailMaterial.color.set('#f7f4ee');
+        const count = Math.max(2, Math.min(points.length, Math.round(progress * (points.length - 1)) + 1));
+        for (let index = 0; index < count; index++) {
+          const point = index === count - 1 ? spot : points[Math.min(index, points.length - 1)]!;
+          trailPositions[index * 3] = point.x;
+          trailPositions[index * 3 + 1] = point.y + BALLPARK_SURFACE + 0.08;
+          trailPositions[index * 3 + 2] = point.z;
+        }
+        trailGeometry.setDrawRange(0, count);
+        trailGeometry.attributes.position!.needsUpdate = true;
+        trail.visible = progress > 0.02;
+      } else {
+        trail.visible = false;
       }
-      trailGeometry.setDrawRange(0, count);
-      trailGeometry.attributes.position!.needsUpdate = true;
-      trail.visible = progress > 0.02;
 
       shadow.visible = true;
       shadow.position.set(spot.x, BALLPARK_SURFACE + 0.035, spot.z);
@@ -294,15 +348,6 @@ export function GameReplay3D({
       const scale = 0.7 + Math.min(1.4, height * 0.35);
       shadow.scale.setScalar(scale);
       shadowMaterial.opacity = Math.max(0.08, 0.3 - height * 0.04);
-
-      const showMarker = beat.ball.type === 'path' && beat.ball.marker && beat.ball.landing && progress > 0.94;
-      marker.visible = Boolean(showMarker);
-      ring.visible = Boolean(showMarker);
-      if (showMarker && beat.ball.type === 'path' && beat.ball.landing) {
-        markerMaterial.color.set(beat.ball.color);
-        place(marker, beat.ball.landing, 0.2);
-        ring.position.set(beat.ball.landing.x, BALLPARK_SURFACE + 0.04, beat.ball.landing.z);
-      }
     };
 
     const anim = { seek: -1, playId: '', beatIndex: 0, beatTime: 0, completed: false };
@@ -333,8 +378,7 @@ export function GameReplay3D({
         ball.visible = false;
         trail.visible = false;
         shadow.visible = false;
-        marker.visible = false;
-        ring.visible = false;
+        dropHit();
         for (const view of runners) view.group.visible = false;
       } else {
         if (anim.seek !== seekRef.current || anim.playId !== current.id) {
@@ -376,6 +420,7 @@ export function GameReplay3D({
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls.dispose();
+      dropHit();
       for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();
       for (const texture of textures) texture.dispose();

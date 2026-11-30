@@ -105,6 +105,17 @@ describe('spray chart 3D trajectories', () => {
     }
   });
 
+  it('puts first base on the batter\'s right when looking out from home plate', () => {
+    const home = fieldToWorld(150, 183);
+    const first = fieldToWorld(202, 130);
+    const third = fieldToWorld(98, 130);
+    const second = fieldToWorld(150, 78);
+    expect(first.x).toBeLessThan(home.x);
+    expect(third.x).toBeGreaterThan(home.x);
+    expect(second.z).toBeGreaterThan(home.z);
+    expect(first.z).toBeCloseTo(third.z, 5);
+  });
+
   it('puts a fly well above a line drive and keeps a ground ball on the field', () => {
     const spot = { hitLocationX: 192.9, hitLocationY: 54.6 };
     const fly = maxWorldHeight(buildTrajectory3D(hit({ ...spot, hitType: 'fly_ball' }))!);

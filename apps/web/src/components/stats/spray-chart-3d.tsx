@@ -3,14 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { addBallpark, addBallparkLights, BALLPARK_SURFACE, liftPoint, ribbonGeometry } from './ballpark-3d';
+import { addBattedBall } from './batted-ball-3d';
+import { addBallpark, addBallparkLights, BALLPARK_SURFACE, liftPoint } from './ballpark-3d';
 import {
   ballLabel,
   buildTrajectory3D,
   fieldToWorld,
   isPlottable,
-  markerShape,
-  markerWorldRadius,
   resultColor,
   sprayResult,
   type SprayChartHit,
@@ -24,25 +23,6 @@ interface SprayChart3DProps {
 }
 
 const SURFACE = BALLPARK_SURFACE;
-
-class PolylineCurve extends THREE.Curve<THREE.Vector3> {
-  readonly points: THREE.Vector3[];
-
-  constructor(points: THREE.Vector3[]) {
-    super();
-    this.points = points;
-  }
-
-  getPoint(t: number, optionalTarget?: THREE.Vector3): THREE.Vector3 {
-    const target = optionalTarget ?? new THREE.Vector3();
-    const pts = this.points;
-    const last = pts.length - 1;
-    if (last <= 0) return target.copy(pts[0] ?? new THREE.Vector3());
-    const scaled = THREE.MathUtils.clamp(t, 0, 1) * last;
-    const index = Math.min(last - 1, Math.floor(scaled));
-    return target.lerpVectors(pts[index]!, pts[index + 1]!, scaled - index);
-  }
-}
 
 function LegendSwatch({ kind }: { kind: 'fly' | 'pop' | 'line' | 'ground' }) {
   const d = kind === 'fly'
@@ -158,61 +138,25 @@ export function SprayChart3D({ hits, width = 720, height = 480, showLegend = tru
       const landing = fieldToWorld(hit.hitLocationX, hit.hitLocationY, 0);
       include(liftPoint(landing, 0.2));
 
-      const trajectory = buildTrajectory3D(hit);
-      if (trajectory) {
-        const air = trajectory.points.map((point) => {
-          const placed = liftPoint(point, 0.03);
-          include(placed);
-          return placed;
-        });
-        const ground = trajectory.ground.map((point) => liftPoint(point, 0.04));
-        if (trajectory.kind === 'ground') {
-          const mesh = new THREE.Mesh(trackGeometry(ribbonGeometry(ground, 0.055, true)), ballMaterial(color));
-          mesh.userData.label = label;
-          scene.add(mesh);
-          pickables.push(mesh);
-        } else {
-          const radius = trajectory.kind === 'line' ? 0.05 : trajectory.kind === 'pop' ? 0.068 : 0.078;
-          const curve = new PolylineCurve(air);
-          const segments = Math.max(12, air.length);
-          scene.add(new THREE.Mesh(
-            trackGeometry(new THREE.TubeGeometry(curve, segments, radius + 0.02, 7, false)),
-            outlineMaterial,
-          ));
-          const tube = new THREE.Mesh(
-            trackGeometry(new THREE.TubeGeometry(curve, segments, radius, 7, false)),
-            ballMaterial(color),
-          );
-          tube.userData.label = label;
-          scene.add(tube);
-          pickables.push(tube);
-          scene.add(new THREE.Mesh(trackGeometry(ribbonGeometry(ground, 0.04, true)), dashMaterial(color)));
-        }
-      }
-
-      const shape = markerShape(hit.hitType);
-      const radius = markerWorldRadius(hit.hitHardness);
-      const markerGeometry = shape === 'square'
-        ? new THREE.BoxGeometry(radius * 1.75, radius * 0.85, radius * 1.75)
-        : shape === 'diamond'
-          ? new THREE.OctahedronGeometry(radius * 1.05, 0)
-          : new THREE.SphereGeometry(radius, 18, 14);
-      const marker = new THREE.Mesh(trackGeometry(markerGeometry), ballMaterial(color));
-      const markerLift = shape === 'square' ? radius * 0.45 : radius;
-      marker.position.set(landing.x, SURFACE + 0.045 + markerLift, landing.z);
-      if (shape === 'diamond') marker.rotation.y = Math.PI / 4;
-      marker.userData.label = label;
-      scene.add(marker);
-      pickables.push(marker);
-      include(marker.position);
-
-      const ring = new THREE.Mesh(
-        trackGeometry(new THREE.RingGeometry(radius * 0.15, radius * 1.45, 20)),
-        trackMaterial(new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.28, side: THREE.DoubleSide })),
+      const picked = addBattedBall(
+        scene,
+        {
+          trajectory: buildTrajectory3D(hit),
+          landing,
+          color,
+          hitType: hit.hitType,
+          hitHardness: hit.hitHardness,
+          showMarker: true,
+          label,
+        },
+        trackGeometry,
+        ballMaterial,
+        dashMaterial,
+        outlineMaterial,
+        trackMaterial,
+        include,
       );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(landing.x, SURFACE + 0.03, landing.z);
-      scene.add(ring);
+      pickables.push(...picked);
     }
 
     if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-8, 0, 0), new THREE.Vector3(8, 2, 16));

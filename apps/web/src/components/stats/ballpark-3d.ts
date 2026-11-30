@@ -92,7 +92,9 @@ function circleSamples(cx: number, cy: number, radius: number, steps = 28) {
 
 function shapeFromField(samples: { x: number; y: number }[]) {
   const shape = new THREE.Shape();
-  samples.forEach((point, index) => {
+  // fieldToWorld mirrors x, which reverses polygon winding. Walk the points
+  // backward so extrusion normals still face up.
+  [...samples].reverse().forEach((point, index) => {
     const world = fieldToWorld(point.x, point.y);
     if (index === 0) shape.moveTo(world.x, -world.z);
     else shape.lineTo(world.x, -world.z);

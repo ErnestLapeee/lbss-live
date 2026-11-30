@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { FIELD_LANDMARKS, FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, maxWorldHeight, buildTrajectory3D } from '@/components/stats/spray-chart-geometry';
-import { FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
-import { buildReplayScript, firstFielder, pitchDelivery, type ReplaySource } from './game-replay';
+import { buildReplayScript, firstFielder, pitchDelivery, standingPoint, type ReplaySource } from './game-replay';
 
 function event(partial: Partial<ReplaySource> & Pick<ReplaySource, 'id' | 'eventType'>): ReplaySource {
   return {
@@ -78,10 +78,66 @@ describe('game replay', () => {
       return Math.max(...ball.points.map((point) => point.y));
     };
     const fly = buildTrajectory3D({ ...spot, hitType: 'fly_ball' })!;
+    const line = buildTrajectory3D({ ...spot, hitType: 'line_drive' })!;
+    const ground = buildTrajectory3D({ ...spot, hitType: 'grounder' })!;
     expect(height(0)).toBeCloseTo(maxWorldHeight(fly), 5);
     expect(height(0)).toBeGreaterThan(height(1));
     expect(height(1)).toBeGreaterThan(height(2));
     expect(height(2)).toBeLessThan(0.2);
+    const balls = [0, 1, 2].map((index) => {
+      const ball = script.plays[index]?.beats[0]?.ball;
+      if (ball?.type !== 'path') throw new Error('expected a path');
+      return ball;
+    });
+    expect(balls[0]).toMatchObject({ kind: 'fly', hitType: 'fly_ball', color: '#22c55e' });
+    expect(balls[1]).toMatchObject({ kind: 'line', hitType: 'line_drive' });
+    expect(balls[2]).toMatchObject({ kind: 'ground', hitType: 'grounder' });
+    expect(balls[0]!.points).toEqual(fly.points);
+    expect(balls[0]!.ground).toEqual(fly.ground);
+    expect(balls[1]!.points).toEqual(line.points);
+    expect(balls[2]!.points).toEqual(ground.points);
+    expect(balls[2]!.ground).toEqual(ground.ground);
+  });
+
+  it('sends a single to first and a double on through second, counterclockwise from above', () => {
+    const home = fieldToWorld(FIELD_LANDMARKS.home.x, FIELD_LANDMARKS.home.y);
+    const first = standingPoint('first');
+    const second = standingPoint('second');
+    const third = standingPoint('third');
+    expect(first.x).toBeLessThan(home.x);
+    expect(third.x).toBeGreaterThan(home.x);
+    expect(second.z).toBeGreaterThan(home.z);
+
+    const screen = (point: { x: number; z: number }) => ({ x: -point.x, y: point.z });
+    const ring = [screen(home), screen(first), screen(second), screen(third)];
+    let area = 0;
+    for (let index = 0; index < ring.length; index++) {
+      const a = ring[index]!;
+      const b = ring[(index + 1) % ring.length]!;
+      area += a.x * b.y - b.x * a.y;
+    }
+    expect(area).toBeGreaterThan(0);
+
+    const single = buildReplayScript([
+      event({ id: 1, eventType: 'single', batterId: 1, batterName: 'A', runnerFirstId: 1 }),
+    ]).plays[0]!.beats[0]!.runners[0]!;
+    const start = single.points[0]!;
+    const end = single.points[single.points.length - 1]!;
+    expect(Math.hypot(end.x - first.x, end.z - first.z)).toBeLessThan(0.05);
+    expect(Math.hypot(end.x - third.x, end.z - third.z)).toBeGreaterThan(2);
+    expect(end.x).toBeLessThan(start.x);
+    expect(single.steps).toBe(1);
+
+    const double = buildReplayScript([
+      event({ id: 2, eventType: 'double', batterId: 2, batterName: 'B', runnerSecondId: 2, inning: 2 }),
+    ]).plays[0]!.beats[0]!.runners[0]!;
+    expect(double.steps).toBe(2);
+    const doubleEnd = double.points[double.points.length - 1]!;
+    expect(Math.hypot(doubleEnd.x - second.x, doubleEnd.z - second.z)).toBeLessThan(0.05);
+    const passedFirst = double.points.some((point) => Math.hypot(point.x - first.x, point.z - first.z) < 1.2);
+    const passedThird = double.points.some((point) => Math.hypot(point.x - third.x, point.z - third.z) < 1.2);
+    expect(passedFirst).toBe(true);
+    expect(passedThird).toBe(false);
   });
 
   it('sends a ball with no landing spot toward the named fielder and does not drop a marker', () => {
