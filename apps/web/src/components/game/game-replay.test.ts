@@ -171,6 +171,46 @@ describe('game replay', () => {
     expect(unknown.points[0]).toEqual(defaultBox);
   });
 
+  it('stands the hitter in the box on their own side through the pitches', () => {
+    const script = buildReplayScript([
+      event({ id: 1, eventType: 'walk', batterId: 85, batterName: 'Timo Inkinen', runnerFirstId: 85, runnerFirstName: 'Timo Inkinen' }),
+      event({ id: 2, eventType: 'pitch', eventDetail: 'ball', batterId: 7, batterName: 'Lee', batterBats: 'L' }),
+      event({ id: 3, eventType: 'stolen_base', batterId: 85, batterName: 'Timo Inkinen', runnerSecondId: 85, runnerSecondName: 'Timo Inkinen' }),
+      event({
+        id: 4,
+        eventType: 'single',
+        batterId: 7,
+        batterName: 'Lee',
+        batterBats: 'L',
+        hitType: 'line_drive',
+        hitLocationX: 180,
+        hitLocationY: 90,
+        runnerFirstId: 7,
+        runnerSecondId: 85,
+      }),
+    ]);
+    const pitch = script.plays[1]!.beats[0]!;
+    expect(pitch.batter).toEqual({ id: 7, name: 'Lee', bats: 'L' });
+    expect(pitch.batterStays).toBe(true);
+    const steal = script.plays[1]!.beats[1]!;
+    expect(steal.batter).toEqual({ id: 7, name: 'Lee', bats: 'L' });
+    expect(steal.batterStays).toBe(true);
+    expect(steal.runners[0]).toMatchObject({ id: 85, action: 'run' });
+    const result = script.plays[1]!.beats[2]!;
+    expect(result.batter).toEqual({ id: 7, name: 'Lee', bats: 'L' });
+    expect(result.batterStays).toBe(false);
+    expect(result.runners[0]!.points[0]).toEqual(fieldToWorld(batterBoxPoint('L').x, batterBoxPoint('L').y, 0));
+
+    const righty = buildReplayScript([
+      event({ id: 1, eventType: 'pitch', eventDetail: 'strike', batterId: 8, batterName: 'Ray', batterBats: 'R', inning: 2 }),
+      event({ id: 2, eventType: 'fly_out', batterId: 8, batterName: 'Ray', batterBats: 'R', hitType: 'fly_ball', hitLocationX: 150, hitLocationY: 60, fieldingSequence: '8', outsRecorded: 1, inning: 2 }),
+    ]).plays[0]!;
+    expect(righty.beats[0]!.batter).toEqual({ id: 8, name: 'Ray', bats: 'R' });
+    expect(righty.beats[1]!.batter).toEqual({ id: 8, name: 'Ray', bats: 'R' });
+    expect(righty.beats[1]!.batterStays).toBe(false);
+    expect(righty.beats[1]!.runners).toEqual([]);
+  });
+
   it('sends a ball with no landing spot toward the named fielder and does not drop a marker', () => {
     expect(firstFielder('1-3')).toBe(1);
     expect(firstFielder('E6')).toBe(6);

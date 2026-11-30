@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { addBattedBall } from '@/components/stats/batted-ball-3d';
-import { addBallpark, addBallparkLights, BALLPARK_SURFACE, liftPoint } from '@/components/stats/ballpark-3d';
+import { addBallpark, addBallparkLights, BALLPARK_SURFACE, batterBoxPoint, liftPoint } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, type WorldPoint } from '@/components/stats/spray-chart-geometry';
 import { sampleThrow } from './game-replay-fielding';
 import { samplePath, standingPoint, type ReplayBeat, type ReplayPlay } from './game-replay';
@@ -29,7 +29,7 @@ interface RunnerView {
   label: string;
 }
 
-const RUNNER_POOL = 5;
+const RUNNER_POOL = 6;
 const FIELDER_POOL = 18;
 
 export function GameReplay3D({
@@ -331,6 +331,14 @@ export function GameReplay3D({
           const occupant = beat.basesBefore[bag];
           if (!occupant || moving.has(occupant.id)) continue;
           drawn.push({ id: occupant.id, name: occupant.name, point: standingPoint(bag), opacity: 1 });
+        }
+      }
+      const batter = beat.batter;
+      if (batter && !drawn.some((person) => person.id === batter.id)) {
+        const spot = batterBoxPoint(batter.bats);
+        const opacity = !beat.batterStays && progress >= 1 ? 1 - hold : 1;
+        if (opacity > 0.04) {
+          drawn.push({ id: batter.id, name: batter.name, point: fieldToWorld(spot.x, spot.y, 0), opacity });
         }
       }
 

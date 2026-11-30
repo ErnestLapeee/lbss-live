@@ -104,6 +104,13 @@ export interface RunnerCue {
   retireAt?: number;
 }
 
+export interface BatterCue {
+  id: number;
+  name: string;
+  /** L, R, or S. A missing hand uses the right-handed box. */
+  bats: string | null;
+}
+
 export interface ReplayBeat {
   eventId: number;
   caption: string;
@@ -114,6 +121,10 @@ export interface ReplayBeat {
   runners: RunnerCue[];
   basesBefore: Bases;
   basesAfter: Bases;
+  /** The hitter standing in the box. Null when this beat has no plate appearance. */
+  batter: BatterCue | null;
+  /** Pitches and baserunning plays leave the hitter in the box. The result of the at-bat does not. */
+  batterStays: boolean;
   /** Defense on the field at the end of this beat. */
   fielders: FielderCue[];
   /** Defenders who move, fade, or enter. Everyone else stays at `fielders`. */
@@ -189,6 +200,7 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
   const playIdByEventId = new Map<number, string>();
   const defense = buildDefenseBook(ordered, context);
   let open: { events: ReplaySource[]; beats: ReplayBeat[]; inning: number; half: string } | null = null;
+  let atBat: BatterCue | null = null;
 
   const closeOpen = () => {
     if (!open || open.events.length === 0) {
@@ -230,11 +242,20 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
     rememberNames(event, names);
     if (event.eventType === 'end_half_inning') {
       closeOpen();
+      atBat = null;
       state = applyEvent(state, asEngineEvent(event));
       continue;
     }
     if (open && (open.inning !== event.inning || normalizeHalf(open.half) !== normalizeHalf(event.half))) {
       closeOpen();
+      atBat = null;
+    }
+    const keepsBatter = isRunnerOnlyEvent(event.eventType)
+      || event.eventType === 'substitution'
+      || event.eventType === 'adjust_score'
+      || event.eventType === 'place_runner_second';
+    if (!keepsBatter && event.batterId != null) {
+      atBat = batterCue(event, names, atBat);
     }
 
     const before = basesFromIds(state.bases, names);
@@ -246,7 +267,7 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
     if (event.eventType === 'pitch') {
       if (!open) open = { events: [], beats: [], inning: event.inning, half: event.half };
       open.events.push(event);
-      open.beats.push(finishBeat(makeBeat(event.id, pitchCaption(event.eventDetail), { type: 'pitch', points: PITCH_POINTS }, [], before, before, null), event, defense));
+      open.beats.push(finishBeat(makeBeat(event.id, pitchCaption(event.eventDetail), { type: 'pitch', points: PITCH_POINTS }, [], before, before, null, atBat, true), event, defense));
       continue;
     }
 
@@ -256,7 +277,7 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
       const runners = event.eventType === 'adjust_score'
         ? []
         : diffRunners(before, after, [], null, names, false, event.eventType, event.batterBats);
-      pushSolo(event, finishBeat(makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null), event, defense));
+      pushSolo(event, finishBeat(makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null, null, true), event, defense));
       continue;
     }
 
@@ -271,6 +292,8 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
         before,
         halfEnded ? EMPTY : snapshot,
         null,
+        atBat,
+        true,
       ), event, defense);
       if (open) {
         open.events.push(event);
@@ -284,7 +307,7 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
     if (!open) open = { events: [], beats: [], inning: event.inning, half: event.half };
     const hadPitches = open.events.some((item) => item.eventType === 'pitch');
     open.events.push(event);
-    open.beats.push(finishBeat(resultBeat(event, before, halfEnded, names, hadPitches), event, defense));
+    open.beats.push(finishBeat(resultBeat(event, before, halfEnded, names, hadPitches, atBat), event, defense));
     closeOpen();
   }
   closeOpen();
@@ -292,7 +315,16 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
   return { plays, playIdByEventId };
 }
 
-function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, names: Map<number, string>, hadPitches: boolean): ReplayBeat {
+function batterCue(event: ReplaySource, names: Map<number, string>, previous: BatterCue | null): BatterCue {
+  const id = event.batterId ?? previous?.id ?? 0;
+  return {
+    id,
+    name: names.get(id) || event.batterName?.trim() || previous?.name || 'Batter',
+    bats: event.batterBats ?? (previous?.id === id ? previous.bats : null),
+  };
+}
+
+function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, names: Map<number, string>, hadPitches: boolean, batter: BatterCue | null): ReplayBeat {
   const title = formatPlayByPlay(toPlayInput(event)).title;
   const snapshot = snapshotBases(event, names);
   const runners = diffRunners(before, snapshot, event.runnersScored ?? [], event.batterId, names, halfEnded, event.eventType, event.batterBats);
@@ -321,7 +353,7 @@ function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, name
     ball = { ...ball, color: resultColor('error') };
   }
 
-  return makeBeat(event.id, title, ball, runners, before, basesAfter, event.hitType ?? null);
+  return makeBeat(event.id, title, ball, runners, before, basesAfter, event.hitType ?? null, batter, false);
 }
 
 function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook): ReplayBeat {
@@ -453,6 +485,8 @@ function makeBeat(
   basesBefore: Bases,
   basesAfter: Bases,
   hitType: string | null,
+  batter: BatterCue | null,
+  batterStays: boolean,
 ): ReplayBeat {
   const ballSeconds = ball.type === 'pitch' ? 1.05 : ball.type === 'path' ? flightSeconds(hitType) : 0;
   let runnerSeconds = 0;
@@ -475,6 +509,8 @@ function makeBeat(
     runners,
     basesBefore,
     basesAfter,
+    batter,
+    batterStays,
     fielders: [],
     fielderMoves: [],
     throws: [],
