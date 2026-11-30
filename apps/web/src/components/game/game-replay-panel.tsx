@@ -101,7 +101,13 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange,
   const caption = beat?.caption && beat.caption !== play?.title
     ? `${play?.title} · ${beat.caption}`
     : (beat?.caption || play?.title || '');
-  const textOnly = Boolean(beat && beat.ball.type === 'hidden' && beat.runners.length === 0);
+  const textOnly = Boolean(
+    beat
+    && beat.ball.type === 'hidden'
+    && beat.runners.length === 0
+    && beat.fielderMoves.length === 0
+    && beat.throws.length === 0,
+  );
 
   const go = (delta: number) => {
     const next = Math.max(0, Math.min(plays.length - 1, indexRef.current + delta));

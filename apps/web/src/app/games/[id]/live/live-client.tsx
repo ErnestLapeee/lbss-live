@@ -588,7 +588,22 @@ export function LiveGameClient({
     return groups.reverse();
   }, [events]);
 
-  const replayScript = useMemo(() => buildReplayScript(events), [events]);
+  const replayScript = useMemo(() => buildReplayScript(events, game ? {
+    homeTeamId: game.homeTeamId,
+    awayTeamId: game.awayTeamId,
+    lineups: lineups.flatMap((entry) => (
+      entry.playerId == null
+        ? []
+        : [{
+          playerId: entry.playerId,
+          teamId: entry.teamId,
+          position: entry.position ?? null,
+          isActive: entry.isActive,
+          firstName: entry.firstName ?? '',
+          lastName: entry.lastName ?? '',
+        }]
+    )),
+  } : undefined), [events, game, lineups]);
   const jumpToReplay = (eventId: number | null) => {
     if (!replayOn || eventId == null) return;
     setReplayJump({ eventId, nonce: Date.now() + Math.random() });

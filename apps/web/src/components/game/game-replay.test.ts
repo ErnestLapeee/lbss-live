@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FIELD_LANDMARKS, FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, maxWorldHeight, buildTrajectory3D } from '@/components/stats/spray-chart-geometry';
-import { buildReplayScript, firstFielder, pitchDelivery, standingPoint, type ReplaySource } from './game-replay';
+import { buildReplayScript, firstFielder, pitchDelivery, standingPoint, type ReplayLineupPlayer, type ReplaySource } from './game-replay';
 
 function event(partial: Partial<ReplaySource> & Pick<ReplaySource, 'id' | 'eventType'>): ReplaySource {
   return {
@@ -363,5 +363,119 @@ describe('game replay', () => {
     expect(script.playIdByEventId.get(3)).toBe(script.plays[1]?.id);
     expect(script.plays[1]?.beats.map((beat) => beat.eventId)).toEqual([2, 3, 4, 5]);
     expect(script.plays[1]?.beats[1]?.runners[0]).toMatchObject({ id: 8, action: 'run', steps: 1 });
+  });
+
+  it('puts the named defense on the field and animates only the fielders in the sequence', () => {
+    const home: ReplayLineupPlayer[] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((position) => ({
+      playerId: position,
+      teamId: 1,
+      position,
+      isActive: true,
+      firstName: position === 6 ? 'Cruz' : 'Home',
+      lastName: position === 6 ? 'Eversgerd' : `Pos${position}`,
+    }));
+    home[4] = { ...home[4]!, playerId: 16, firstName: 'Chad', lastName: 'Eversgerd' };
+    home.push({
+      playerId: 10,
+      teamId: 1,
+      position: 10,
+      isActive: true,
+      firstName: 'Dee',
+      lastName: 'Hitter',
+    });
+    home.push({
+      playerId: 11,
+      teamId: 1,
+      position: 11,
+      isActive: true,
+      firstName: 'Extra',
+      lastName: 'Rover',
+    });
+    const away: ReplayLineupPlayer[] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((position) => ({
+      playerId: 100 + position,
+      teamId: 2,
+      position,
+      isActive: true,
+      firstName: 'Away',
+      lastName: `Pos${position}`,
+    }));
+    const context = { homeTeamId: 1, awayTeamId: 2, lineups: [...home, ...away] };
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'ground_out',
+        batterId: 50,
+        batterName: 'Bo Lang',
+        hitType: 'grounder',
+        hitLocationX: 124.4,
+        hitLocationY: 101,
+        fieldingSequence: '6-3',
+        outsRecorded: 1,
+      }),
+      event({
+        id: 2,
+        eventType: 'double_play',
+        inning: 2,
+        batterId: 51,
+        batterName: 'Cam Diaz',
+        hitType: 'grounder',
+        hitLocationX: 130,
+        hitLocationY: 100,
+        fieldingSequence: '6-4-3',
+        outsRecorded: 2,
+      }),
+      event({
+        id: 3,
+        eventType: 'error',
+        inning: 3,
+        batterId: 52,
+        batterName: 'Marek Nurk',
+        hitType: 'line_drive',
+        hitLocationX: 94,
+        hitLocationY: 87.8,
+        fieldingSequence: '7',
+      }),
+      event({
+        id: 4,
+        eventType: 'single',
+        inning: 4,
+        batterId: 53,
+        batterName: 'Ada Stone',
+        hitType: 'line_drive',
+        hitLocationX: 188,
+        hitLocationY: 80,
+        runnerFirstId: 53,
+      }),
+    ], context);
+
+    const ground = script.plays[0]!.beats[0]!;
+    expect(ground.fielders.map((fielder) => fielder.position).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 11]);
+    expect(ground.fielders.some((fielder) => fielder.position === 10)).toBe(false);
+    expect(ground.fielders.find((fielder) => fielder.position === 6)?.name).toBe('Cruz');
+    expect(ground.fielders.find((fielder) => fielder.position === 5)?.name).toBe('Chad');
+    expect(ground.fielderMoves.map((move) => move.position)).toEqual([6, 3]);
+    expect(ground.throws).toHaveLength(1);
+    expect(ground.fielderMoves.find((move) => move.position === 3)?.result).toBe('out');
+    expect(ground.ball.type === 'path' && ground.ball.color).toBe('#ef4444');
+    const extra = ground.fielders.find((fielder) => fielder.position === 11)!;
+    const center = fieldToWorld(FIELDER_SPOTS[8]!.x, FIELDER_SPOTS[8]!.y, 0);
+    expect(Math.hypot(extra.home.x - center.x, extra.home.z - center.z)).toBeGreaterThan(0.4);
+
+    const twin = script.plays[1]!.beats[0]!;
+    expect(twin.fielderMoves.map((move) => move.position)).toEqual([6, 4, 3]);
+    expect(twin.throws).toHaveLength(2);
+    expect(twin.throws[0]!.start).toBeLessThan(twin.throws[1]!.start);
+
+    const misplay = script.plays[2]!.beats[0]!;
+    expect(misplay.fielderMoves.map((move) => move.position)).toEqual([7]);
+    expect(misplay.fielderMoves[0]?.result).toBe('error');
+    expect(misplay.throws).toEqual([]);
+    expect(misplay.ball.type === 'path' && misplay.ball.color).toBe('#3b82f6');
+
+    const single = script.plays[3]!.beats[0]!;
+    expect(single.fielderMoves).toEqual([]);
+    expect(single.throws).toEqual([]);
+    expect(single.fielders).toHaveLength(10);
+    expect(single.ball.type === 'path' && single.ball.color).toBe('#22c55e');
   });
 });

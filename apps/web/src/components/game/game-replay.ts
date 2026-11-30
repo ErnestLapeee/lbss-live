@@ -9,6 +9,21 @@ import {
   type TrajectoryKind,
   type WorldPoint,
 } from '@/components/stats/spray-chart-geometry';
+import {
+  buildDefenseBook,
+  diffDefense,
+  parseFieldingSequence,
+  planFielding,
+  scalePlan,
+  type DefenseBook,
+  type FielderCue,
+  type FielderMove,
+  type ReplayDefenseContext,
+  type ReplayLineupPlayer,
+  type ThrowCue,
+} from './game-replay-fielding';
+
+export type { FielderCue, FielderMove, ReplayLineupPlayer, ThrowCue, ReplayDefenseContext };
 
 export interface ReplaySource {
   id: number;
@@ -87,6 +102,17 @@ export interface ReplayBeat {
   runners: RunnerCue[];
   basesBefore: Bases;
   basesAfter: Bases;
+  /** Defense on the field at the end of this beat. */
+  fielders: FielderCue[];
+  /** Defenders who move, fade, or enter. Everyone else stays at `fielders`. */
+  fielderMoves: FielderMove[];
+  /** Throws after the batted ball arrives. Empty when the sequence names no throw. */
+  throws: ThrowCue[];
+  /**
+   * Progress at which a batted ball reaches its spot.
+   * Throws, when there are any, run after this. 1 when the ball path is the whole beat.
+   */
+  ballArrival: number;
 }
 
 export interface ReplayPlay {
@@ -139,13 +165,10 @@ export function pitchDelivery(): WorldPoint[] {
 const PITCH_POINTS = pitchDelivery();
 
 export function firstFielder(sequence: string | null | undefined): number | null {
-  if (!sequence) return null;
-  const match = sequence.match(/[1-9]/);
-  if (!match) return null;
-  return Number(match[0]);
+  return parseFieldingSequence(sequence)[0]?.position ?? null;
 }
 
-export function buildReplayScript(events: ReplaySource[]): ReplayScript {
+export function buildReplayScript(events: ReplaySource[], context?: ReplayDefenseContext): ReplayScript {
   const ordered = events
     .filter((event) => !event.isDeleted && event.eventType)
     .slice()
@@ -155,6 +178,7 @@ export function buildReplayScript(events: ReplaySource[]): ReplayScript {
   let state = initialGameState();
   const plays: ReplayPlay[] = [];
   const playIdByEventId = new Map<number, string>();
+  const defense = buildDefenseBook(ordered, context);
   let open: { events: ReplaySource[]; beats: ReplayBeat[]; inning: number; half: string } | null = null;
 
   const closeOpen = () => {
@@ -213,7 +237,7 @@ export function buildReplayScript(events: ReplaySource[]): ReplayScript {
     if (event.eventType === 'pitch') {
       if (!open) open = { events: [], beats: [], inning: event.inning, half: event.half };
       open.events.push(event);
-      open.beats.push(makeBeat(event.id, pitchCaption(event.eventDetail), { type: 'pitch', points: PITCH_POINTS }, [], before, before, null));
+      open.beats.push(finishBeat(makeBeat(event.id, pitchCaption(event.eventDetail), { type: 'pitch', points: PITCH_POINTS }, [], before, before, null), event, defense));
       continue;
     }
 
@@ -223,14 +247,14 @@ export function buildReplayScript(events: ReplaySource[]): ReplayScript {
       const runners = event.eventType === 'adjust_score'
         ? []
         : diffRunners(before, after, [], null, names, false);
-      pushSolo(event, makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null));
+      pushSolo(event, finishBeat(makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null), event, defense));
       continue;
     }
 
     if (isRunnerOnlyEvent(event.eventType)) {
       const snapshot = snapshotBases(event, names);
       const runners = diffRunners(before, snapshot, event.runnersScored ?? [], null, names, halfEnded);
-      const beat = makeBeat(
+      const beat = finishBeat(makeBeat(
         event.id,
         formatPlayByPlay(toPlayInput(event)).title,
         { type: 'hidden' },
@@ -238,7 +262,7 @@ export function buildReplayScript(events: ReplaySource[]): ReplayScript {
         before,
         halfEnded ? EMPTY : snapshot,
         null,
-      );
+      ), event, defense);
       if (open) {
         open.events.push(event);
         open.beats.push(beat);
@@ -251,7 +275,7 @@ export function buildReplayScript(events: ReplaySource[]): ReplayScript {
     if (!open) open = { events: [], beats: [], inning: event.inning, half: event.half };
     const hadPitches = open.events.some((item) => item.eventType === 'pitch');
     open.events.push(event);
-    open.beats.push(resultBeat(event, before, halfEnded, names, hadPitches));
+    open.beats.push(finishBeat(resultBeat(event, before, halfEnded, names, hadPitches), event, defense));
     closeOpen();
   }
   closeOpen();
@@ -268,10 +292,11 @@ function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, name
   const x = finite(event.hitLocationX);
   const y = finite(event.hitLocationY);
 
+  const chain = parseFieldingSequence(event.fieldingSequence, event.eventType);
   if (CONTACT.has(event.eventType) && x != null && y != null) {
     ball = ballTo(x, y, event.hitType ?? null, event.hitHardness ?? null, true, event.eventType);
-  } else if (CONTACT.has(event.eventType)) {
-    const fielder = firstFielder(event.fieldingSequence);
+  } else if (CONTACT.has(event.eventType) || chain.some((step) => step.role === 'error')) {
+    const fielder = chain[0]?.position ?? firstFielder(event.fieldingSequence);
     const spot = fielder != null ? FIELDER_SPOTS[fielder] : undefined;
     if (spot) ball = ballTo(spot.x, spot.y, event.hitType ?? null, event.hitHardness ?? null, false, event.eventType);
   } else if (!hadPitches && event.eventType === 'hit_by_pitch') {
@@ -280,7 +305,51 @@ function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, name
     ball = { type: 'pitch', points: PITCH_POINTS };
   }
 
+  if (ball.type === 'path' && chain.some((step) => step.role === 'error')) {
+    ball = { ...ball, color: resultColor('error') };
+  }
+
   return makeBeat(event.id, title, ball, runners, before, basesAfter, event.hitType ?? null);
+}
+
+function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook): ReplayBeat {
+  const fielders = defense.fieldersAt(event.id, event.half);
+  const subMoves = event.eventType === 'substitution'
+    ? diffDefense(defense.fieldersBefore(event.id, event.half), fielders)
+    : [];
+  const x = finite(event.hitLocationX);
+  const y = finite(event.hitLocationY);
+  const landing = beat.ball.type === 'path' && beat.ball.marker && x != null && y != null ? { x, y } : null;
+  const plan = subMoves.length > 0
+    ? null
+    : planFielding({
+      eventType: event.eventType,
+      fieldingSequence: event.fieldingSequence,
+      landing,
+      batted: beat.ball.type === 'path',
+      flightSec: beat.ball.type === 'path' ? flightSeconds(beat.ball.hitType) : 0,
+      fielders,
+    });
+  const fieldingEnd = subMoves.length > 0 ? 1.05 : (plan?.endSec ?? 0);
+  const motion = Math.max(beat.motion, fieldingEnd);
+  if (plan && plan.throws.length === 0 && beat.ball.type === 'path') {
+    for (const move of plan.moves) {
+      if (move.startSec === 0) move.endSec = motion;
+    }
+  }
+  const scaled = plan ? scalePlan(plan, motion) : null;
+  const subScaled = subMoves.length > 0
+    ? scalePlan({ moves: subMoves, throws: [], flightSec: 0, endSec: fieldingEnd }, motion)
+    : null;
+  return {
+    ...beat,
+    motion,
+    duration: motion + 0.36,
+    fielders,
+    fielderMoves: subScaled?.moves ?? scaled?.moves ?? [],
+    throws: scaled?.throws ?? [],
+    ballArrival: scaled?.ballArrival ?? 1,
+  };
 }
 
 function ballTo(
@@ -362,6 +431,10 @@ function makeBeat(
     runners,
     basesBefore,
     basesAfter,
+    fielders: [],
+    fielderMoves: [],
+    throws: [],
+    ballArrival: 1,
   };
 }
 

@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { addBattedBall } from '@/components/stats/batted-ball-3d';
 import { addBallpark, addBallparkLights, BALLPARK_SURFACE, liftPoint } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, type WorldPoint } from '@/components/stats/spray-chart-geometry';
+import { sampleThrow } from './game-replay-fielding';
 import { samplePath, standingPoint, type ReplayBeat, type ReplayPlay } from './game-replay';
 
 interface GameReplay3DProps {
@@ -29,6 +30,7 @@ interface RunnerView {
 }
 
 const RUNNER_POOL = 5;
+const FIELDER_POOL = 18;
 
 export function GameReplay3D({
   play,
@@ -196,6 +198,27 @@ export function GameReplay3D({
       runners.push({ group, body, head, sprite, material, label: '' });
     }
 
+    const fielders: RunnerView[] = [];
+    for (let index = 0; index < FIELDER_POOL; index++) {
+      const body = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xe8eef5 }));
+      const head = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xf1d7bd }));
+      const torso = new THREE.Mesh(trackGeometry(new THREE.CylinderGeometry(0.075, 0.09, 0.24, 10)), body);
+      torso.position.y = 0.18;
+      const skull = new THREE.Mesh(trackGeometry(new THREE.SphereGeometry(0.09, 14, 12)), head);
+      skull.position.y = 0.38;
+      const material = trackMaterial(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
+      const sprite = new THREE.Sprite(material);
+      sprite.position.y = 0.72;
+      sprite.scale.set(1.42, 0.36, 1);
+      sprite.renderOrder = 2;
+      sprite.visible = false;
+      const group = new THREE.Group();
+      group.add(torso, skull, sprite);
+      group.visible = false;
+      scene.add(group);
+      fielders.push({ group, body, head, sprite, material, label: '' });
+    }
+
     const bounds = new THREE.Box3();
     for (const corner of [fieldToWorld(46, 77), fieldToWorld(254, 77), fieldToWorld(150, -18), fieldToWorld(150, 188)]) {
       bounds.expandByPoint(liftPoint(corner));
@@ -312,21 +335,69 @@ export function GameReplay3D({
         setLabel(view, runner.name);
       });
 
+      const movingFielders = new Set(beat.fielderMoves.map((move) => move.playerId));
+      const drawnFielders: { name: string; point: WorldPoint; opacity: number; result: 'out' | 'error' | null }[] = [];
+      for (const move of beat.fielderMoves) {
+        const t = progressWindow(progress, move.start, move.end);
+        const point = move.action === 'move' ? samplePath(move.points, t) : (move.points[0] ?? { x: 0, y: 0, z: 0 });
+        const opacity = move.action === 'fade' ? 1 - t : move.action === 'enter' ? Math.max(0.08, t) : 1;
+        drawnFielders.push({
+          name: move.name,
+          point,
+          opacity,
+          result: move.result && t >= 0.98 ? move.result : null,
+        });
+      }
+      for (const fielder of beat.fielders) {
+        if (movingFielders.has(fielder.playerId)) continue;
+        drawnFielders.push({ name: fielder.name, point: fielder.home, opacity: 1, result: null });
+      }
+      fielders.forEach((view, index) => {
+        const fielder = drawnFielders[index];
+        if (!fielder) {
+          view.group.visible = false;
+          return;
+        }
+        place(view.group, fielder.point);
+        setOpacity(view, fielder.opacity);
+        setLabel(view, fielder.name);
+        const jersey = fielder.result === 'error' ? 0x60a5fa : fielder.result === 'out' ? 0xffffff : 0xe8eef5;
+        view.body.color.setHex(jersey);
+        view.group.scale.setScalar(fielder.result ? 1.08 : 1);
+      });
+
       showHit(beat);
-      if (beat.ball.type === 'hidden') {
+      const throws = beat.throws;
+      const arrival = beat.ballArrival ?? 1;
+      const throwing = throws.length > 0 && (beat.ball.type === 'hidden' ? progress >= (throws[0]?.start ?? 0) : progress > arrival + 0.0001);
+      if (beat.ball.type === 'hidden' && !throwing) {
         ball.visible = false;
         trail.visible = false;
         shadow.visible = false;
         return;
       }
 
-      const points = beat.ball.type === 'path' && beat.ball.kind === 'ground' ? beat.ball.ground : beat.ball.points;
-      const spot = samplePath(points, progress);
+      let spot: WorldPoint;
+      if (throwing) {
+        const current = throws.find((item) => progress <= item.end + 0.0001) ?? throws[throws.length - 1]!;
+        const t = progress >= current.end ? 1 : progressWindow(progress, current.start, current.end);
+        spot = sampleThrow(current.from, current.to, t);
+      } else if (beat.ball.type === 'path' || beat.ball.type === 'pitch') {
+        const points = beat.ball.type === 'path' && beat.ball.kind === 'ground' ? beat.ball.ground : beat.ball.points;
+        const along = throws.length > 0 && arrival > 0 ? Math.min(1, progress / arrival) : progress;
+        spot = samplePath(points, along);
+      } else {
+        ball.visible = false;
+        trail.visible = false;
+        shadow.visible = false;
+        return;
+      }
       place(ball, spot, 0.16);
       ball.visible = true;
       ballMaterial.color.set('#f7f4ee');
 
       if (beat.ball.type === 'pitch') {
+        const points = beat.ball.points;
         trailMaterial.color.set('#f7f4ee');
         const count = Math.max(2, Math.min(points.length, Math.round(progress * (points.length - 1)) + 1));
         for (let index = 0; index < count; index++) {
@@ -380,6 +451,7 @@ export function GameReplay3D({
         shadow.visible = false;
         dropHit();
         for (const view of runners) view.group.visible = false;
+        for (const view of fielders) view.group.visible = false;
       } else {
         if (anim.seek !== seekRef.current || anim.playId !== current.id) {
           anim.seek = seekRef.current;
@@ -455,6 +527,11 @@ export function GameReplay3D({
       ) : null}
     </div>
   );
+}
+
+function progressWindow(progress: number, start: number, end: number): number {
+  if (end <= start) return progress >= end ? 1 : 0;
+  return Math.max(0, Math.min(1, (progress - start) / (end - start)));
 }
 
 function labelTexture(text: string): THREE.CanvasTexture {

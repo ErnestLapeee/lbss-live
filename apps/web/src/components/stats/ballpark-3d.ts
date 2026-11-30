@@ -18,7 +18,9 @@ export const FIELD_LANDMARKS = {
 
 /**
  * Defensive spots on this field drawing.
- * Used only to send a ball toward a fielder the event already names, when it has no landing spot.
+ * 1–9 are the standard positions. 11–16 are youth extra fielders (EF–EF6),
+ * placed in the gaps so they do not stand on a regular fielder.
+ * 10 is the designated hitter and has no spot.
  */
 export const FIELDER_SPOTS: Record<number, { x: number; y: number }> = {
   1: { x: 150, y: 142 },
@@ -30,6 +32,12 @@ export const FIELDER_SPOTS: Record<number, { x: number; y: number }> = {
   7: { x: 98, y: 48 },
   8: { x: 150, y: 26 },
   9: { x: 202, y: 48 },
+  11: { x: 150, y: 56 },
+  12: { x: 122, y: 40 },
+  13: { x: 178, y: 40 },
+  14: { x: 86, y: 60 },
+  15: { x: 214, y: 60 },
+  16: { x: 168, y: 64 },
 };
 
 export function liftPoint(point: WorldPoint, extra = 0) {
