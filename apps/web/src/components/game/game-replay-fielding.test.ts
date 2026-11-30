@@ -164,9 +164,12 @@ describe('fielding sequence', () => {
       const toMound = Math.hypot(spot.x - mound.x, spot.y - mound.y);
       const fromHome = Math.hypot(spot.x - plate.x, spot.y - plate.y);
       const bagFromHome = Math.hypot(bag.x - plate.x, bag.y - plate.y);
+      const lineX = 150 + Math.sign(bag.x - 150) * (104 * (182 - spot.y) / 105);
       expect(toBag, String(position)).toBeLessThan(toMound);
       expect(spot.y, String(position)).toBeLessThan(bag.y);
       expect(fromHome, String(position)).toBeGreaterThan(bagFromHome + 8);
+      expect(Math.abs(spot.x - lineX), String(position)).toBeLessThan(10);
+      expect(Math.abs(spot.x - lineX), String(position)).toBeGreaterThan(4);
     }
     const baselineY = (x: number) => 78 + Math.abs(x - 150);
     for (const position of [4, 6]) {
