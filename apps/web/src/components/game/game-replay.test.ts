@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIELD_LANDMARKS, FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
+import { batterBoxPoint, FIELD_LANDMARKS, FIELDER_SPOTS, HOME_PLATE } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, maxWorldHeight, buildTrajectory3D } from '@/components/stats/spray-chart-geometry';
 import { buildReplayScript, firstFielder, pitchDelivery, standingPoint, type ReplaySource } from './game-replay';
 
@@ -104,6 +104,9 @@ describe('game replay', () => {
     const first = standingPoint('first');
     const second = standingPoint('second');
     const third = standingPoint('third');
+    expect(first).toEqual(fieldToWorld(FIELD_LANDMARKS.first.x, FIELD_LANDMARKS.first.y, 0));
+    expect(second).toEqual(fieldToWorld(FIELD_LANDMARKS.second.x, FIELD_LANDMARKS.second.y, 0));
+    expect(third).toEqual(fieldToWorld(FIELD_LANDMARKS.third.x, FIELD_LANDMARKS.third.y, 0));
     expect(first.x).toBeLessThan(home.x);
     expect(third.x).toBeGreaterThan(home.x);
     expect(second.z).toBeGreaterThan(home.z);
@@ -138,6 +141,34 @@ describe('game replay', () => {
     const passedThird = double.points.some((point) => Math.hypot(point.x - third.x, point.z - third.z) < 1.2);
     expect(passedFirst).toBe(true);
     expect(passedThird).toBe(false);
+  });
+
+  it('stands a runner on the bag and a batter in the box beside the plate', () => {
+    const plate = fieldToWorld(HOME_PLATE.x, HOME_PLATE.y, 0);
+    const leftBox = fieldToWorld(batterBoxPoint('L').x, batterBoxPoint('L').y, 0);
+    const rightBox = fieldToWorld(batterBoxPoint('R').x, batterBoxPoint('R').y, 0);
+    const defaultBox = fieldToWorld(batterBoxPoint(null).x, batterBoxPoint(null).y, 0);
+    expect(leftBox.x).toBeLessThan(plate.x);
+    expect(rightBox.x).toBeGreaterThan(plate.x);
+    expect(defaultBox).toEqual(rightBox);
+    expect(Math.hypot(leftBox.x - plate.x, leftBox.z - plate.z)).toBeGreaterThan(0.4);
+    expect(Math.hypot(rightBox.x - plate.x, rightBox.z - plate.z)).toBeGreaterThan(0.4);
+
+    const lefty = buildReplayScript([
+      event({ id: 1, eventType: 'single', batterId: 1, batterName: 'Lee', batterBats: 'L', runnerFirstId: 1 }),
+    ]).plays[0]!.beats[0]!.runners[0]!;
+    expect(lefty.points[0]).toEqual(leftBox);
+    expect(lefty.points[lefty.points.length - 1]).toEqual(standingPoint('first'));
+
+    const righty = buildReplayScript([
+      event({ id: 2, eventType: 'single', batterId: 2, batterName: 'Ray', batterBats: 'R', runnerFirstId: 2, inning: 2 }),
+    ]).plays[0]!.beats[0]!.runners[0]!;
+    expect(righty.points[0]).toEqual(rightBox);
+
+    const unknown = buildReplayScript([
+      event({ id: 3, eventType: 'single', batterId: 3, batterName: 'Pat', runnerFirstId: 3, inning: 3 }),
+    ]).plays[0]!.beats[0]!.runners[0]!;
+    expect(unknown.points[0]).toEqual(defaultBox);
   });
 
   it('sends a ball with no landing spot toward the named fielder and does not drop a marker', () => {
@@ -270,6 +301,11 @@ describe('game replay', () => {
     const runners = script.plays[1]?.beats[0]?.runners ?? [];
     expect(runners.map((runner) => [runner.id, runner.action]).sort()).toEqual([[18, 'run'], [85, 'score']]);
     expect(runners.find((runner) => runner.id === 85)?.steps).toBe(3);
+    const arrived = runners.find((runner) => runner.id === 85)!.points.at(-1)!;
+    const plate = fieldToWorld(HOME_PLATE.x, HOME_PLATE.y, 0);
+    expect(arrived.x).toBeCloseTo(plate.x, 5);
+    expect(arrived.z).toBeCloseTo(plate.z, 5);
+    expect(arrived.y).toBeCloseTo(0, 5);
   });
 
   it('starts the next half with the bases clear after three outs', () => {

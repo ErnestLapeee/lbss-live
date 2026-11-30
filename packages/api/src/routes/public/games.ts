@@ -529,17 +529,27 @@ export async function gamesRoutes(app: FastifyInstance) {
       }
 
       const playerMap: Record<number, string> = {};
+      const batsMap: Record<number, string | null> = {};
       if (playerIds.size > 0) {
         const ids = [...playerIds];
-        const allPlayers = await db.select({ id: players.id, firstName: players.firstName, lastName: players.lastName })
+        const allPlayers = await db.select({
+          id: players.id,
+          firstName: players.firstName,
+          lastName: players.lastName,
+          bats: players.bats,
+        })
           .from(players)
           .where(inArray(players.id, ids));
-        for (const p of allPlayers) playerMap[p.id] = `${p.firstName} ${p.lastName}`;
+        for (const p of allPlayers) {
+          playerMap[p.id] = `${p.firstName} ${p.lastName}`;
+          batsMap[p.id] = p.bats ?? null;
+        }
       }
 
       const enriched = evts.map(e => ({
         ...e,
         batterName: e.batterId ? playerMap[e.batterId] || null : null,
+        batterBats: e.batterId ? batsMap[e.batterId] ?? null : null,
         pitcherName: e.pitcherId ? playerMap[e.pitcherId] || null : null,
         runnerFirstName: e.runnerFirstId ? playerMap[e.runnerFirstId] || null : null,
         runnerSecondName: e.runnerSecondId ? playerMap[e.runnerSecondId] || null : null,

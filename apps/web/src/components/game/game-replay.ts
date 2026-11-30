@@ -1,6 +1,6 @@
 import { applyEvent, initialGameState, isRunnerOnlyEvent, type GameEvent } from '@lbss/shared';
 import { formatPlayByPlay, type PlayInput } from '@/lib/format-play';
-import { FIELD_LANDMARKS, FIELDER_SPOTS } from '@/components/stats/ballpark-3d';
+import { batterBoxPoint, FIELD_LANDMARKS, FIELDER_SPOTS, HOME_PLATE } from '@/components/stats/ballpark-3d';
 import {
   buildTrajectory3D,
   fieldToWorld,
@@ -38,6 +38,8 @@ export interface ReplaySource {
   hitHardness?: string | null;
   hitLocationX?: number | string | null;
   hitLocationY?: number | string | null;
+  /** Batting hand when the roster has one: L, R, or S. */
+  batterBats?: string | null;
   isDeleted?: boolean;
 }
 
@@ -222,14 +224,14 @@ export function buildReplayScript(events: ReplaySource[]): ReplayScript {
       const after = basesFromIds(state.bases, names);
       const runners = event.eventType === 'adjust_score'
         ? []
-        : diffRunners(before, after, [], null, names, false);
+        : diffRunners(before, after, [], null, names, false, event.batterBats);
       pushSolo(event, makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null));
       continue;
     }
 
     if (isRunnerOnlyEvent(event.eventType)) {
       const snapshot = snapshotBases(event, names);
-      const runners = diffRunners(before, snapshot, event.runnersScored ?? [], null, names, halfEnded);
+      const runners = diffRunners(before, snapshot, event.runnersScored ?? [], null, names, halfEnded, event.batterBats);
       const beat = makeBeat(
         event.id,
         formatPlayByPlay(toPlayInput(event)).title,
@@ -262,7 +264,7 @@ export function buildReplayScript(events: ReplaySource[]): ReplayScript {
 function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, names: Map<number, string>, hadPitches: boolean): ReplayBeat {
   const title = formatPlayByPlay(toPlayInput(event)).title;
   const snapshot = snapshotBases(event, names);
-  const runners = diffRunners(before, snapshot, event.runnersScored ?? [], event.batterId, names, halfEnded);
+  const runners = diffRunners(before, snapshot, event.runnersScored ?? [], event.batterId, names, halfEnded, event.batterBats);
   const basesAfter = halfEnded ? EMPTY : snapshot;
   let ball: BallCue = { type: 'hidden' };
   const x = finite(event.hitLocationX);
@@ -380,6 +382,7 @@ function diffRunners(
   batterId: number | null,
   names: Map<number, string>,
   halfEnded: boolean,
+  batterBats?: string | null,
 ): RunnerCue[] {
   const cues: RunnerCue[] = [];
   const seen = new Set<number>();
@@ -403,8 +406,8 @@ function diffRunners(
   if (batterId != null && !seen.has(batterId)) {
     const dest = bagOf(after, batterId);
     const occupant = { id: batterId, name: names.get(batterId) || nameOf(null) || 'Batter' };
-    if (scored.includes(batterId)) cues.push(moveCue(occupant, 'home', 'home', 'score'));
-    else if (dest) cues.push(moveCue(occupant, 'home', dest, 'run'));
+    if (scored.includes(batterId)) cues.push(moveCue(occupant, 'home', 'home', 'score', batterBats));
+    else if (dest) cues.push(moveCue(occupant, 'home', dest, 'run', batterBats));
   }
   for (const bag of ['first', 'second', 'third'] as const) {
     const occupant = after[bag];
@@ -415,18 +418,29 @@ function diffRunners(
   return cues;
 }
 
-function moveCue(occupant: Occupant, from: Stand, to: Stand, action: 'run' | 'score'): RunnerCue {
-  const routed = routePoints(from, to, action === 'score');
+function moveCue(
+  occupant: Occupant,
+  from: Stand,
+  to: Stand,
+  action: 'run' | 'score',
+  batterBats?: string | null,
+): RunnerCue {
+  const routed = routePoints(from, to, action === 'score', batterBats);
   return { id: occupant.id, name: occupant.name, action, points: routed.points, steps: routed.steps };
 }
 
 function stillCue(occupant: Occupant, bag: Bag, action: 'fade' | 'place'): RunnerCue {
-  const spot = standPoint(bag);
+  const spot = FIELD_LANDMARKS[bag];
   const point = fieldToWorld(spot.x, spot.y, 0);
   return { id: occupant.id, name: occupant.name, action, points: [point], steps: 1 };
 }
 
-function routePoints(from: Stand, to: Stand, score: boolean): { points: WorldPoint[]; steps: number } {
+function routePoints(
+  from: Stand,
+  to: Stand,
+  score: boolean,
+  batterBats?: string | null,
+): { points: WorldPoint[]; steps: number } {
   let keys: Stand[];
   if (score && from === 'home') {
     keys = ['home', 'first', 'second', 'third', 'home'];
@@ -441,24 +455,19 @@ function routePoints(from: Stand, to: Stand, score: boolean): { points: WorldPoi
     keys = a <= b ? order.slice(a, b + 1) : [from, to];
   }
   const stops = keys.map((key, index) => {
-    if (score && index === keys.length - 1) return { x: 150, y: 184 };
-    return standPoint(key);
+    // The last step of a score is the plate itself. The opening step from
+    // home is the batter's box, on the side that matches the batting hand.
+    if (score && index === keys.length - 1) return HOME_PLATE;
+    if (key === 'home') return batterBoxPoint(batterBats);
+    return FIELD_LANDMARKS[key];
   });
   return { points: resample(stops), steps: Math.max(1, keys.length - 1) };
 }
 
+/** World position of a base bag. The same field point the bag mesh uses. */
 export function standingPoint(base: Bag): WorldPoint {
-  const spot = standPoint(base);
-  return fieldToWorld(spot.x, spot.y, 0);
-}
-
-function standPoint(base: Stand): { x: number; y: number } {
-  if (base === 'home') return { x: 158, y: 186 };
   const spot = FIELD_LANDMARKS[base];
-  const dx = 150 - spot.x;
-  const dy = 130 - spot.y;
-  const len = Math.hypot(dx, dy) || 1;
-  return { x: spot.x + (dx / len) * 7, y: spot.y + (dy / len) * 7 };
+  return fieldToWorld(spot.x, spot.y, 0);
 }
 
 function resample(stops: { x: number; y: number }[]): WorldPoint[] {

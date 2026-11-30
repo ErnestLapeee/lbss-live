@@ -115,6 +115,7 @@ interface GameEvent {
   runnerThirdId: number | null;
   runnersScored: number[];
   batterName: string | null;
+  batterBats?: string | null;
   pitcherName: string | null;
   runnerFirstName: string | null;
   runnerSecondName: string | null;
