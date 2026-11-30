@@ -14,15 +14,15 @@ import {
   players,
   gameEvents,
 } from '../../db/schema/index.js';
-import { eq, and, gte, lte, sql, desc, sum, inArray, or, gt } from 'drizzle-orm';
+import { eq, and, gte, lte, sql, desc, sum, inArray, or, gt, isNull } from 'drizzle-orm';
 import { rowsFromExecute } from '../../lib/pg-result.js';
 import { sqlIntArray } from '../../lib/sql-int-array.js';
 import { gamesTableHasOfficialColumns } from '../../lib/games-official-columns.js';
 import { buildPublicLineScores, reduceGameState, type GameEvent } from '@lbss/shared';
 import {
-  battingAverageFromSeason,
   broadcastMatchup,
   broadcastPlayerName,
+  resolveBatterAverage,
   scoreboardSituation,
 } from '../../lib/scoreboard-situation.js';
 
@@ -702,14 +702,16 @@ export async function gamesRoutes(app: FastifyInstance) {
       });
       const nameIds = [...new Set([matchup.pitcherId, matchup.batterId].filter((playerId): playerId is number => playerId != null))];
       const battingTeamId = state.half === 'bot' ? game.homeTeamId : game.awayTeamId;
-      const [people, avgRows] = await Promise.all([
+      const batterId = matchup.batterId;
+      const seasonId = game.seasonId;
+      const [people, avgRows, gameAvgRows] = await Promise.all([
         nameIds.length
           ? db
             .select({ id: players.id, firstName: players.firstName, lastName: players.lastName })
             .from(players)
             .where(inArray(players.id, nameIds))
           : Promise.resolve([]),
-        matchup.batterId != null && game.seasonId != null
+        batterId != null && seasonId != null
           ? db
             .select({
               teamId: playerSeasonBatting.teamId,
@@ -719,9 +721,30 @@ export async function gamesRoutes(app: FastifyInstance) {
             })
             .from(playerSeasonBatting)
             .where(and(
-              eq(playerSeasonBatting.playerId, matchup.batterId),
-              eq(playerSeasonBatting.seasonId, game.seasonId),
+              eq(playerSeasonBatting.playerId, batterId),
+              eq(playerSeasonBatting.seasonId, seasonId),
             ))
+          : Promise.resolve([]),
+        // A missing season row still has an average when finalized game lines exist.
+        batterId != null && seasonId != null
+          ? db
+            .select({
+              teamId: playerGameBatting.teamId,
+              hits: sql<number | null>`sum(${playerGameBatting.hits})::int`,
+              atBats: sql<number | null>`sum(${playerGameBatting.atBats})::int`,
+              battingAvg: sql<null>`null`,
+            })
+            .from(playerGameBatting)
+            .innerJoin(games, eq(playerGameBatting.gameId, games.id))
+            .innerJoin(leagues, eq(games.leagueId, leagues.id))
+            .innerJoin(seasons, eq(leagues.seasonId, seasons.id))
+            .where(and(
+              eq(playerGameBatting.playerId, batterId),
+              eq(leagues.seasonId, seasonId),
+              eq(games.isFinalized, true),
+              or(isNull(games.playoffSeriesId), eq(seasons.seasonKind, 'playoff')),
+            ))
+            .groupBy(playerGameBatting.teamId)
           : Promise.resolve([]),
       ]);
       const person = (playerId: number | null) => people.find((row) => row.id === playerId);
@@ -741,7 +764,7 @@ export async function gamesRoutes(app: FastifyInstance) {
         pitchCount: matchup.pitchCount,
         batterName: batter ? broadcastPlayerName(batter.firstName, batter.lastName) : null,
         batterOrder: matchup.batterOrder,
-        batterAvg: battingAverageFromSeason(avgRows, battingTeamId),
+        batterAvg: resolveBatterAverage(avgRows, gameAvgRows, battingTeamId),
       }));
     } catch (err) {
       request.log.error(err);

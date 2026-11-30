@@ -6,6 +6,7 @@ import {
   broadcastMatchup,
   broadcastPlayerName,
   formatBattingAvg,
+  resolveBatterAverage,
   scoreboardSituation,
   teamLabel,
   type ScoreboardEventLite,
@@ -109,8 +110,68 @@ test('batting average drops the leading zero and stays blank when unknown', () =
   ], 8), '.500');
   assert.equal(battingAverageFromSeason([], 2), null);
   assert.equal(battingAverageFromSeason([
-    { teamId: 2, hits: 0, atBats: 0, battingAvg: null },
+    { teamId: 2, hits: null, atBats: null, battingAvg: null },
   ], 2), null);
+  assert.equal(battingAverageFromSeason([
+    { teamId: 2, hits: 0, atBats: 0, battingAvg: null },
+  ], 2), '.000');
+  assert.equal(formatBattingAvg(0), '.000');
+});
+
+test('hits and at-bats become a .xxx average on the situation, and missing counts do not', () => {
+  const state = initialGameState();
+  state.half = 'bot';
+  const fromGames = resolveBatterAverage(
+    [],
+    [{ teamId: 8, hits: 67, atBats: 250, battingAvg: null }],
+    8,
+  );
+  const withHits = scoreboardSituation({
+    id: 93,
+    status: 'live',
+    state,
+    awayName: 'Red Bulls U11',
+    awayShort: null,
+    homeName: 'Platone/BA U11',
+    homeShort: null,
+    batterName: 'b b',
+    batterOrder: 1,
+    batterAvg: fromGames,
+  });
+  assert.equal(fromGames, '.268');
+  assert.equal(withHits.batterAvg, '.268');
+  assert.equal(withHits.batterName, 'b b');
+  assert.equal(withHits.batterOrder, 1);
+
+  const stored = resolveBatterAverage(
+    [{ teamId: 8, hits: 1, atBats: 4, battingAvg: '0.268' }],
+    [{ teamId: 8, hits: 9, atBats: 10, battingAvg: null }],
+    8,
+  );
+  assert.equal(stored, '.268');
+
+  const zeroAtBats = resolveBatterAverage(
+    [{ teamId: 8, hits: 0, atBats: 0, battingAvg: null }],
+    [],
+    8,
+  );
+  assert.equal(zeroAtBats, '.000');
+
+  const none = resolveBatterAverage([], [], 8);
+  const blank = scoreboardSituation({
+    id: 93,
+    status: 'live',
+    state,
+    awayName: 'Red Bulls U11',
+    awayShort: null,
+    homeName: 'Platone/BA U11',
+    homeShort: null,
+    batterName: 'b b',
+    batterOrder: 1,
+    batterAvg: none,
+  });
+  assert.equal(none, null);
+  assert.equal(blank.batterAvg, null);
 });
 
 function pitch(n: number, batterId: number, pitcherId: number | null, half = 'top'): ScoreboardEventLite {

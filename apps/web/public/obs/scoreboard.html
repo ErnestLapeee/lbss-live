@@ -141,7 +141,7 @@
       position: absolute;
       left: 0;
       bottom: 5px;
-      max-width: 268px;
+      max-width: 430px;
       min-height: 17px;
       overflow: hidden;
       color: #fff;
@@ -575,7 +575,7 @@
       if (!data || data.status === 'final') return '';
       const name = String(data.batterName || '').replace(/\s+/g, ' ').trim();
       // "1.B" is a clipped fragment. A one-letter name is left off.
-      // A fuller stored name ("b b") still prints, and a missing average is omitted.
+      // A short stored name ("b b") still prints, and the average stays on the line.
       if (name.length < 2) return '';
       const order = Number(data.batterOrder);
       const prefix = Number.isInteger(order) && order > 0 ? order + '.' : '';
@@ -592,7 +592,11 @@
         el.removeAttribute('title');
         return;
       }
-      if (el.clientWidth && el.scrollWidth > el.clientWidth + 1) el.style.fontSize = '12px';
+      let size = 16;
+      while (el.clientWidth && el.scrollWidth > el.clientWidth + 1 && size > 11) {
+        size -= 1;
+        el.style.fontSize = size + 'px';
+      }
       if (line.length > 28) el.title = line;
       else el.removeAttribute('title');
     }
@@ -669,7 +673,7 @@
           outs: 0, balls: 0, strikes: 2,
           bases: { first: false, second: false, third: false },
           pitcherName: 'b b', pitchCount: 2,
-          batterName: 'b b', batterOrder: 1, batterAvg: null,
+          batterName: 'b b', batterOrder: 1, batterAvg: '.268',
         };
       }
       return Object.assign({}, base, {

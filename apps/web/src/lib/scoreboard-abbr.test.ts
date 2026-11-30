@@ -56,6 +56,12 @@ describe('scorebug secondary lines', () => {
       batterName: 'b b', batterOrder: 1, batterAvg: null, status: 'live',
     })).toBe('1.b b');
     expect(api.batterLine({
+      batterName: 'b b', batterOrder: 1, batterAvg: '.268', status: 'live',
+    })).toBe('1.b b .268');
+    expect(api.batterLine({
+      batterName: 'b b', batterOrder: 1, batterAvg: '.000', status: 'live',
+    })).toBe('1.b b .000');
+    expect(api.batterLine({
       batterName: 'Antonacci', batterOrder: 1, batterAvg: '.268', status: 'live',
     })).toBe('1.Antonacci .268');
     expect(api.batterLine({

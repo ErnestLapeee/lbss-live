@@ -26,7 +26,10 @@ export interface ScoreboardSituation {
   pitchCount: number | null;
   batterName: string | null;
   batterOrder: number | null;
-  /** Season average like ".268", or null when no stat is stored. */
+  /**
+   * Season average like ".268", "1.000", or ".000".
+   * Null only when this batter has no at-bat counts for the season.
+   */
   batterAvg: string | null;
 }
 
@@ -85,12 +88,25 @@ export function formatBattingAvg(value: string | number | null | undefined): str
   return fixed.startsWith('0') ? fixed.slice(1) : fixed;
 }
 
+export interface BattingAvgRow {
+  teamId: number;
+  hits: number | string | null;
+  atBats: number | string | null;
+  battingAvg: string | number | null;
+}
+
+function statCount(value: number | string | null | undefined): number | null {
+  if (value == null || value === '') return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 /**
- * Prefer the batting team's stored season average. With more than one team row,
- * combine that player's hits and at-bats. Never invents a number when at-bats are missing.
+ * Prefer one stored season average. Otherwise hits divided by at-bats.
+ * A real zero-at-bat line is ".000". No row, and no at-bat count, stays blank.
  */
 export function battingAverageFromSeason(
-  rows: Array<{ teamId: number; hits: number | null; atBats: number | null; battingAvg: string | null }>,
+  rows: BattingAvgRow[],
   teamId: number | null,
 ): string | null {
   if (!rows.length) return null;
@@ -100,10 +116,24 @@ export function battingAverageFromSeason(
     const stored = formatBattingAvg(chosen[0].battingAvg);
     if (stored) return stored;
   }
-  const hits = chosen.reduce((sum, row) => sum + (row.hits ?? 0), 0);
-  const atBats = chosen.reduce((sum, row) => sum + (row.atBats ?? 0), 0);
-  if (atBats <= 0) return null;
+  const counted = chosen.filter((row) => statCount(row.atBats) != null);
+  if (!counted.length) return null;
+  const hits = counted.reduce((sum, row) => sum + (statCount(row.hits) ?? 0), 0);
+  const atBats = counted.reduce((sum, row) => sum + (statCount(row.atBats) ?? 0), 0);
+  if (atBats <= 0) return formatBattingAvg(0);
   return formatBattingAvg(hits / atBats);
+}
+
+/**
+ * The stored player-season average when that row has one.
+ * When the season row is missing, the same shape computed from game batting lines.
+ */
+export function resolveBatterAverage(
+  seasonRows: BattingAvgRow[],
+  gameRows: BattingAvgRow[],
+  teamId: number | null,
+): string | null {
+  return battingAverageFromSeason(seasonRows, teamId) ?? battingAverageFromSeason(gameRows, teamId);
 }
 
 function halfOf(value: string | null | undefined): 'top' | 'bot' {
