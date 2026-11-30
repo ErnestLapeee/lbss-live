@@ -6,7 +6,9 @@
   <style>
     html, body {
       margin: 0;
+      padding: 0;
       background: transparent;
+      background-color: transparent;
       overflow: hidden;
     }
     body {
@@ -20,14 +22,14 @@
       box-sizing: border-box;
       width: 680px;
       height: 162px;
-      background: #262626;
-      border-left: 3px solid #fff;
-      border-radius: 5px;
+      background: #161616;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 4px;
       overflow: hidden;
     }
     .board.on {
       display: grid;
-      grid-template-columns: 116px minmax(0, 1fr) 156px;
+      grid-template-columns: 118px minmax(0, 1fr) 128px;
       grid-template-rows: 1fr 1fr;
     }
     .logos { display: contents; }
@@ -38,78 +40,83 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
-      padding: 5px 6px;
+      background: transparent;
+      padding: 5px 4px 5px 8px;
       box-sizing: border-box;
+      overflow: hidden;
     }
     #away-logo { grid-row: 1; }
-    #home-logo { grid-row: 2; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38); }
+    #home-logo { grid-row: 2; }
     .logo img {
       display: block;
       width: 100%;
       height: 100%;
       object-fit: contain;
+      background: transparent;
     }
     .mono {
-      display: -webkit-box;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 3;
-      width: 100%;
-      max-height: 100%;
-      overflow: hidden;
-      text-align: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      max-width: 92px;
+      min-height: 28px;
+      padding: 4px 7px;
+      box-sizing: border-box;
+      background: #111;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 3px;
+      color: #fff;
       font-weight: 800;
-      line-height: 1.05;
-      letter-spacing: 0.01em;
+      line-height: 1;
+      letter-spacing: 0.03em;
+      text-align: center;
       text-transform: uppercase;
-      word-break: break-word;
+      white-space: nowrap;
     }
     .teams {
       grid-column: 2;
       grid-row: 1 / span 2;
       min-width: 0;
       display: grid;
-      grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) 70px;
       grid-template-rows: 1fr 1fr;
-      column-gap: 12px;
-      padding: 0 2px 0 12px;
+      column-gap: 10px;
+      padding: 0 4px 0 6px;
       box-sizing: border-box;
     }
     .row {
       grid-column: 1 / -1;
+      min-width: 0;
+      min-height: 0;
       display: grid;
       grid-template-columns: subgrid;
       grid-template-rows: auto auto;
       align-content: center;
-      row-gap: 2px;
-      min-width: 0;
-      min-height: 0;
-      overflow: hidden;
+      align-items: baseline;
+      row-gap: 3px;
     }
-    .row + .row { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38); }
+    .row + .row { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42); }
     .abbr {
       grid-column: 1;
       grid-row: 1;
-      align-self: baseline;
       min-width: 0;
       overflow: hidden;
       font-size: 40px;
       font-weight: 800;
-      letter-spacing: -0.02em;
+      letter-spacing: -0.03em;
       line-height: 0.9;
       text-transform: uppercase;
       white-space: nowrap;
-      text-overflow: ellipsis;
+      text-overflow: clip;
     }
     .score {
       grid-column: 2;
       grid-row: 1;
-      align-self: baseline;
       justify-self: end;
-      min-width: 0.7em;
+      width: 100%;
       font-size: 46px;
       font-weight: 800;
-      line-height: 0.82;
+      line-height: 0.86;
       text-align: right;
       font-variant-numeric: tabular-nums;
       font-feature-settings: "tnum" 1;
@@ -117,17 +124,16 @@
     .sub {
       grid-column: 1 / -1;
       grid-row: 2;
-      align-self: start;
       min-width: 0;
-      height: 16px;
+      min-height: 16px;
       overflow: hidden;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 700;
       letter-spacing: 0.045em;
       line-height: 16px;
       text-transform: uppercase;
       white-space: nowrap;
-      text-overflow: ellipsis;
+      text-overflow: clip;
     }
     .situation {
       position: relative;
@@ -138,56 +144,62 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 16px 6px 6px 0;
+      padding: 18px 8px 6px 0;
       box-sizing: border-box;
-      overflow: hidden;
     }
     .inning {
       position: absolute;
-      top: 7px;
-      right: 10px;
+      top: 6px;
+      right: 8px;
       display: flex;
       align-items: center;
       gap: 3px;
-      font-size: 16px;
+      font-size: 14px;
       font-weight: 800;
       line-height: 1;
     }
     .arrow {
       width: 0;
       height: 0;
-      border-left: 5px solid transparent;
-      border-right: 5px solid transparent;
+      border-left: 4px solid transparent;
+      border-right: 4px solid transparent;
     }
-    .arrow.up { border-bottom: 7px solid #fff; }
-    .arrow.down { border-top: 7px solid #fff; }
+    .arrow.up { border-bottom: 6px solid #fff; }
+    .arrow.down { border-top: 6px solid #fff; }
     .arrow.off { display: none; }
     .inning-num.final {
       font-size: 11px;
       letter-spacing: 0.12em;
     }
     .diamond { display: block; }
-    .base { fill: none; stroke: #ececec; stroke-width: 2.4; stroke-linejoin: miter; }
-    .base.on { fill: #0a0a0a; stroke: #0a0a0a; }
+    .base {
+      fill: transparent;
+      stroke: #fff;
+      stroke-width: 1.7px;
+      stroke-linejoin: miter;
+      vector-effect: non-scaling-stroke;
+    }
+    .base.on { fill: #111; }
     .count {
-      margin-top: 2px;
-      font-size: 34px;
+      margin-top: 1px;
+      font-size: 32px;
       font-weight: 800;
-      letter-spacing: 0;
-      line-height: 1;
+      letter-spacing: 0.01em;
+      line-height: 0.95;
       font-variant-numeric: tabular-nums;
       font-feature-settings: "tnum" 1;
     }
     .outs {
       display: flex;
-      gap: 7px;
-      margin-top: 7px;
-      height: 9px;
+      justify-content: center;
+      gap: 6px;
+      margin-top: 5px;
+      height: 8px;
     }
     .outs i {
       display: block;
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       box-sizing: border-box;
       border-radius: 50%;
       border: 1.5px solid #fff;
@@ -210,8 +222,9 @@
       width: 680px;
       box-sizing: border-box;
       padding: 18px 20px;
-      background: #262626;
-      border-radius: 5px;
+      background: #161616;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 4px;
       font-size: 14px;
       line-height: 1.45;
     }
@@ -243,10 +256,10 @@
         <span class="arrow up" id="arrow"></span>
         <span class="inning-num" id="inning">1</span>
       </div>
-      <svg class="diamond" width="140" height="84" viewBox="0 0 100 62" aria-hidden="true">
-        <polygon id="base-second" class="base" points="50,1 67,18 50,35 33,18" />
-        <polygon id="base-third" class="base" points="28,28 45,45 28,62 11,45" />
-        <polygon id="base-first" class="base" points="72,28 89,45 72,62 55,45" />
+      <svg class="diamond" width="92" height="60" viewBox="0 0 70 48" aria-hidden="true">
+        <polygon id="base-second" class="base" points="35,1 46,12 35,23 24,12" />
+        <polygon id="base-third" class="base" points="22,25 33,36 22,47 11,36" />
+        <polygon id="base-first" class="base" points="48,25 59,36 48,47 37,36" />
       </svg>
       <div class="count" id="count">0-0</div>
       <div class="outs" id="outs"><i></i><i></i><i></i></div>
@@ -298,9 +311,69 @@
     const setup = document.getElementById('setup');
     const dot = document.getElementById('dot');
 
+    // A broadcast label that fits the row in full. Never an ellipsis.
+    // Saved short names of about 10 characters stay. Longer youth names
+    // ("Red Bulls U11") drop the age token or trim to a word that fits.
+    function broadcastAbbr(value) {
+      const raw = String(value || '').replace(/\s+/g, ' ').trim();
+      if (!raw) return '';
+      if (raw.length <= 10) return raw;
+      const stripped = raw.replace(/\s+(?:u\s*-?\s*\d{1,2}|\d{1,2}\s*u)$/i, '').trim();
+      if (stripped && stripped.length >= 2 && stripped.length <= 10) return stripped;
+      const base = stripped || raw;
+      const parts = base.split(/[\s/]+/).filter(Boolean);
+      if (parts.length >= 2) {
+        let built = '';
+        for (const part of parts) {
+          const next = built ? built + ' ' + part : part;
+          if (next.length > 10) break;
+          if (part.length < 2 && !built) break;
+          built = next;
+        }
+        if (built.length >= 3 && built.length <= 10) return built;
+        const initials = parts.map((part) => part.charAt(0)).join('');
+        if (initials.length >= 2 && initials.length <= 10) return initials;
+      }
+      return base.slice(0, 10).trim();
+    }
+
+    function fitAbbr(el, full) {
+      const original = String(full || '').replace(/\s+/g, ' ').trim();
+      const primary = broadcastAbbr(original);
+      const options = [primary];
+      const parts = original.split(/[\s/]+/).filter(Boolean);
+      if (parts.length >= 2) {
+        const initials = parts.map((part) => part.charAt(0)).join('');
+        if (initials && initials.toLowerCase() !== primary.toLowerCase()) options.push(initials);
+      }
+      const apply = (shown) => {
+        el.textContent = shown;
+        if (shown && original && shown.toLowerCase() !== original.toLowerCase()) el.title = original;
+        else el.removeAttribute('title');
+        return shown;
+      };
+      el.style.fontSize = '';
+      for (const option of options) {
+        el.textContent = option;
+        if (!el.clientWidth || el.scrollWidth <= el.clientWidth + 1) return apply(option);
+      }
+      el.textContent = primary;
+      for (const size of [36, 32, 28]) {
+        el.style.fontSize = size + 'px';
+        if (el.scrollWidth <= el.clientWidth + 1) return apply(primary);
+      }
+      let cut = primary;
+      el.style.fontSize = '28px';
+      while (cut.length > 1 && el.scrollWidth > el.clientWidth + 1) {
+        cut = cut.slice(0, -1).trim();
+        el.textContent = cut;
+      }
+      return apply(cut);
+    }
+
     function paintMark(slot, abbr) {
       const text = abbr || '';
-      const size = text.length <= 3 ? '28px' : text.length <= 5 ? '18px' : text.length <= 9 ? '14px' : '12px';
+      const size = text.length <= 3 ? '18px' : text.length <= 6 ? '13px' : '11px';
       slot.textContent = '';
       const mono = document.createElement('span');
       mono.className = 'mono';
@@ -309,14 +382,117 @@
       slot.appendChild(mono);
     }
 
+    function isPlatePixel(pixels, index, minChannel, maxSpread) {
+      const alpha = pixels[index + 3];
+      if (alpha < 8) return false;
+      const red = pixels[index];
+      const green = pixels[index + 1];
+      const blue = pixels[index + 2];
+      const max = Math.max(red, green, blue);
+      const min = Math.min(red, green, blue);
+      return min >= minChannel && max - min <= maxSpread;
+    }
+
+    // Uploaded marks are often a color logo on a white rectangle. Flood the
+    // near-white plate off the edges so the art sits on the dark panel.
+    // Interior whites (a baseball) stay. A logo that is not a white plate is left alone.
+    function removeWhitePlate(img) {
+      const width = img.naturalWidth;
+      const height = img.naturalHeight;
+      if (!width || !height || width > 1600 || height > 1600) return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      let image;
+      try {
+        ctx.drawImage(img, 0, 0);
+        image = ctx.getImageData(0, 0, width, height);
+      } catch (err) {
+        return null;
+      }
+      const pixels = image.data;
+      const plate = (index) => isPlatePixel(pixels, index, 236, 18);
+      let edge = 0;
+      let edgePlate = 0;
+      const stepX = Math.max(1, Math.floor(width / 48));
+      const stepY = Math.max(1, Math.floor(height / 48));
+      const sample = (x, y) => {
+        edge += 1;
+        if (plate((y * width + x) * 4)) edgePlate += 1;
+      };
+      for (let x = 0; x < width; x += stepX) {
+        sample(x, 0);
+        sample(x, height - 1);
+      }
+      for (let y = 0; y < height; y += stepY) {
+        sample(0, y);
+        sample(width - 1, y);
+      }
+      if (!edge || edgePlate / edge < 0.62) return null;
+
+      const seen = new Uint8Array(width * height);
+      const stack = [];
+      const push = (x, y) => {
+        if (x < 0 || y < 0 || x >= width || y >= height) return;
+        const pos = y * width + x;
+        if (seen[pos] || !plate(pos * 4)) return;
+        seen[pos] = 1;
+        stack.push(pos);
+      };
+      for (let x = 0; x < width; x += 1) {
+        push(x, 0);
+        push(x, height - 1);
+      }
+      for (let y = 0; y < height; y += 1) {
+        push(0, y);
+        push(width - 1, y);
+      }
+      let cleared = 0;
+      while (stack.length) {
+        const pos = stack.pop();
+        pixels[pos * 4 + 3] = 0;
+        cleared += 1;
+        const x = pos % width;
+        const y = (pos - x) / width;
+        push(x + 1, y);
+        push(x - 1, y);
+        push(x, y + 1);
+        push(x, y - 1);
+      }
+      if (cleared < width * height * 0.05) return null;
+
+      for (let pass = 0; pass < 2; pass += 1) {
+        const fringe = [];
+        for (let y = 0; y < height; y += 1) {
+          for (let x = 0; x < width; x += 1) {
+            const pos = y * width + x;
+            if (!isPlatePixel(pixels, pos * 4, 210, 28)) continue;
+            const left = x === 0 || pixels[(pos - 1) * 4 + 3] < 16;
+            const right = x === width - 1 || pixels[(pos + 1) * 4 + 3] < 16;
+            const up = y === 0 || pixels[(pos - width) * 4 + 3] < 16;
+            const down = y === height - 1 || pixels[(pos + width) * 4 + 3] < 16;
+            if (left || right || up || down) fringe.push(pos);
+          }
+        }
+        for (const pos of fringe) pixels[pos * 4 + 3] = 0;
+      }
+      ctx.putImageData(image, 0, 0);
+      try {
+        return canvas.toDataURL('image/png');
+      } catch (err) {
+        return null;
+      }
+    }
+
     // Keep a loaded image across polls. Replacing it every tick aborts the request,
     // and that abort's error handler was wiping the logo back to text.
     function setLogo(slotId, url, abbr) {
       const slot = document.getElementById(slotId);
       const src = resolveTeamLogoUrl(url) || '';
       const label = abbr || '';
-      const img = slot.querySelector('img');
-      if (src && img && img.getAttribute('src') === src) return;
+      if (src && slot.dataset.logoSrc === src && (slot.dataset.logoState === 'ok' || slot.dataset.logoState === 'load')) return;
       if (src && slot.dataset.logoState === 'fail' && slot.dataset.logoSrc === src) {
         if (slot.dataset.logoAbbr !== label) paintMark(slot, label);
         slot.dataset.logoAbbr = label;
@@ -334,10 +510,20 @@
       next.alt = '';
       next.addEventListener('load', () => {
         if (!slot.contains(next)) return;
+        if (next.dataset.plate === '1') {
+          slot.dataset.logoState = 'ok';
+          return;
+        }
+        next.dataset.plate = '1';
+        const knocked = removeWhitePlate(next);
+        if (knocked) {
+          next.src = knocked;
+          return;
+        }
         slot.dataset.logoState = 'ok';
       });
       next.addEventListener('error', () => {
-        if (!slot.contains(next)) return;
+        if (!slot.contains(next) || next.dataset.plate === '1') return;
         slot.dataset.logoState = 'fail';
         slot.dataset.logoSrc = src;
         slot.dataset.logoAbbr = label;
@@ -346,8 +532,7 @@
       slot.dataset.logoState = 'load';
       slot.dataset.logoSrc = src;
       slot.dataset.logoAbbr = label;
-      slot.textContent = '';
-      slot.appendChild(next);
+      slot.replaceChildren(next);
       next.src = src;
     }
 
@@ -358,37 +543,54 @@
     }
 
     function pitcherLine(data) {
-      const name = String(data.pitcherName || '').trim();
+      const name = String(data.pitcherName || '').replace(/\s+/g, ' ').trim();
       if (!name || data.status === 'final') return '';
       if (data.pitchCount == null || data.pitchCount === '') return name;
       return name + ' P: ' + data.pitchCount;
     }
 
     function batterLine(data) {
-      const name = String(data.batterName || '').trim();
-      if (!name || data.status === 'final') return '';
+      if (!data || data.status === 'final') return '';
+      const name = String(data.batterName || '').replace(/\s+/g, ' ').trim();
+      // "1.B" is a clipped fragment. A one-letter name is left off.
+      // A fuller stored name ("b b") still prints, and a missing average is omitted.
+      if (name.length < 2) return '';
       const order = Number(data.batterOrder);
       const prefix = Number.isInteger(order) && order > 0 ? order + '.' : '';
       const avg = avgText(data.batterAvg);
       return prefix + name + (avg ? ' ' + avg : '');
     }
 
+    function paintSub(id, text) {
+      const el = document.getElementById(id);
+      const line = text || '';
+      el.textContent = line;
+      el.style.fontSize = '';
+      if (!line) {
+        el.removeAttribute('title');
+        return;
+      }
+      if (el.clientWidth && el.scrollWidth > el.clientWidth + 1) el.style.fontSize = '12px';
+      if (line.length > 28) el.title = line;
+      else el.removeAttribute('title');
+    }
+
     function paint(data) {
       setup.classList.remove('on');
       board.classList.add('on');
-      const awayAbbr = data.awayAbbr || data.awayName || 'Away';
-      const homeAbbr = data.homeAbbr || data.homeName || 'Home';
-      document.getElementById('away-abbr').textContent = awayAbbr;
-      document.getElementById('home-abbr').textContent = homeAbbr;
+      const awayFull = data.awayAbbr || data.awayName || 'Away';
+      const homeFull = data.homeAbbr || data.homeName || 'Home';
+      const awayShown = fitAbbr(document.getElementById('away-abbr'), awayFull);
+      const homeShown = fitAbbr(document.getElementById('home-abbr'), homeFull);
       document.getElementById('away-score').textContent = String(data.awayScore ?? 0);
       document.getElementById('home-score').textContent = String(data.homeScore ?? 0);
-      setLogo('away-logo', data.awayLogoUrl, awayAbbr);
-      setLogo('home-logo', data.homeLogoUrl, homeAbbr);
+      setLogo('away-logo', data.awayLogoUrl, awayShown);
+      setLogo('home-logo', data.homeLogoUrl, homeShown);
 
       const finished = data.status === 'final';
       const battingHome = data.half === 'bot';
-      document.getElementById('away-sub').textContent = battingHome ? pitcherLine(data) : batterLine(data);
-      document.getElementById('home-sub').textContent = battingHome ? batterLine(data) : pitcherLine(data);
+      paintSub('away-sub', battingHome ? pitcherLine(data) : batterLine(data));
+      paintSub('home-sub', battingHome ? batterLine(data) : pitcherLine(data));
 
       const arrow = document.getElementById('arrow');
       const inning = document.getElementById('inning');
@@ -432,6 +634,21 @@
           bases: { first: false, second: false, third: false },
           pitcherName: null, pitchCount: null, batterName: null, batterOrder: null, batterAvg: null,
         });
+      }
+      if (kind === 'long') {
+        return {
+          awayAbbr: 'Red Bulls U11',
+          homeAbbr: 'Platone/BA U11',
+          awayName: 'Red Bulls U11',
+          homeName: 'Platone/BA U11',
+          awayLogoUrl: null,
+          homeLogoUrl: null,
+          awayScore: 0, homeScore: 0, status: 'live', inning: 1, half: 'bot',
+          outs: 0, balls: 0, strikes: 2,
+          bases: { first: false, second: false, third: false },
+          pitcherName: 'b b', pitchCount: 2,
+          batterName: 'b b', batterOrder: 1, batterAvg: null,
+        };
       }
       return Object.assign({}, base, {
         awayScore: 5, homeScore: 0, status: 'live', inning: 1, half: 'bot',

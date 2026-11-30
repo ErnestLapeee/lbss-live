@@ -97,6 +97,9 @@ test('batting average drops the leading zero and stays blank when unknown', () =
   assert.equal(formatBattingAvg(''), null);
   assert.equal(broadcastPlayerName('Bubba', 'Chandler'), 'Chandler');
   assert.equal(broadcastPlayerName('Prince', '  '), 'Prince');
+  assert.equal(broadcastPlayerName('b', 'b'), 'b b');
+  assert.equal(broadcastPlayerName(null, 'b'), 'b');
+  assert.equal(broadcastPlayerName('Anna', 'Li'), 'Li');
   assert.equal(battingAverageFromSeason([
     { teamId: 2, hits: 20, atBats: 80, battingAvg: '0.250' },
   ], 2), '.250');

@@ -63,9 +63,17 @@ function cleanText(value: string | null | undefined): string | null {
   return text || null;
 }
 
-/** Last name, the way the bug prints it. Falls back to the given name. */
+/**
+ * Last name, the way the bug prints it. Falls back to the given name.
+ * A one-letter last name paints as a clipped fragment ("1.B"), so the bug
+ * uses the fuller first and last name stored for that player.
+ */
 export function broadcastPlayerName(first: string | null | undefined, last: string | null | undefined): string | null {
-  return cleanText(last) ?? cleanText(first);
+  const lastName = cleanText(last);
+  const firstName = cleanText(first);
+  if (lastName && lastName.length >= 2) return lastName;
+  const parts = [firstName, lastName].filter((part): part is string => Boolean(part));
+  return parts.join(' ') || null;
 }
 
 /** ".268" from a stored average. 1.000 stays 1.000. Null when the value is missing. */
