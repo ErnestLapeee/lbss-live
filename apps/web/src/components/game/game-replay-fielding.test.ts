@@ -133,7 +133,7 @@ describe('fielding sequence', () => {
     expect(end(3).z).toBeCloseTo(bag.z, 4);
   });
 
-  it('keeps the pitcher and infield on the dirt and the catcher behind the plate', () => {
+  it('keeps the pitcher and corners in the diamond and the middle infield back', () => {
     const dirt = [
       { x: 150, y: 78 },
       { x: 202, y: 130 },
@@ -151,8 +151,26 @@ describe('fielding sequence', () => {
       }
       return contained;
     };
-    for (const position of [1, 3, 4, 5, 6]) {
+    for (const position of [1, 3, 5]) {
       expect(inside(FIELDER_SPOTS[position]!), String(position)).toBe(true);
+    }
+    const mound = FIELDER_SPOTS[1]!;
+    const corners: Array<[number, { x: number; y: number }]> = [
+      [3, FIELD_LANDMARKS.first],
+      [5, FIELD_LANDMARKS.third],
+    ];
+    for (const [position, bag] of corners) {
+      const spot = FIELDER_SPOTS[position]!;
+      const toBag = Math.hypot(spot.x - bag.x, spot.y - bag.y);
+      const toMound = Math.hypot(spot.x - mound.x, spot.y - mound.y);
+      expect(toBag, String(position)).toBeLessThan(toMound);
+      expect(spot.y, String(position)).toBeLessThan(bag.y);
+    }
+    const baselineY = (x: number) => 78 + Math.abs(x - 150);
+    for (const position of [4, 6]) {
+      const spot = FIELDER_SPOTS[position]!;
+      expect(spot.y, String(position)).toBeLessThan(baselineY(spot.x));
+      expect(spot.y, String(position)).toBeGreaterThan(FIELD_LANDMARKS.second.y);
     }
     expect(FIELDER_SPOTS[2]!.y).toBeGreaterThan(FIELD_LANDMARKS.home.y);
     expect(FIELDER_SPOTS[2]!.x).toBeGreaterThan(122);

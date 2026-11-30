@@ -295,7 +295,7 @@ export function GameReplay3D({
       view.group.visible = shown > 0.04;
     };
 
-    const paint = (beat: ReplayBeat, progress: number) => {
+    const paint = (beat: ReplayBeat, progress: number, hold: number) => {
       const moving = new Set(beat.runners.map((runner) => runner.id));
       const drawn: { id: number; name: string; point: WorldPoint; opacity: number }[] = [];
       if (progress >= 1) {
@@ -304,17 +304,27 @@ export function GameReplay3D({
           if (!occupant) continue;
           drawn.push({ id: occupant.id, name: occupant.name, point: standingPoint(bag), opacity: 1 });
         }
+        for (const runner of beat.runners) {
+          if (runner.action !== 'out') continue;
+          const point = runner.points[runner.points.length - 1];
+          if (!point) continue;
+          drawn.push({ id: runner.id, name: runner.name, point, opacity: 1 - hold });
+        }
       } else {
         for (const runner of beat.runners) {
           if (runner.action === 'fade') {
             drawn.push({ id: runner.id, name: runner.name, point: runner.points[0] ?? standingPoint('first'), opacity: 1 - progress });
           } else if (runner.action === 'place') {
             drawn.push({ id: runner.id, name: runner.name, point: runner.points[0] ?? standingPoint('first'), opacity: Math.max(0.15, progress) });
+          } else if (runner.action === 'out') {
+            const tag = Math.min(0.98, Math.max(0.2, runner.retireAt ?? 0.82));
+            const along = ease(Math.min(1, progress / tag));
+            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, along), opacity: 1 });
           } else if (runner.action === 'score') {
             const opacity = progress < 0.82 ? 1 : 1 - (progress - 0.82) / 0.18;
-            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, progress), opacity });
+            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, ease(progress)), opacity });
           } else {
-            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, progress), opacity: 1 });
+            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, ease(progress)), opacity: 1 });
           }
         }
         for (const bag of ['first', 'second', 'third'] as const) {
@@ -338,7 +348,7 @@ export function GameReplay3D({
       const movingFielders = new Set(beat.fielderMoves.map((move) => move.playerId));
       const drawnFielders: { name: string; point: WorldPoint; opacity: number; result: 'out' | 'error' | null }[] = [];
       for (const move of beat.fielderMoves) {
-        const t = progressWindow(progress, move.start, move.end);
+        const t = ease(progressWindow(progress, move.start, move.end));
         const point = move.action === 'move' ? samplePath(move.points, t) : (move.points[0] ?? { x: 0, y: 0, z: 0 });
         const opacity = move.action === 'fade' ? 1 - t : move.action === 'enter' ? Math.max(0.08, t) : 1;
         drawnFielders.push({
@@ -385,7 +395,7 @@ export function GameReplay3D({
       } else if (beat.ball.type === 'path' || beat.ball.type === 'pitch') {
         const points = beat.ball.type === 'path' && beat.ball.kind === 'ground' ? beat.ball.ground : beat.ball.points;
         const along = throws.length > 0 && arrival > 0 ? Math.min(1, progress / arrival) : progress;
-        spot = samplePath(points, along);
+        spot = samplePath(points, easeOut(along));
       } else {
         ball.visible = false;
         trail.visible = false;
@@ -480,7 +490,9 @@ export function GameReplay3D({
         }
         const shown = current.beats[anim.beatIndex]!;
         const progress = shown.motion <= 0 ? 1 : Math.min(1, anim.beatTime / shown.motion);
-        paint(shown, progress);
+        const holdSpan = Math.max(0.001, shown.duration - shown.motion);
+        const hold = progress < 1 ? 0 : Math.max(0, Math.min(1, (anim.beatTime - shown.motion) / holdSpan));
+        paint(shown, progress, hold);
       }
 
       controls.update();
@@ -527,6 +539,16 @@ export function GameReplay3D({
       ) : null}
     </div>
   );
+}
+
+function ease(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+function easeOut(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return 1 - (1 - x) ** 1.6;
 }
 
 function progressWindow(progress: number, start: number, end: number): number {

@@ -196,6 +196,31 @@ describe('game replay', () => {
     const landed = ball.points[ball.points.length - 1]!;
     expect(landed.x).toBeCloseTo(fielder.x, 5);
     expect(landed.z).toBeCloseTo(fielder.z, 5);
+    const runner = script.plays[0]?.beats[0]?.runners[0];
+    expect(runner).toMatchObject({ id: 4, action: 'out', goal: 'first', steps: 1 });
+    const bag = fieldToWorld(FIELD_LANDMARKS.first.x, FIELD_LANDMARKS.first.y, 0);
+    const stopped = runner!.points.at(-1)!;
+    const traveled = Math.hypot(stopped.x - runner!.points[0]!.x, stopped.z - runner!.points[0]!.z);
+    const full = Math.hypot(bag.x - runner!.points[0]!.x, bag.z - runner!.points[0]!.z);
+    expect(traveled / full).toBeGreaterThan(0.75);
+    expect(traveled / full).toBeLessThan(0.85);
+    expect(Math.hypot(bag.x - stopped.x, bag.z - stopped.z)).toBeGreaterThan(0.3);
+  });
+
+  it('does not send a fly-out batter down the line', () => {
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'fly_out',
+        batterId: 4,
+        batterName: 'Bo Lang',
+        hitType: 'fly_ball',
+        hitLocationX: 150,
+        hitLocationY: 60,
+        fieldingSequence: '8',
+        outsRecorded: 1,
+      }),
+    ]);
     expect(script.plays[0]?.beats[0]?.runners).toEqual([]);
   });
 
@@ -268,6 +293,52 @@ describe('game replay', () => {
     const sameBase = script.plays[2]?.beats[0];
     expect(sameBase?.runners).toEqual([]);
     expect(sameBase?.basesAfter.second?.id).toBe(85);
+  });
+
+  it('throws from the catcher and stops a caught runner short of the bag', () => {
+    const home: ReplayLineupPlayer[] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((position) => ({
+      playerId: position,
+      teamId: 1,
+      position,
+      isActive: true,
+      firstName: 'Home',
+      lastName: `Pos${position}`,
+    }));
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'walk',
+        batterId: 85,
+        batterName: 'Timo Inkinen',
+        runnerFirstId: 85,
+        runnerFirstName: 'Timo Inkinen',
+      }),
+      event({
+        id: 2,
+        eventType: 'caught_stealing',
+        batterId: 85,
+        batterName: 'Timo Inkinen',
+        outsRecorded: 1,
+      }),
+    ], { homeTeamId: 1, awayTeamId: 2, lineups: home });
+    const beat = script.plays[1]!.beats[0]!;
+    expect(beat.ball.type).toBe('hidden');
+    expect(beat.runners).toHaveLength(1);
+    expect(beat.runners[0]).toMatchObject({ id: 85, action: 'out', goal: 'second', steps: 1 });
+    const bag = fieldToWorld(FIELD_LANDMARKS.second.x, FIELD_LANDMARKS.second.y, 0);
+    const stopped = beat.runners[0]!.points.at(-1)!;
+    expect(Math.hypot(bag.x - stopped.x, bag.z - stopped.z)).toBeGreaterThan(0.25);
+    expect(beat.throws).toHaveLength(1);
+    const catcher = fieldToWorld(FIELDER_SPOTS[2]!.x, FIELDER_SPOTS[2]!.y, 0);
+    expect(beat.throws[0]!.from.x).toBeCloseTo(catcher.x, 4);
+    expect(beat.throws[0]!.from.z).toBeCloseTo(catcher.z, 4);
+    expect(beat.throws[0]!.to.x).toBeCloseTo(bag.x, 4);
+    expect(beat.throws[0]!.to.z).toBeCloseTo(bag.z, 4);
+    expect(beat.throws[0]!.start).toBeGreaterThan(0.15);
+    expect(beat.throws[0]!.end).toBeLessThan(0.9);
+    expect(beat.runners[0]!.retireAt).toBeCloseTo(beat.throws[0]!.end, 5);
+    expect(beat.fielderMoves.map((move) => move.position)).toEqual([6]);
+    expect(beat.fielderMoves[0]?.result).toBe('out');
   });
 
   it('colors an error blue and sends the scorer home from the base they occupied', () => {
@@ -486,6 +557,10 @@ describe('game replay', () => {
 
     const ground = script.plays[0]!.beats[0]!;
     expect(ground.fielders.map((fielder) => fielder.position).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 11]);
+    const groundRunner = ground.runners.find((runner) => runner.id === 50);
+    expect(groundRunner).toMatchObject({ action: 'out', goal: 'first' });
+    expect(groundRunner?.retireAt).toBeCloseTo(Math.min(0.9, ground.throws[0]!.end), 5);
+    expect(groundRunner!.retireAt!).toBeLessThanOrEqual(0.9);
     expect(ground.fielders.some((fielder) => fielder.position === 10)).toBe(false);
     expect(ground.fielders.find((fielder) => fielder.position === 6)?.name).toBe('Cruz');
     expect(ground.fielders.find((fielder) => fielder.position === 5)?.name).toBe('Chad');

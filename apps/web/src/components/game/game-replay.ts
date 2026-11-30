@@ -13,6 +13,7 @@ import {
   buildDefenseBook,
   diffDefense,
   parseFieldingSequence,
+  planCaughtStealing,
   planFielding,
   scalePlan,
   type DefenseBook,
@@ -80,6 +81,9 @@ export interface Occupant {
   name: string;
 }
 
+type Bag = 'first' | 'second' | 'third';
+type Stand = 'home' | Bag;
+
 export interface Bases {
   first: Occupant | null;
   second: Occupant | null;
@@ -89,9 +93,13 @@ export interface Bases {
 export interface RunnerCue {
   id: number;
   name: string;
-  action: 'run' | 'score' | 'fade' | 'place';
+  action: 'run' | 'score' | 'fade' | 'place' | 'out';
   points: WorldPoint[];
   steps: number;
+  /** Base an out runner was trying to reach. The path stops short of it. */
+  goal?: Stand;
+  /** Beat progress when the throw arrives and the out runner is still short. */
+  retireAt?: number;
 }
 
 export interface ReplayBeat {
@@ -145,9 +153,6 @@ const STRIKEOUTS = new Set([
 ]);
 
 const EMPTY: Bases = { first: null, second: null, third: null };
-
-type Bag = 'first' | 'second' | 'third';
-type Stand = 'home' | Bag;
 
 /** Straight delivery from the rubber to the plate. No sideways break — pitch location is not recorded. */
 export function pitchDelivery(): WorldPoint[] {
@@ -248,14 +253,14 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
       const after = basesFromIds(state.bases, names);
       const runners = event.eventType === 'adjust_score'
         ? []
-        : diffRunners(before, after, [], null, names, false, event.batterBats);
+        : diffRunners(before, after, [], null, names, false, event.eventType, event.batterBats);
       pushSolo(event, finishBeat(makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null), event, defense));
       continue;
     }
 
     if (isRunnerOnlyEvent(event.eventType)) {
       const snapshot = snapshotBases(event, names);
-      const runners = diffRunners(before, snapshot, event.runnersScored ?? [], null, names, halfEnded, event.batterBats);
+      const runners = diffRunners(before, snapshot, event.runnersScored ?? [], null, names, halfEnded, event.eventType, event.batterBats);
       const beat = finishBeat(makeBeat(
         event.id,
         formatPlayByPlay(toPlayInput(event)).title,
@@ -288,7 +293,7 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
 function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, names: Map<number, string>, hadPitches: boolean): ReplayBeat {
   const title = formatPlayByPlay(toPlayInput(event)).title;
   const snapshot = snapshotBases(event, names);
-  const runners = diffRunners(before, snapshot, event.runnersScored ?? [], event.batterId, names, halfEnded, event.batterBats);
+  const runners = diffRunners(before, snapshot, event.runnersScored ?? [], event.batterId, names, halfEnded, event.eventType, event.batterBats);
   const basesAfter = halfEnded ? EMPTY : snapshot;
   let ball: BallCue = { type: 'hidden' };
   const x = finite(event.hitLocationX);
@@ -332,7 +337,11 @@ function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook)
       flightSec: beat.ball.type === 'path' ? flightSeconds(beat.ball.hitType) : 0,
       fielders,
     });
-  const fieldingEnd = subMoves.length > 0 ? 1.05 : (plan?.endSec ?? 0);
+  const caughtGoal = event.eventType === 'caught_stealing'
+    ? (beat.runners.find((runner) => runner.action === 'out')?.goal ?? null)
+    : null;
+  const caught = caughtGoal ? planCaughtStealing(caughtGoal, fielders) : null;
+  const fieldingEnd = subMoves.length > 0 ? 1.05 : Math.max(plan?.endSec ?? 0, caught?.endSec ?? 0);
   const motion = Math.max(beat.motion, fieldingEnd);
   if (plan && plan.throws.length === 0 && beat.ball.type === 'path') {
     for (const move of plan.moves) {
@@ -340,17 +349,27 @@ function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook)
     }
   }
   const scaled = plan ? scalePlan(plan, motion) : null;
+  const caughtScaled = caught && (!scaled || scaled.throws.length === 0) ? scalePlan(caught, motion) : null;
   const subScaled = subMoves.length > 0
     ? scalePlan({ moves: subMoves, throws: [], flightSec: 0, endSec: fieldingEnd }, motion)
     : null;
+  const throws = caughtScaled?.throws ?? scaled?.throws ?? [];
+  const runners = beat.runners.map((runner) => {
+    if (runner.action !== 'out' || !runner.goal) return runner;
+    const bag = runner.goal === 'home' ? FIELD_LANDMARKS.home : FIELD_LANDMARKS[runner.goal];
+    const world = fieldToWorld(bag.x, bag.y, 0);
+    const arriving = throws.find((item) => Math.hypot(item.to.x - world.x, item.to.z - world.z) < 0.45);
+    return { ...runner, retireAt: Math.min(0.9, arriving?.end ?? throws.at(-1)?.end ?? 0.78) };
+  });
   return {
     ...beat,
     motion,
-    duration: motion + 0.36,
+    duration: motion + 0.55,
+    runners,
     fielders,
-    fielderMoves: subScaled?.moves ?? scaled?.moves ?? [],
-    throws: scaled?.throws ?? [],
-    ballArrival: scaled?.ballArrival ?? 1,
+    fielderMoves: subScaled?.moves ?? [...(scaled?.moves ?? []), ...(caughtScaled?.moves ?? [])],
+    throws,
+    ballArrival: scaled?.ballArrival ?? caughtScaled?.ballArrival ?? 1,
   };
 }
 
@@ -414,21 +433,23 @@ function makeBeat(
   basesAfter: Bases,
   hitType: string | null,
 ): ReplayBeat {
-  const ballSeconds = ball.type === 'pitch' ? 0.72 : ball.type === 'path' ? flightSeconds(hitType) : 0;
+  const ballSeconds = ball.type === 'pitch' ? 1.05 : ball.type === 'path' ? flightSeconds(hitType) : 0;
   let runnerSeconds = 0;
   for (const runner of runners) {
-    const seconds = runner.action === 'run' || runner.action === 'score'
-      ? Math.max(0.9, runner.steps * 0.82)
-      : 0.85;
+    const seconds = runner.action === 'out'
+      ? 1.75
+      : runner.action === 'run' || runner.action === 'score'
+        ? Math.max(1.35, runner.steps * 1.2)
+        : 1.1;
     runnerSeconds = Math.max(runnerSeconds, seconds);
   }
   let motion = Math.max(ballSeconds, runnerSeconds);
-  if (motion < 0.7) motion = ball.type === 'hidden' && runners.length === 0 ? 1.5 : 0.8;
+  if (motion < 0.9) motion = ball.type === 'hidden' && runners.length === 0 ? 1.8 : 1.1;
   return {
     eventId,
     caption,
     motion,
-    duration: motion + 0.36,
+    duration: motion + 0.55,
     ball,
     runners,
     basesBefore,
@@ -441,12 +462,17 @@ function makeBeat(
 }
 
 function flightSeconds(hitType: string | null): number {
-  if (hitType === 'fly_ball') return 1.55;
-  if (hitType === 'pop_up') return 1.5;
-  if (hitType === 'line_drive') return 1.05;
-  if (hitType === 'grounder') return 0.95;
-  return 1.05;
+  if (hitType === 'fly_ball') return 2.05;
+  if (hitType === 'pop_up') return 2;
+  if (hitType === 'line_drive') return 1.4;
+  if (hitType === 'grounder') return 1.3;
+  return 1.4;
 }
+
+/** Plays where the batter is retired on a ground ball and runs toward first. */
+const BATTER_GROUNDS_OUT = new Set([
+  'ground_out', 'bunt_out', 'sacrifice_bunt', 'fielders_choice', 'double_play', 'triple_play',
+]);
 
 function diffRunners(
   before: Bases,
@@ -455,8 +481,10 @@ function diffRunners(
   batterId: number | null,
   names: Map<number, string>,
   halfEnded: boolean,
+  eventType: string,
   batterBats?: string | null,
 ): RunnerCue[] {
+  const thrownOut = eventType === 'caught_stealing' || BATTER_GROUNDS_OUT.has(eventType);
   const cues: RunnerCue[] = [];
   const seen = new Set<number>();
   for (const bag of ['first', 'second', 'third'] as const) {
@@ -472,6 +500,10 @@ function diffRunners(
       cues.push(moveCue(occupant, bag, dest, 'run'));
       continue;
     }
+    if (!dest && thrownOut) {
+      cues.push(outCue(occupant, bag));
+      continue;
+    }
     if (!dest || halfEnded) {
       cues.push(stillCue(occupant, bag, 'fade'));
     }
@@ -481,6 +513,7 @@ function diffRunners(
     const occupant = { id: batterId, name: names.get(batterId) || nameOf(null) || 'Batter' };
     if (scored.includes(batterId)) cues.push(moveCue(occupant, 'home', 'home', 'score', batterBats));
     else if (dest) cues.push(moveCue(occupant, 'home', dest, 'run', batterBats));
+    else if (BATTER_GROUNDS_OUT.has(eventType)) cues.push(outCue(occupant, 'home', batterBats));
   }
   for (const bag of ['first', 'second', 'third'] as const) {
     const occupant = after[bag];
@@ -500,6 +533,32 @@ function moveCue(
 ): RunnerCue {
   const routed = routePoints(from, to, action === 'score', batterBats);
   return { id: occupant.id, name: occupant.name, action, points: routed.points, steps: routed.steps };
+}
+
+function nextStand(from: Stand): Stand {
+  if (from === 'home') return 'first';
+  if (from === 'first') return 'second';
+  if (from === 'second') return 'third';
+  return 'home';
+}
+
+/** A runner who is retired on the bases. The path stops short of the bag they were taking. */
+function outCue(occupant: Occupant, from: Stand, batterBats?: string | null): RunnerCue {
+  const goal = nextStand(from);
+  const start = from === 'home' ? batterBoxPoint(batterBats) : FIELD_LANDMARKS[from];
+  const bag = goal === 'home' ? FIELD_LANDMARKS.home : FIELD_LANDMARKS[goal];
+  const stop = {
+    x: start.x + (bag.x - start.x) * 0.8,
+    y: start.y + (bag.y - start.y) * 0.8,
+  };
+  return {
+    id: occupant.id,
+    name: occupant.name,
+    action: 'out',
+    points: resample([start, stop]),
+    steps: 1,
+    goal,
+  };
 }
 
 function stillCue(occupant: Occupant, bag: Bag, action: 'fade' | 'place'): RunnerCue {

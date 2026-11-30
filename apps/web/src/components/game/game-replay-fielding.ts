@@ -378,7 +378,7 @@ const RECEIVER_BAG: Record<number, { x: number; y: number }> = {
   6: FIELD_LANDMARKS.second,
 };
 
-const THROW_SEC = 0.62;
+const THROW_SEC = 0.9;
 
 function approach(home: { x: number; y: number }, target: { x: number; y: number }, gap: number): { x: number; y: number } {
   const dx = target.x - home.x;
@@ -491,6 +491,66 @@ export function planFielding(input: {
   return { moves, throws, flightSec, endSec: Math.max(cursor, flightSec, 0.45) };
 }
 
+/** A caught stealing has no scorebook chain. The catcher throws to the base the runner was taking. */
+export function planCaughtStealing(
+  goal: 'first' | 'second' | 'third' | 'home',
+  fielders: FielderCue[],
+): FieldingPlan | null {
+  const catcherSpot = FIELDER_SPOTS[2];
+  if (!catcherSpot) return null;
+  const bag = goal === 'home' ? FIELD_LANDMARKS.home : FIELD_LANDMARKS[goal];
+  const startSec = 0.45;
+  const endSec = startSec + THROW_SEC;
+  const moves: PlannedMove[] = [];
+  const cover = coveringFielder(goal, fielders);
+  if (cover && cover.position !== 2) {
+    const home = FIELDER_SPOTS[cover.position];
+    if (home) {
+      moves.push({
+        playerId: cover.playerId,
+        name: cover.name,
+        position: cover.position,
+        action: 'move',
+        points: fieldPath(home, bag) ?? [fieldToWorld(home.x, home.y, 0)],
+        startSec,
+        endSec: Math.max(startSec + 0.2, endSec - 0.08),
+        result: 'out',
+      });
+    }
+  }
+  return {
+    moves,
+    throws: [{
+      from: fieldToWorld(catcherSpot.x, catcherSpot.y, 0),
+      to: fieldToWorld(bag.x, bag.y, 0),
+      startSec,
+      endSec,
+    }],
+    flightSec: startSec,
+    endSec,
+  };
+}
+
+function coveringFielder(
+  goal: 'first' | 'second' | 'third' | 'home',
+  fielders: FielderCue[],
+): FielderCue | null {
+  if (goal === 'second') {
+    const bag = FIELD_LANDMARKS.second;
+    const distance = (fielder: FielderCue) => {
+      const spot = FIELDER_SPOTS[fielder.position];
+      if (!spot) return Number.POSITIVE_INFINITY;
+      return Math.hypot(spot.x - bag.x, spot.y - bag.y);
+    };
+    const second = fielders.find((fielder) => fielder.position === 4) ?? null;
+    const short = fielders.find((fielder) => fielder.position === 6) ?? null;
+    if (second && short) return distance(short) <= distance(second) + 2 ? short : second;
+    return short ?? second;
+  }
+  const position = goal === 'third' ? 5 : goal === 'first' ? 3 : 1;
+  return fielders.find((fielder) => fielder.position === position) ?? null;
+}
+
 export function diffDefense(before: FielderCue[], after: FielderCue[]): PlannedMove[] {
   const beforeById = new Map(before.map((fielder) => [fielder.playerId, fielder]));
   const afterById = new Map(after.map((fielder) => [fielder.playerId, fielder]));
@@ -566,7 +626,8 @@ export function scalePlan(plan: FieldingPlan, motion: number): { moves: FielderM
 }
 
 export function sampleThrow(from: WorldPoint, to: WorldPoint, t: number): WorldPoint {
-  const clamped = Math.max(0, Math.min(1, t));
+  const linear = Math.max(0, Math.min(1, t));
+  const clamped = 1 - (1 - linear) ** 1.35;
   const distance = Math.hypot(to.x - from.x, to.z - from.z);
   const arc = Math.sin(Math.PI * clamped) * Math.min(1.25, 0.22 + distance * 0.42);
   return {
