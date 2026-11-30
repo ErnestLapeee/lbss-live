@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { batterBoxPoint, FIELD_LANDMARKS, FIELDER_SPOTS, HOME_PLATE } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, maxWorldHeight, buildTrajectory3D } from '@/components/stats/spray-chart-geometry';
-import { buildReplayScript, firstFielder, pitchDelivery, standingPoint, type ReplayLineupPlayer, type ReplaySource } from './game-replay';
+import { buildReplayScript, firstFielder, pitchDelivery, runnerPace, standingPoint, type ReplayLineupPlayer, type ReplaySource } from './game-replay';
 
 function event(partial: Partial<ReplaySource> & Pick<ReplaySource, 'id' | 'eventType'>): ReplaySource {
   return {
@@ -648,5 +648,91 @@ describe('game replay', () => {
     expect(single.throws).toEqual([]);
     expect(single.fielders).toHaveLength(10);
     expect(single.ball.type === 'path' && single.ball.color).toBe('#22c55e');
+  });
+
+  it('times each runner at a steady pace and lets a home run trot the bases', () => {
+    const single = buildReplayScript([
+      event({ id: 1, eventType: 'single', batterId: 1, batterName: 'Ada', runnerFirstId: 1 }),
+    ]).plays[0]!.beats[0]!.runners[0]!;
+    expect(single.steps).toBe(1);
+    expect(single.seconds).toBeCloseTo(2.6, 5);
+    expect(single.seconds).toBeGreaterThan(1.35);
+
+    const out = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'ground_out',
+        batterId: 4,
+        batterName: 'Bo Lang',
+        hitType: 'grounder',
+        fieldingSequence: '6-3',
+        outsRecorded: 1,
+      }),
+    ]).plays[0]!.beats[0]!.runners[0]!;
+    expect(out.action).toBe('out');
+    expect(out.seconds).toBeCloseTo(2.3, 5);
+    expect(out.seconds).toBeGreaterThan(1.75);
+
+    const home: ReplayLineupPlayer[] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((position) => ({
+      playerId: position,
+      teamId: 1,
+      position,
+      isActive: true,
+      firstName: 'Home',
+      lastName: `Pos${position}`,
+    }));
+    const script = buildReplayScript([
+      event({
+        id: 1,
+        eventType: 'triple',
+        batterId: 10,
+        batterName: 'On Third',
+        runnerThirdId: 10,
+        runnerThirdName: 'On Third',
+      }),
+      event({
+        id: 2,
+        eventType: 'home_run',
+        batterId: 20,
+        batterName: 'Homer',
+        hitType: 'fly_ball',
+        hitLocationX: 150,
+        hitLocationY: 20,
+        fieldingSequence: '8',
+        runnersScored: [10, 20],
+        runnersScoredNames: ['On Third', 'Homer'],
+        runsScored: 2,
+      }),
+    ], { homeTeamId: 1, awayTeamId: 2, lineups: home });
+    const beat = script.plays[1]!.beats[0]!;
+    const batter = beat.runners.find((runner) => runner.id === 20)!;
+    const fromThird = beat.runners.find((runner) => runner.id === 10)!;
+    expect(batter).toMatchObject({ action: 'score', steps: 4 });
+    expect(fromThird).toMatchObject({ action: 'score', steps: 1 });
+    expect(batter.seconds).toBeGreaterThanOrEqual(12);
+    expect(batter.seconds).toBeGreaterThanOrEqual(13);
+    expect(batter.seconds).toBeLessThan(14);
+    expect(batter.seconds).toBeGreaterThan(fromThird.seconds * 4);
+    expect(fromThird.seconds).toBeCloseTo(single.seconds, 5);
+    expect(fromThird.seconds).toBeLessThan(batter.seconds / 3);
+    expect(beat.motion).toBeGreaterThanOrEqual(batter.seconds);
+    expect(beat.throws).toEqual([]);
+    expect(beat.ballArrival).toBeGreaterThan(0);
+    expect(beat.ballArrival).toBeLessThan(0.25);
+    expect(beat.ballArrival * beat.motion).toBeCloseTo(2.05, 2);
+    const chase = beat.fielderMoves.find((move) => move.position === 8)!;
+    expect(chase.end * beat.motion).toBeCloseTo(2.5, 1);
+    expect(chase.end * beat.motion).toBeLessThan(batter.seconds / 2);
+
+    const middle = [0.35, 0.45, 0.55, 0.65].map((t) => runnerPace(t));
+    const step = middle[1]! - middle[0]!;
+    expect(middle[2]! - middle[1]!).toBeCloseTo(step, 4);
+    expect(middle[3]! - middle[2]!).toBeCloseTo(step, 4);
+    expect(step).toBeGreaterThan(0.09);
+    expect(step).toBeLessThan(0.12);
+    const smooth = (t: number) => t * t * (3 - 2 * t);
+    expect(step).toBeLessThan(smooth(0.55) - smooth(0.45));
+    expect(runnerPace(0)).toBe(0);
+    expect(runnerPace(1)).toBeCloseTo(1, 5);
   });
 });

@@ -98,6 +98,11 @@ export interface RunnerCue {
   action: 'run' | 'score' | 'fade' | 'place' | 'out';
   points: WorldPoint[];
   steps: number;
+  /**
+   * Seconds this runner spends moving. They hold the last point after this,
+   * even when the beat keeps going for someone on a longer path.
+   */
+  seconds: number;
   /** Base an out runner was trying to reach. The path stops short of it. */
   goal?: Stand;
   /** Beat progress when the throw arrives and the out runner is still short. */
@@ -368,6 +373,7 @@ function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook)
     : beat.ball.type === 'path'
       ? beat.ball.field
       : null;
+  const flightSec = beat.ball.type === 'path' ? flightSeconds(beat.ball.hitType) : 0;
   const plan = subMoves.length > 0
     ? null
     : planFielding({
@@ -375,7 +381,7 @@ function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook)
       fieldingSequence: event.fieldingSequence,
       landing,
       batted: beat.ball.type === 'path',
-      flightSec: beat.ball.type === 'path' ? flightSeconds(beat.ball.hitType) : 0,
+      flightSec,
       fielders,
     });
   const caughtGoal = event.eventType === 'caught_stealing'
@@ -384,11 +390,8 @@ function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook)
   const caught = caughtGoal ? planCaughtStealing(caughtGoal, fielders) : null;
   const fieldingEnd = subMoves.length > 0 ? 1.05 : Math.max(plan?.endSec ?? 0, caught?.endSec ?? 0);
   const motion = Math.max(beat.motion, fieldingEnd);
-  if (plan && plan.throws.length === 0 && beat.ball.type === 'path') {
-    for (const move of plan.moves) {
-      if (move.startSec === 0) move.endSec = motion;
-    }
-  }
+  // Fielders keep the planned clock. Stretching a no-throw chase out to the
+  // runner motion would send them after the ball for an entire home-run trot.
   const scaled = plan ? scalePlan(plan, motion) : null;
   const caughtScaled = caught && (!scaled || scaled.throws.length === 0) ? scalePlan(caught, motion) : null;
   const subScaled = subMoves.length > 0
@@ -410,7 +413,9 @@ function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook)
     fielders,
     fielderMoves: subScaled?.moves ?? [...(scaled?.moves ?? []), ...(caughtScaled?.moves ?? [])],
     throws,
-    ballArrival: scaled?.ballArrival ?? caughtScaled?.ballArrival ?? 1,
+    ballArrival: scaled?.ballArrival
+      ?? caughtScaled?.ballArrival
+      ?? (flightSec > 0 && motion > 0 ? Math.min(1, flightSec / motion) : 1),
   };
 }
 
@@ -477,6 +482,43 @@ function ballTo(
   };
 }
 
+/** One base at a normal run: a single, a steal, or scoring from third. */
+const NORMAL_BASE_SECONDS = 2.6;
+/** A full trip around the bases, the home-run trot, is slower than a normal run. */
+const TROT_BASE_SECONDS = 3.4;
+/** A runner retired short of the next bag. */
+const OUT_RUNNER_SECONDS = 2.3;
+const STILL_RUNNER_SECONDS = 1.1;
+
+function runnerDuration(action: RunnerCue['action'], steps: number): number {
+  if (action === 'out') return OUT_RUNNER_SECONDS;
+  if (action === 'run' || action === 'score') {
+    const perBase = action === 'score' && steps >= 4 ? TROT_BASE_SECONDS : NORMAL_BASE_SECONDS;
+    return perBase * Math.max(1, steps);
+  }
+  return STILL_RUNNER_SECONDS;
+}
+
+/**
+ * Nearly linear path progress. A short ease only at the start and the end,
+ * so the middle of a long path keeps one speed.
+ */
+export function runnerPace(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  const shoulder = 0.06;
+  const cruise = 1 / (1 - 2 * shoulder + (4 * shoulder) / Math.PI);
+  const eased = (cruise * 2 * shoulder) / Math.PI;
+  if (x <= shoulder) {
+    const u = x / shoulder;
+    return eased * (1 - Math.cos((Math.PI * u) / 2));
+  }
+  if (x >= 1 - shoulder) {
+    const u = (x - (1 - shoulder)) / shoulder;
+    return 1 - eased + eased * (1 - Math.cos((Math.PI * u) / 2));
+  }
+  return eased + cruise * (x - shoulder);
+}
+
 function makeBeat(
   eventId: number,
   caption: string,
@@ -491,12 +533,8 @@ function makeBeat(
   const ballSeconds = ball.type === 'pitch' ? 1.05 : ball.type === 'path' ? flightSeconds(hitType) : 0;
   let runnerSeconds = 0;
   for (const runner of runners) {
-    const seconds = runner.action === 'out'
-      ? 1.75
-      : runner.action === 'run' || runner.action === 'score'
-        ? Math.max(1.35, runner.steps * 1.2)
-        : 1.1;
-    runnerSeconds = Math.max(runnerSeconds, seconds);
+    runner.seconds = runnerDuration(runner.action, runner.steps);
+    runnerSeconds = Math.max(runnerSeconds, runner.seconds);
   }
   let motion = Math.max(ballSeconds, runnerSeconds);
   if (motion < 0.9) motion = ball.type === 'hidden' && runners.length === 0 ? 1.8 : 1.1;
@@ -589,7 +627,14 @@ function moveCue(
   batterBats?: string | null,
 ): RunnerCue {
   const routed = routePoints(from, to, action === 'score', batterBats);
-  return { id: occupant.id, name: occupant.name, action, points: routed.points, steps: routed.steps };
+  return {
+    id: occupant.id,
+    name: occupant.name,
+    action,
+    points: routed.points,
+    steps: routed.steps,
+    seconds: runnerDuration(action, routed.steps),
+  };
 }
 
 function nextStand(from: Stand): Stand {
@@ -614,6 +659,7 @@ function outCue(occupant: Occupant, from: Stand, batterBats?: string | null): Ru
     action: 'out',
     points: resample([start, stop]),
     steps: 1,
+    seconds: runnerDuration('out', 1),
     goal,
   };
 }
@@ -621,7 +667,7 @@ function outCue(occupant: Occupant, from: Stand, batterBats?: string | null): Ru
 function stillCue(occupant: Occupant, bag: Bag, action: 'fade' | 'place'): RunnerCue {
   const spot = FIELD_LANDMARKS[bag];
   const point = fieldToWorld(spot.x, spot.y, 0);
-  return { id: occupant.id, name: occupant.name, action, points: [point], steps: 1 };
+  return { id: occupant.id, name: occupant.name, action, points: [point], steps: 1, seconds: runnerDuration(action, 1) };
 }
 
 function routePoints(

@@ -7,7 +7,7 @@ import { addBattedBall } from '@/components/stats/batted-ball-3d';
 import { addBallpark, addBallparkLights, BALLPARK_SURFACE, batterBoxPoint, liftPoint } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, type WorldPoint } from '@/components/stats/spray-chart-geometry';
 import { sampleThrow } from './game-replay-fielding';
-import { samplePath, standingPoint, type ReplayBeat, type ReplayPlay } from './game-replay';
+import { runnerPace, samplePath, standingPoint, type ReplayBeat, type ReplayPlay, type RunnerCue } from './game-replay';
 
 interface GameReplay3DProps {
   play: ReplayPlay | null;
@@ -298,6 +298,16 @@ export function GameReplay3D({
     const paint = (beat: ReplayBeat, progress: number, hold: number) => {
       const moving = new Set(beat.runners.map((runner) => runner.id));
       const drawn: { id: number; name: string; point: WorldPoint; opacity: number }[] = [];
+      const elapsed = progress < 1
+        ? progress * beat.motion
+        : beat.motion + hold * Math.max(0, beat.duration - beat.motion);
+      const travelOf = (runner: RunnerCue) => (runner.seconds > 0 ? runner.seconds : Math.max(beat.motion, 0.001));
+      const alongOf = (runner: RunnerCue) => runnerPace(Math.min(1, elapsed / travelOf(runner)));
+      const scoreOpacity = (runner: RunnerCue) => {
+        const fadeAt = travelOf(runner) + 0.12;
+        if (elapsed <= fadeAt) return 1;
+        return Math.max(0, 1 - (elapsed - fadeAt) / 0.4);
+      };
       if (progress >= 1) {
         for (const bag of ['first', 'second', 'third'] as const) {
           const occupant = beat.basesAfter[bag];
@@ -305,10 +315,18 @@ export function GameReplay3D({
           drawn.push({ id: occupant.id, name: occupant.name, point: standingPoint(bag), opacity: 1 });
         }
         for (const runner of beat.runners) {
-          if (runner.action !== 'out') continue;
+          if (runner.action === 'out') {
+            const point = runner.points[runner.points.length - 1];
+            if (!point) continue;
+            drawn.push({ id: runner.id, name: runner.name, point, opacity: 1 - hold });
+            continue;
+          }
+          if (runner.action !== 'score') continue;
           const point = runner.points[runner.points.length - 1];
           if (!point) continue;
-          drawn.push({ id: runner.id, name: runner.name, point, opacity: 1 - hold });
+          const opacity = scoreOpacity(runner);
+          if (opacity <= 0.04) continue;
+          drawn.push({ id: runner.id, name: runner.name, point, opacity });
         }
       } else {
         for (const runner of beat.runners) {
@@ -317,14 +335,13 @@ export function GameReplay3D({
           } else if (runner.action === 'place') {
             drawn.push({ id: runner.id, name: runner.name, point: runner.points[0] ?? standingPoint('first'), opacity: Math.max(0.15, progress) });
           } else if (runner.action === 'out') {
-            const tag = Math.min(0.98, Math.max(0.2, runner.retireAt ?? 0.82));
-            const along = ease(Math.min(1, progress / tag));
-            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, along), opacity: 1 });
+            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, alongOf(runner)), opacity: 1 });
           } else if (runner.action === 'score') {
-            const opacity = progress < 0.82 ? 1 : 1 - (progress - 0.82) / 0.18;
-            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, ease(progress)), opacity });
+            const opacity = scoreOpacity(runner);
+            if (opacity <= 0.04) continue;
+            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, alongOf(runner)), opacity });
           } else {
-            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, ease(progress)), opacity: 1 });
+            drawn.push({ id: runner.id, name: runner.name, point: samplePath(runner.points, alongOf(runner)), opacity: 1 });
           }
         }
         for (const bag of ['first', 'second', 'third'] as const) {
@@ -334,7 +351,8 @@ export function GameReplay3D({
         }
       }
       const batter = beat.batter;
-      if (batter && !drawn.some((person) => person.id === batter.id)) {
+      const alreadyRunning = batter != null && beat.runners.some((runner) => runner.id === batter.id);
+      if (batter && !alreadyRunning && !drawn.some((person) => person.id === batter.id)) {
         const spot = batterBoxPoint(batter.bats);
         const opacity = !beat.batterStays && progress >= 1 ? 1 - hold : 1;
         if (opacity > 0.04) {
@@ -402,7 +420,9 @@ export function GameReplay3D({
         spot = sampleThrow(current.from, current.to, t);
       } else if (beat.ball.type === 'path' || beat.ball.type === 'pitch') {
         const points = beat.ball.type === 'path' && beat.ball.kind === 'ground' ? beat.ball.ground : beat.ball.points;
-        const along = throws.length > 0 && arrival > 0 ? Math.min(1, progress / arrival) : progress;
+        const along = beat.ball.type === 'path'
+          ? (arrival > 0 ? Math.min(1, progress / arrival) : 1)
+          : (throws.length > 0 && arrival > 0 ? Math.min(1, progress / arrival) : progress);
         spot = samplePath(points, along);
       } else {
         ball.visible = false;
