@@ -109,10 +109,10 @@
       grid-template-columns: minmax(0, 1fr) auto;
       grid-template-rows: auto auto;
       column-gap: 18px;
-      align-content: center;
-      align-items: end;
+      align-content: start;
+      align-items: start;
       row-gap: 5px;
-      padding: 4px 18px 6px 18px;
+      padding: 6px 18px 6px 18px;
       box-sizing: border-box;
     }
     #away-row { box-shadow: inset 0 -1px 0 #4a4a4a; }
@@ -139,9 +139,9 @@
     }
     .score {
       grid-column: 2;
-      grid-row: 1;
+      grid-row: 1 / span 2;
       justify-self: end;
-      align-self: end;
+      align-self: start;
       min-width: 0.72em;
       color: #fff;
       font-size: 58px;
@@ -152,7 +152,7 @@
       font-feature-settings: "tnum" 1;
     }
     .sub {
-      grid-column: 1 / -1;
+      grid-column: 1;
       grid-row: 2;
       position: static;
       justify-self: start;
