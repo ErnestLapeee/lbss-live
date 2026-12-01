@@ -11,6 +11,7 @@ export interface ScoreboardSituation {
   homeScore: number;
   awayScore: number;
   bases: { first: boolean; second: boolean; third: boolean };
+  /** Full team name as saved on the team. */
   awayName: string;
   homeName: string;
   /** Saved short name, or the full name when the team has none. */
@@ -59,6 +60,13 @@ export function teamLabel(shortName: string | null | undefined, name: string | n
   if (short) return short;
   const full = (name ?? '').trim();
   return full || 'Team';
+}
+
+/** Full name saved on the team. A blank name falls back to the short label. */
+function teamName(name: string | null | undefined, shortName: string | null | undefined): string {
+  const full = (name ?? '').trim();
+  if (full) return full;
+  return teamLabel(shortName, name);
 }
 
 function cleanText(value: string | null | undefined): string | null {
@@ -262,6 +270,8 @@ export function scoreboardSituation(input: {
   batterAvg?: string | null;
 }): ScoreboardSituation {
   const outs = Math.max(0, Math.min(3, input.state.outs));
+  const awayName = teamName(input.awayName, input.awayShort);
+  const homeName = teamName(input.homeName, input.homeShort);
   const awayAbbr = teamLabel(input.awayShort, input.awayName);
   const homeAbbr = teamLabel(input.homeShort, input.homeName);
   const pitchCount = input.pitchCount == null || !Number.isFinite(input.pitchCount)
@@ -285,8 +295,8 @@ export function scoreboardSituation(input: {
       second: input.state.bases.second != null,
       third: input.state.bases.third != null,
     },
-    awayName: awayAbbr,
-    homeName: homeAbbr,
+    awayName,
+    homeName,
     awayAbbr,
     homeAbbr,
     awayLogoUrl: cleanText(input.awayLogoUrl),

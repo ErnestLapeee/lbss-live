@@ -57,7 +57,7 @@ test('the scoreboard reports occupied bases without runner ids', () => {
     homeScore: 6,
     awayScore: 5,
     bases: { first: true, second: false, third: true },
-    awayName: 'RIG',
+    awayName: 'Rigas Lauvas',
     homeName: 'Liepaja',
     awayAbbr: 'RIG',
     homeAbbr: 'Liepaja',
@@ -71,6 +71,22 @@ test('the scoreboard reports occupied bases without runner ids', () => {
   });
 });
 
+test('the situation name is the full team name even when a short label exists', () => {
+  const board = scoreboardSituation({
+    id: 93,
+    status: 'live',
+    state: initialGameState(),
+    awayName: 'Red Bulls U11',
+    awayShort: 'RED',
+    homeName: 'Platone/BA U11',
+    homeShort: 'PLATONE',
+  });
+  assert.equal(board.awayName, 'Red Bulls U11');
+  assert.equal(board.homeName, 'Platone/BA U11');
+  assert.equal(board.awayAbbr, 'RED');
+  assert.equal(board.homeAbbr, 'PLATONE');
+});
+
 test('a scheduled game still builds a scorebug when the secondary lines are missing', () => {
   const board = scoreboardSituation({
     id: 1,
@@ -82,6 +98,8 @@ test('a scheduled game still builds a scorebug when the secondary lines are miss
     homeShort: null,
   });
   assert.equal(board.status, 'scheduled');
+  assert.equal(board.awayName, 'Away Club');
+  assert.equal(board.homeName, 'Team');
   assert.equal(board.awayAbbr, 'Away Club');
   assert.equal(board.homeAbbr, 'Team');
   assert.equal(board.awayLogoUrl, null);

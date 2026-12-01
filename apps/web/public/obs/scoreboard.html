@@ -371,9 +371,8 @@
     const setup = document.getElementById('setup');
     const dot = document.getElementById('dot');
 
-    // A broadcast label that fits the row in full. Never an ellipsis.
-    // Saved short names of about 10 characters stay. Longer youth names
-    // ("Red Bulls U11") drop the age token or trim to a word that fits.
+    // Logo monogram when a team has no image. The main line prints the full
+    // team name and scales the type instead of using this abbreviation.
     function broadcastAbbr(value) {
       const raw = String(value || '').replace(/\s+/g, ' ').trim();
       if (!raw) return '';
@@ -397,36 +396,31 @@
       return base.slice(0, 10).trim();
     }
 
-    function fitAbbr(el, full) {
-      const original = String(full || '').replace(/\s+/g, ' ').trim();
-      const primary = broadcastAbbr(original);
-      const parts = original
-        .replace(/(?:^|\s)(?:u\s*-?\s*\d{1,2}|\d{1,2}\s*u)(?=\s|$)/gi, ' ')
-        .split(/[\s/]+/)
-        .map((part) => part.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
-        .filter(Boolean);
-      const options = [];
-      const push = (value) => {
-        const next = String(value || '').trim();
-        if (!next) return;
-        if (options.some((item) => item.toLowerCase() === next.toLowerCase())) return;
-        options.push(next);
-      };
-      push(primary);
-      if (parts.length >= 2) push(parts.map((part) => part.charAt(0)).join(''));
-      if (parts[0] && parts[0].length > 3) push(parts[0].slice(0, 3));
-      const apply = (shown) => {
-        el.textContent = shown;
-        el.style.fontSize = '';
-        if (shown && original && shown.toLowerCase() !== original.toLowerCase()) el.title = original;
-        else el.removeAttribute('title');
-        return shown;
-      };
-      for (const option of options) {
-        el.textContent = option;
-        if (!el.clientWidth || el.scrollWidth <= el.clientWidth + 1) return apply(option);
+    function lineText(value) {
+      return String(value || '').replace(/\s+/g, ' ').trim();
+    }
+
+    // The full name, on one line, beside the score. Wide tracking is for a
+    // short code, so a long name eases that in and then steps the type down
+    // until every character fits. Never an ellipsis.
+    function fitTeamName(el, name) {
+      const text = lineText(name);
+      el.textContent = text;
+      el.style.fontSize = '';
+      el.style.letterSpacing = '';
+      el.removeAttribute('title');
+      if (!text || !el.clientWidth) return;
+      const fits = () => el.scrollWidth <= el.clientWidth + 1;
+      if (fits()) return;
+      for (const track of ['0.08em', '0.04em', '0.02em', '0']) {
+        el.style.letterSpacing = track;
+        if (fits()) return;
       }
-      return apply(options[options.length - 1] || primary);
+      let size = parseFloat(getComputedStyle(el).fontSize) || 58;
+      while (!fits() && size > 16) {
+        size -= 1;
+        el.style.fontSize = size + 'px';
+      }
     }
 
     function paintMark(slot, abbr) {
@@ -637,17 +631,20 @@
       else el.removeAttribute('title');
     }
 
+    let painted = null;
+
     function paint(data) {
+      painted = data;
       setup.classList.remove('on');
       board.classList.add('on');
-      const awayFull = data.awayAbbr || data.awayName || 'Away';
-      const homeFull = data.homeAbbr || data.homeName || 'Home';
-      const awayShown = fitAbbr(document.getElementById('away-abbr'), awayFull);
-      const homeShown = fitAbbr(document.getElementById('home-abbr'), homeFull);
+      const awayName = lineText(data.awayName) || lineText(data.awayAbbr) || 'Away';
+      const homeName = lineText(data.homeName) || lineText(data.homeAbbr) || 'Home';
       document.getElementById('away-score').textContent = String(data.awayScore ?? 0);
       document.getElementById('home-score').textContent = String(data.homeScore ?? 0);
-      setLogo('away-logo', data.awayLogoUrl, awayShown);
-      setLogo('home-logo', data.homeLogoUrl, homeShown);
+      fitTeamName(document.getElementById('away-abbr'), awayName);
+      fitTeamName(document.getElementById('home-abbr'), homeName);
+      setLogo('away-logo', data.awayLogoUrl, broadcastAbbr(data.awayAbbr || data.awayName || 'Away'));
+      setLogo('home-logo', data.homeLogoUrl, broadcastAbbr(data.homeAbbr || data.homeName || 'Home'));
 
       const finished = data.status === 'final';
       const battingHome = data.half === 'bot';
@@ -708,8 +705,8 @@
       }
       if (kind === 'long') {
         return {
-          awayAbbr: 'Red Bulls U11',
-          homeAbbr: 'Platone/BA U11',
+          awayAbbr: 'RED',
+          homeAbbr: 'PLATONE',
           awayName: 'Red Bulls U11',
           homeName: 'Platone/BA U11',
           awayLogoUrl: previewLogo('#c4161c', '#ffffff', 'RB'),
@@ -739,6 +736,12 @@
       } catch (err) {
         dot.classList.add('on');
       }
+    }
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        if (painted) paint(painted);
+      });
     }
 
     if (preview) {
