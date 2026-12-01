@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 import { seasonOptionLabel } from '@/lib/season-label';
+import { columnLabel, leaderLabel, plural } from '@/lib/i18n/format';
+import { useI18n } from '@/lib/i18n/locale-context';
 import { playerProfilePath } from '@/lib/player-profile-nav';
 import { HorizontalScrollArea } from '@/components/stats/horizontal-scroll-area';
 import { TeamMark } from '@/components/ui/team-mark';
@@ -403,6 +405,7 @@ export function StatsClient({
     });
   };
   const router = useRouter();
+  const { locale, messages: m } = useI18n();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const statsReturnTo = useMemo(() => {
@@ -628,12 +631,12 @@ export function StatsClient({
   const leaderBlocks = (leadersForSelectedGroup.length > 0
     ? leadersForSelectedGroup.map((group) => ({
         key: String(group.id),
-        title: `${tab === 'batting' ? 'Batting' : 'Pitching'} Leaders — ${group.name}`,
+        title: `${tab === 'batting' ? m.stats.leadersBatting : m.stats.leadersPitching} — ${group.name}`,
         leaders: tab === 'batting' ? group.batting : group.pitching,
       }))
     : [{
         key: 'season',
-        title: `${tab === 'batting' ? 'Batting' : tab === 'pitching' ? 'Pitching' : 'Fielding'} Leaders`,
+        title: tab === 'batting' ? m.stats.leadersBatting : tab === 'pitching' ? m.stats.leadersPitching : m.stats.leadersFielding,
         leaders: currentLeaders,
       }]
   ).filter((block) => block.leaders && Object.keys(block.leaders).length > 0);
@@ -658,7 +661,7 @@ export function StatsClient({
                 : 'text-text-muted hover:text-text hover:bg-surface'
             }`}
           >
-            Batting
+            {m.stats.batting}
           </button>
           <button
             onClick={() => setTab('pitching')}
@@ -668,7 +671,7 @@ export function StatsClient({
                 : 'text-text-muted hover:text-text hover:bg-surface'
             }`}
           >
-            Pitching
+            {m.stats.pitching}
           </button>
           <button
             onClick={() => setTab('fielding')}
@@ -678,7 +681,7 @@ export function StatsClient({
                 : 'text-text-muted hover:text-text hover:bg-surface'
             }`}
           >
-            Fielding
+            {m.stats.fielding}
           </button>
         </div>
 
@@ -687,7 +690,7 @@ export function StatsClient({
           <div className="flex items-center gap-3">
             {ageGroups.length > 0 && (
               <>
-                <label className="text-sm font-medium text-text-muted" htmlFor="junioriem-age-group">Age group:</label>
+                <label className="text-sm font-medium text-text-muted" htmlFor="junioriem-age-group">{m.stats.ageGroup}</label>
                 <select
                   id="junioriem-age-group"
                   value={String(activeLeagueId ?? ageGroups[0]?.id ?? '')}
@@ -708,7 +711,7 @@ export function StatsClient({
                 </select>
               </>
             )}
-            {!hideSeasonSelect && <label className="text-sm font-medium text-text-muted">Season:</label>}
+            {!hideSeasonSelect && <label className="text-sm font-medium text-text-muted">{m.common.season}</label>}
             {!hideSeasonSelect && <select
               value={audience === 'juniori' ? String(selectedSeasonId ?? seasons[0]?.id ?? '') : (selectedSeasonId ?? 'all')}
               onChange={(e) => {
@@ -722,53 +725,53 @@ export function StatsClient({
               }}
               className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50"
             >
-              {audience === 'lbl' && <option value="all">All time LBL</option>}
+              {audience === 'lbl' && <option value="all">{m.stats.allTime}</option>}
               {seasons.map(s => (
                 <option key={s.id} value={s.id}>
-                  {seasonOptionLabel(s)}
+                  {seasonOptionLabel(s, m.seasonTags)}
                 </option>
               ))}
             </select>}
           </div>
           {tab === 'batting' && (
             <div className="flex items-center gap-2">
-              <label className="text-sm font-medium text-text-muted">View:</label>
+              <label className="text-sm font-medium text-text-muted">{m.stats.view}</label>
               <select
                 value={battingCategory}
                 onChange={(e) => setBattingCategory(e.target.value as 'basic' | 'hittype')}
                 className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50"
-                title="Basic = full stats including rates; Hit type &amp; power = batted-ball breakdown (BIP, GB/LD/PU/FB by contact quality)."
+                title={m.stats.battingViewTitle}
               >
-                <option value="basic">Basic (full stats)</option>
-                <option value="hittype">Hit type &amp; power</option>
+                <option value="basic">{m.stats.basicFull}</option>
+                <option value="hittype">{m.stats.hitType}</option>
               </select>
             </div>
           )}
           {tab === 'pitching' && (
             <div className="flex items-center gap-2">
-              <label className="text-sm font-medium text-text-muted">View:</label>
+              <label className="text-sm font-medium text-text-muted">{m.stats.view}</label>
               <select
                 value={pitchingCategory}
                 onChange={(e) => setPitchingCategory(e.target.value as 'basic' | 'hittype')}
                 className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50"
-                title="Basic = full pitching line; Hit type &amp; power = batted balls allowed (BIP, GB/LD/PU/FB by contact quality)."
+                title={m.stats.pitchingViewTitle}
               >
-                <option value="basic">Basic</option>
-                <option value="hittype">Hit type &amp; power</option>
+                <option value="basic">{m.stats.basic}</option>
+                <option value="hittype">{m.stats.hitType}</option>
               </select>
             </div>
           )}
           {tab === 'fielding' && (
             <div className="flex items-center gap-2">
-              <label className="text-sm font-medium text-text-muted">View:</label>
+              <label className="text-sm font-medium text-text-muted">{m.stats.view}</label>
               <select
                 value={fieldingCategory}
                 onChange={(e) => setFieldingCategory(e.target.value as 'all' | 'infield' | 'outfield')}
                 className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50"
               >
-                <option value="all">All positions</option>
-                <option value="infield">Infield (P, C, 1B, 2B, 3B, SS)</option>
-                <option value="outfield">Outfield (LF, CF, RF)</option>
+                <option value="all">{m.stats.allPositions}</option>
+                <option value="infield">{m.stats.infield}</option>
+                <option value="outfield">{m.stats.outfield}</option>
               </select>
             </div>
           )}
@@ -776,7 +779,7 @@ export function StatsClient({
             href="/stats/hit-locations"
             className="text-sm font-medium text-accent hover:text-accent-light transition-colors"
           >
-            Team hit locations
+            {m.stats.hitLocations}
           </Link>
         </div>
       </div>
@@ -793,10 +796,10 @@ export function StatsClient({
             </svg>
           </div>
           <p className="text-text-muted text-lg font-medium">
-            No {tab} statistics available yet
+            {tab === 'batting' ? m.stats.emptyBatting : tab === 'pitching' ? m.stats.emptyPitching : m.stats.emptyFielding}
           </p>
           <p className="text-text-faint text-sm mt-2">
-            Stats will appear here once games are played and recorded.
+            {m.stats.emptyHint}
           </p>
         </div>
       ) : (
@@ -826,7 +829,7 @@ export function StatsClient({
                     >
                       <div className="px-4 py-2.5 bg-surface-alt border-b border-border">
                         <h3 className="text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          {cat.label}
+                          {leaderLabel(m, catKey, cat.label)}
                         </h3>
                       </div>
 
@@ -887,7 +890,7 @@ export function StatsClient({
                 })}
               </div>
               ) : (
-                <p className="text-sm text-text-muted">No leaders yet.</p>
+                <p className="text-sm text-text-muted">{m.stats.noLeaders}</p>
               )}
             </section>
           ))}
@@ -898,18 +901,18 @@ export function StatsClient({
               <div className="flex items-center gap-3">
                 <div className="w-1 h-6 rounded-full bg-accent" />
                 <h2 className="font-heading text-xl font-bold tracking-tight">
-                  {tab === 'batting' ? 'Batting' : tab === 'pitching' ? 'Pitching' : 'Fielding'} Statistics
+                  {tab === 'batting' ? m.stats.tableBatting : tab === 'pitching' ? m.stats.tablePitching : m.stats.tableFielding}
                   {activeAgeGroupName ? ` — ${activeAgeGroupName}` : ''}
                 </h2>
                 <span className="text-[11px] font-medium text-text-faint bg-surface-alt px-2 py-0.5 rounded">
-                  {currentData.length} players
+                  {plural(locale, currentData.length, m.stats.playerOne, m.stats.playerMany)}
                 </span>
               </div>
 
               {/* Position filter for fielding (only when View = All positions) */}
               {tab === 'fielding' && fieldingCategory === 'all' && (
                 <div className="flex items-center gap-1 sm:ml-auto">
-                  <span className="text-[10px] font-medium text-text-faint mr-1.5">Position:</span>
+                  <span className="text-[10px] font-medium text-text-faint mr-1.5">{m.stats.position}</span>
                   <div className="flex rounded-lg border border-border overflow-hidden bg-surface-alt">
                     {POSITION_FILTERS.map(pf => (
                       <button
@@ -921,7 +924,7 @@ export function StatsClient({
                             : 'text-text-muted hover:text-text hover:bg-surface'
                         }`}
                       >
-                        {pf.label}
+                        {pf.value === 'all' ? m.stats.all : pf.label}
                       </button>
                     ))}
                   </div>
@@ -941,7 +944,7 @@ export function StatsClient({
                   <thead>
                     <tr className="sticky top-0 z-20 border-b border-border bg-[#e6e9ee] shadow-[inset_0_-1px_0_0_rgba(0,0,0,0.06)]">
                       <th
-                        title="Rank"
+                        title={m.stats.rank}
                         className="px-2.5 py-2.5 text-center text-[10px] font-bold uppercase tracking-wider text-text-muted w-10"
                       >
                         #
@@ -949,10 +952,10 @@ export function StatsClient({
                       {displayColumns.map(col => (
                         (() => {
                           const meaning = col.key === 'pickedOff'
-                            ? 'Times picked off'
+                            ? m.stats.pickedOff
                             : col.key === 'pickoffs'
-                              ? 'Pickoffs credited to a fielder'
-                              : getStatAbbreviationMeaning(col.label);
+                              ? m.stats.pickoffs
+                              : getStatAbbreviationMeaning(col.label, undefined, locale);
                           return (
                         <th
                           key={col.key}
@@ -965,7 +968,7 @@ export function StatsClient({
                           onClick={() => handleSort(col.key)}
                         >
                           <span className="inline-flex items-center gap-1">
-                            {col.label}
+                            {columnLabel(m, col.label)}
                             {sortKey === col.key && (
                               <svg className={`w-3 h-3 ${sortDir === 'asc' ? 'rotate-180' : ''}`} fill="currentColor" viewBox="0 0 20 20">
                                 <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
@@ -1047,7 +1050,9 @@ export function StatsClient({
                     {currentData.length === 0 && (
                       <tr>
                         <td colSpan={displayColumns.length + 1} className="px-4 py-12 text-center text-text-muted">
-                          No {tab} data for this {activeAgeGroupName ? 'age group' : 'season'}.
+                          {activeAgeGroupName
+                            ? (tab === 'batting' ? m.stats.noBattingGroup : tab === 'pitching' ? m.stats.noPitchingGroup : m.stats.noFieldingGroup)
+                            : (tab === 'batting' ? m.stats.noBattingSeason : tab === 'pitching' ? m.stats.noPitchingSeason : m.stats.noFieldingSeason)}
                         </td>
                       </tr>
                     )}

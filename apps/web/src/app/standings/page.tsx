@@ -5,8 +5,12 @@ import { redirect } from 'next/navigation';
 import { StandingsClient, type LeagueStandings } from './standings-client';
 import { defaultPublicSeason } from '@/lib/season-label';
 import { isYouthSeason } from '../stats/load-stats-page';
+import { getI18n } from '@/lib/i18n/server';
 
-export const metadata: Metadata = { title: 'Standings' };
+export async function generateMetadata(): Promise<Metadata> {
+  const { messages } = await getI18n();
+  return { title: messages.standings.title };
+}
 
 /** ISR: standings page shell cached; client refetches on season change. */
 export const revalidate = 30;

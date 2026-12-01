@@ -2,8 +2,12 @@ import type { Metadata } from 'next';
 import { apiFetch } from '@/lib/api';
 import { normalizeGameEvents } from '@/lib/normalize-game-events';
 import { LiveGameClient } from './live-client';
+import { getI18n } from '@/lib/i18n/server';
 
-export const metadata: Metadata = { title: 'Game Detail' };
+export async function generateMetadata(): Promise<Metadata> {
+  const { messages } = await getI18n();
+  return { title: messages.game.title };
+}
 /** Always load fresh game + events (avoid prerendering empty PBP). */
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;

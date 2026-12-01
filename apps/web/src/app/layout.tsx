@@ -3,6 +3,8 @@ import localFont from 'next/font/local';
 import './globals.css';
 import { SiteHeader } from '@/components/layout/site-header';
 import { ApiBaseProvider } from '@/lib/api-context';
+import { LocaleProvider } from '@/lib/i18n/locale-context';
+import { getI18n } from '@/lib/i18n/server';
 
 const ibmPlexSans = localFont({
   src: [
@@ -15,25 +17,31 @@ const ibmPlexSans = localFont({
   display: 'swap',
 });
 
-export const metadata: Metadata = {
-  title: {
-    default: 'LBSS - Latvijas Beisbola Softbola Savienība',
-    template: '%s | LBSS',
-  },
-  description: 'Statistika.',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { messages } = await getI18n();
+  return {
+    title: {
+      default: messages.meta.title,
+      template: '%s | LBSS',
+    },
+    description: messages.meta.description,
+  };
+}
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002';
+  const { locale } = await getI18n();
 
   return (
-    <html lang="lv" className={ibmPlexSans.variable}>
+    <html lang={locale} className={ibmPlexSans.variable}>
       <body
         className={`min-h-screen flex flex-col bg-[#f5f5f5] text-[#111] ${ibmPlexSans.className}`}
       >
         <ApiBaseProvider apiBase={apiBase}>
-          <SiteHeader />
-          <main className="flex-1">{children}</main>
+          <LocaleProvider initialLocale={locale}>
+            <SiteHeader />
+            <main className="flex-1">{children}</main>
+          </LocaleProvider>
         </ApiBaseProvider>
       </body>
     </html>

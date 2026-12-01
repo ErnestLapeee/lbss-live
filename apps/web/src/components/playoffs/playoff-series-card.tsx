@@ -4,6 +4,9 @@ import { useCallback, useId, useState } from 'react';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
 import { TeamMark } from '@/components/ui/team-mark';
+import { fill } from '@/lib/i18n/format';
+import { useI18n } from '@/lib/i18n/locale-context';
+import type { Messages } from '@/lib/i18n/messages';
 
 function apiProxy(path: string) {
   return path.startsWith('/api/') ? path.replace(/^\/api\//, '/api/proxy/') : `/api/proxy${path}`;
@@ -39,12 +42,12 @@ type SeriesGameRow = {
   status: string | null;
 };
 
-function formatGameLine(g: SeriesGameRow) {
-  const away = g.awayTeamName ?? `Team ${g.awayTeamId}`;
-  const home = g.homeTeamName ?? `Team ${g.homeTeamId}`;
+function formatGameLine(g: SeriesGameRow, copy: Messages['playoffs']) {
+  const away = g.awayTeamName ?? fill(copy.team, { id: g.awayTeamId });
+  const home = g.homeTeamName ?? fill(copy.team, { id: g.homeTeamId });
   const a = g.awayScore ?? '—';
   const h = g.homeScore ?? '—';
-  const st = g.status === 'final' ? 'Final' : g.status === 'live' ? 'Live' : 'Scheduled';
+  const st = g.status === 'final' ? copy.final : g.status === 'live' ? copy.live : copy.scheduled;
   return { away, home, a, h, st };
 }
 
@@ -60,9 +63,12 @@ function tbdSlotLabel(
   series: PlayoffSeriesForCard,
   slot: 'higher' | 'lower',
   winnerSf?: WinnerSemifinalNumbers,
+  copy?: Messages['playoffs'],
 ): string | undefined {
   const n = slot === 'higher' ? winnerSf?.higher : winnerSf?.lower;
-  const numbered = n != null ? `Winner Semifinal ${n}` : 'Winner Semifinal';
+  const numbered = n != null
+    ? fill(copy?.winnerSemifinalN ?? 'Winner Semifinal {n}', { n })
+    : (copy?.winnerSemifinal ?? 'Winner Semifinal');
   if (slot === 'lower' && isTbdName(series.lowerTeamName) && series.lowerTeamId == null) {
     return numbered;
   }
@@ -103,8 +109,9 @@ function TeamRowLight({
   /** When the slot is TBD (e.g. final opponent = semifinal winner), show this instead of "TBD". */
   tbdLabel?: string;
 }) {
+  const { messages } = useI18n();
   const tbd = isTbdName(name);
-  const display = tbd ? (tbdLabel ?? 'TBD') : String(name).trim();
+  const display = tbd ? (tbdLabel ?? messages.playoffs.tbd) : String(name).trim();
 
   return (
     <div
@@ -182,6 +189,7 @@ export function PlayoffSeriesCard({
   embedded?: boolean;
   winnerSemifinalNumbers?: WinnerSemifinalNumbers;
 }) {
+  const { messages: m } = useI18n();
   const seriesId = series.id;
   const canLoadGames = seriesId != null && seriesId > 0;
 
@@ -204,14 +212,14 @@ export function PlayoffSeriesCard({
     try {
       const r = await fetch(apiProxy(`/api/public/playoffs/series/${seriesId}/games`));
       if (!r.ok) {
-        setError('Could not load games');
+        setError(m.playoffs.loadError);
         setGames([]);
         return;
       }
       const d = await r.json();
       setGames(Array.isArray(d) ? d : []);
     } catch {
-      setError('Could not load games');
+      setError(m.playoffs.loadError);
       setGames([]);
     } finally {
       setLoading(false);
@@ -234,18 +242,18 @@ export function PlayoffSeriesCard({
     <div
       id={gamesPanelId}
       role="region"
-      aria-label="Games in this series"
+      aria-label={m.playoffs.games}
       className="border-t border-border bg-surface-alt/40 px-3 py-3"
     >
-      {loading && <p className="text-center text-[11px] text-text-faint">Loading…</p>}
+      {loading && <p className="text-center text-[11px] text-text-faint">{m.playoffs.loading}</p>}
       {error && <p className="text-center text-[11px] text-red-600">{error}</p>}
       {!loading && games && games.length === 0 && (
-        <p className="text-center text-[11px] text-text-faint">No games linked to this series yet.</p>
+        <p className="text-center text-[11px] text-text-faint">{m.playoffs.noGames}</p>
       )}
       {!loading &&
         games &&
         games.map((g) => {
-          const { away, home, a, h, st } = formatGameLine(g);
+          const { away, home, a, h, st } = formatGameLine(g, m.playoffs);
           return (
             <Link
               key={g.id}
@@ -278,11 +286,11 @@ export function PlayoffSeriesCard({
               onClick={() => void toggleGames()}
               aria-expanded={open}
               aria-controls={gamesPanelId}
-              title={open ? 'Click to hide games' : 'Click to show games and box scores'}
+              title={open ? m.playoffs.hide : m.playoffs.show}
               className="group/card w-full cursor-pointer px-4 pb-4 pt-4 text-left outline-none transition-colors hover:bg-surface-alt/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/35"
             >
               <span className="sr-only">
-                {open ? 'Collapse games list' : 'Expand games and box scores for this series'}
+                {open ? m.playoffs.collapse : m.playoffs.expand}
               </span>
               <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold uppercase tracking-wide text-text-faint">
                 <span className="inline-flex items-center gap-1 text-text-muted">
@@ -309,7 +317,7 @@ export function PlayoffSeriesCard({
                   shortName={series.higherTeamShortName}
                   logoUrl={series.higherTeamLogoUrl}
                   wins={wH}
-                  tbdLabel={tbdSlotLabel(series, 'higher', winnerSemifinalNumbers)}
+                  tbdLabel={tbdSlotLabel(series, 'higher', winnerSemifinalNumbers, m.playoffs)}
                   recordLine={
                     recordText && !isTbdName(series.higherTeamName) ? recordText(series.higherTeamName) || undefined : undefined
                   }
@@ -317,7 +325,7 @@ export function PlayoffSeriesCard({
                 <div className="relative py-1" aria-hidden>
                   <div className="absolute inset-x-12 top-1/2 h-px bg-border" />
                   <span className="relative mx-auto block w-max bg-surface px-2 text-center font-mono text-[10px] font-medium uppercase tracking-wider text-text-faint">
-                    vs
+                    {m.playoffs.vs}
                   </span>
                 </div>
                 <TeamRowLight
@@ -326,7 +334,7 @@ export function PlayoffSeriesCard({
                   shortName={series.lowerTeamShortName}
                   logoUrl={series.lowerTeamLogoUrl}
                   wins={wL}
-                  tbdLabel={tbdSlotLabel(series, 'lower', winnerSemifinalNumbers)}
+                  tbdLabel={tbdSlotLabel(series, 'lower', winnerSemifinalNumbers, m.playoffs)}
                   recordLine={
                     recordText && !isTbdName(series.lowerTeamName) ? recordText(series.lowerTeamName) || undefined : undefined
                   }
@@ -362,7 +370,7 @@ export function PlayoffSeriesCard({
                 shortName={series.higherTeamShortName}
                 logoUrl={series.higherTeamLogoUrl}
                 wins={wH}
-                tbdLabel={tbdSlotLabel(series, 'higher', winnerSemifinalNumbers)}
+                tbdLabel={tbdSlotLabel(series, 'higher', winnerSemifinalNumbers, m.playoffs)}
                 recordLine={
                   recordText && !isTbdName(series.higherTeamName) ? recordText(series.higherTeamName) || undefined : undefined
                 }
@@ -370,7 +378,7 @@ export function PlayoffSeriesCard({
               <div className="relative py-1" aria-hidden>
                 <div className="absolute inset-x-12 top-1/2 h-px bg-border" />
                 <span className="relative mx-auto block w-max bg-surface px-2 text-center font-mono text-[10px] font-medium uppercase tracking-wider text-text-faint">
-                  vs
+                  {m.playoffs.vs}
                 </span>
               </div>
               <TeamRowLight
@@ -379,14 +387,14 @@ export function PlayoffSeriesCard({
                 shortName={series.lowerTeamShortName}
                 logoUrl={series.lowerTeamLogoUrl}
                 wins={wL}
-                tbdLabel={tbdSlotLabel(series, 'lower', winnerSemifinalNumbers)}
+                tbdLabel={tbdSlotLabel(series, 'lower', winnerSemifinalNumbers, m.playoffs)}
                 recordLine={
                   recordText && !isTbdName(series.lowerTeamName) ? recordText(series.lowerTeamName) || undefined : undefined
                 }
               />
             </div>
             <p className="mt-3 text-center text-[10px] text-text-faint">
-              Link games to a playoff series in admin to open the schedule here.
+              {m.playoffs.linkHint}
             </p>
           </div>
         )}
@@ -403,17 +411,17 @@ export function PlayoffSeriesCard({
             onClick={() => void toggleGames()}
             aria-expanded={open}
             aria-controls={gamesPanelId}
-            title={open ? 'Click to hide games' : 'Click to show games and box scores'}
+            title={open ? m.playoffs.hide : m.playoffs.show}
             className="w-full cursor-pointer text-left outline-none transition-colors hover:bg-surface-alt/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/35"
           >
             <span className="sr-only">
-              {open ? 'Collapse games list' : 'Expand games and box scores for this series'}
+              {open ? m.playoffs.collapse : m.playoffs.expand}
             </span>
             <div className="flex items-start justify-between gap-3 border-b border-border bg-surface-alt px-3 pb-2.5 pt-2.5">
               <h3 className="min-w-0 flex-1 text-left text-[13px] font-semibold leading-snug tracking-tight text-text">{series.label}</h3>
               <span
                 className="shrink-0 rounded border border-border bg-surface px-2 py-0.5 text-center font-mono text-[11px] font-semibold tabular-nums text-text-muted"
-                title={`Best-of-${series.bestOf} series`}
+                title={fill(m.playoffs.bestOf, { n: series.bestOf })}
               >
                 Bo{series.bestOf}
               </span>
@@ -443,7 +451,7 @@ export function PlayoffSeriesCard({
             <h3 className="min-w-0 flex-1 text-left text-[13px] font-semibold leading-snug tracking-tight text-text">{series.label}</h3>
             <span
               className="shrink-0 rounded border border-border bg-surface px-2 py-0.5 text-center font-mono text-[11px] font-semibold tabular-nums text-text-muted"
-              title={`Best-of-${series.bestOf} series`}
+              title={fill(m.playoffs.bestOf, { n: series.bestOf })}
             >
               Bo{series.bestOf}
             </span>

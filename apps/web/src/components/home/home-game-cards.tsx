@@ -1,6 +1,9 @@
+'use client';
+
 import Link from 'next/link';
 import { formatGameDateMonthDay, formatGameDateShort, formatGameTime } from '@/lib/game-datetime';
 import { TeamMark } from '@/components/ui/team-mark';
+import { useI18n } from '@/lib/i18n/locale-context';
 
 export function gamePagePath(gameId: number) {
   return `/games/${gameId}/live`;
@@ -45,6 +48,9 @@ export function UpcomingGameCard({
   awayRecord?: string | null;
   homeRecord?: string | null;
 }) {
+  const { messages: m } = useI18n();
+  const awayName = game.awayTeamName || m.common.tbd;
+  const homeName = game.homeTeamName || m.common.tbd;
   return (
     <Link
       href={gamePagePath(game.id)}
@@ -59,23 +65,23 @@ export function UpcomingGameCard({
       <div className="space-y-1.5">
         <div className="flex items-center gap-2">
           <TeamBadge
-            name={game.awayTeamName || 'TBD'}
+            name={awayName}
             shortName={game.awayTeamShort}
             logoUrl={game.awayTeamLogoUrl}
           />
           <span className="font-semibold text-sm group-hover:text-accent transition-colors truncate flex-1">
-            {game.awayTeamName || 'TBD'}
+            {awayName}
           </span>
           {awayRecord && <span className="text-[10px] font-mono text-text-faint shrink-0">{awayRecord}</span>}
         </div>
         <div className="flex items-center gap-2">
           <TeamBadge
-            name={game.homeTeamName || 'TBD'}
+            name={homeName}
             shortName={game.homeTeamShort}
             logoUrl={game.homeTeamLogoUrl}
           />
           <span className="font-semibold text-sm group-hover:text-accent transition-colors truncate flex-1">
-            {game.homeTeamName || 'TBD'}
+            {homeName}
           </span>
           {homeRecord && <span className="text-[10px] font-mono text-text-faint shrink-0">{homeRecord}</span>}
         </div>
@@ -102,7 +108,10 @@ export function RecentGameCard({
     homeScore?: number;
   };
 }) {
+  const { messages: m } = useI18n();
   const isLive = game.status === 'live';
+  const awayName = game.awayTeamName || m.common.tbd;
+  const homeName = game.homeTeamName || m.common.tbd;
   const awayWon = (game.awayScore ?? 0) > (game.homeScore ?? 0);
   const homeWon = (game.homeScore ?? 0) > (game.awayScore ?? 0);
 
@@ -119,14 +128,14 @@ export function RecentGameCard({
         <div className="flex-1 space-y-1 min-w-0">
           <div className="flex items-center gap-2">
             <TeamBadge
-              name={game.awayTeamName || 'TBD'}
+              name={awayName}
               shortName={game.awayTeamShort}
               logoUrl={game.awayTeamLogoUrl}
             />
             <span
               className={`text-sm font-semibold truncate group-hover:text-accent transition-colors ${awayWon ? '' : 'text-text-muted'}`}
             >
-              {game.awayTeamName || 'TBD'}
+              {awayName}
             </span>
             <span
               className={`ml-auto font-heading text-lg font-bold stat-value shrink-0 ${awayWon ? '' : 'text-text-muted'}`}
@@ -136,14 +145,14 @@ export function RecentGameCard({
           </div>
           <div className="flex items-center gap-2">
             <TeamBadge
-              name={game.homeTeamName || 'TBD'}
+              name={homeName}
               shortName={game.homeTeamShort}
               logoUrl={game.homeTeamLogoUrl}
             />
             <span
               className={`text-sm font-semibold truncate group-hover:text-accent transition-colors ${homeWon ? '' : 'text-text-muted'}`}
             >
-              {game.homeTeamName || 'TBD'}
+              {homeName}
             </span>
             <span
               className={`ml-auto font-heading text-lg font-bold stat-value shrink-0 ${homeWon ? '' : 'text-text-muted'}`}
@@ -155,11 +164,11 @@ export function RecentGameCard({
         <div className="ml-4 flex flex-col items-center shrink-0">
           {isLive ? (
             <span className="text-[10px] font-bold uppercase text-live tracking-wider live-badge px-2 py-0.5 rounded-full bg-live/10">
-              Live
+              {m.common.live}
             </span>
           ) : (
             <>
-              <span className="text-[10px] font-bold uppercase text-text-faint tracking-wider">Final</span>
+              <span className="text-[10px] font-bold uppercase text-text-faint tracking-wider">{m.common.final}</span>
               <span className="text-[10px] text-text-faint mt-0.5">{formatGameDateMonthDay(game.scheduledAt)}</span>
             </>
           )}

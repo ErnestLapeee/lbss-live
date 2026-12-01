@@ -5,8 +5,12 @@ import { redirect } from 'next/navigation';
 import { ScheduleClient } from './schedule-client';
 import { defaultPublicSeason } from '@/lib/season-label';
 import { isYouthSeason } from '../stats/load-stats-page';
+import { getI18n } from '@/lib/i18n/server';
 
-export const metadata: Metadata = { title: 'Schedule & Scores' };
+export async function generateMetadata(): Promise<Metadata> {
+  const { messages } = await getI18n();
+  return { title: messages.schedule.title };
+}
 
 /** ISR for initial schedule; client polls with no-store when live games exist. */
 export const revalidate = 20;

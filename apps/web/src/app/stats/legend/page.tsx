@@ -1,11 +1,16 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PageHeader } from '@/components/ui/page-header';
+import { getI18n } from '@/lib/i18n/server';
+import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 
-export const metadata: Metadata = {
-  title: 'Statistics Legend - LBSS',
-  description: 'Definitions and formulas for baseball statistics used on LBSS',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { messages } = await getI18n();
+  return {
+    title: messages.legend.title,
+    description: messages.legend.description,
+  };
+}
 
 const BATTING = [
   { abbr: 'G', name: 'Games', desc: 'Games played (batting)' },
@@ -86,7 +91,19 @@ const FIELDING = [
   { abbr: 'FP%', name: 'Fielding Percentage', desc: '(PO + A) / (PO + A + E)' },
 ];
 
-function LegendTable({ title, rows }: { title: string; rows: { abbr: string; name: string; desc: string }[] }) {
+function LegendTable({
+  title,
+  rows,
+  abbr,
+  name,
+  formula,
+}: {
+  title: string;
+  rows: { abbr: string; name: string; desc: string }[];
+  abbr: string;
+  name: string;
+  formula: string;
+}) {
   return (
     <section className="mb-10">
       <h2 className="font-heading text-lg font-bold mb-4 flex items-center gap-2">
@@ -97,9 +114,9 @@ function LegendTable({ title, rows }: { title: string; rows: { abbr: string; nam
         <table className="w-full min-w-[28rem] text-sm">
           <thead>
             <tr className="bg-surface-alt border-b border-border">
-              <th className="px-4 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-text-faint w-20">Abbr.</th>
-              <th className="px-4 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-text-faint">Full Name</th>
-              <th className="px-4 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-text-faint">Description / Formula</th>
+              <th className="px-4 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-text-faint w-20">{abbr}</th>
+              <th className="px-4 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-text-faint">{name}</th>
+              <th className="px-4 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-text-faint">{formula}</th>
             </tr>
           </thead>
           <tbody>
@@ -117,21 +134,27 @@ function LegendTable({ title, rows }: { title: string; rows: { abbr: string; nam
   );
 }
 
-export default function LegendPage() {
+export default async function LegendPage() {
+  const { locale, messages: m } = await getI18n();
+  const localize = (rows: { abbr: string; name: string; desc: string }[], surface?: 'batting' | 'fielding') =>
+    rows.map((row) => ({
+      ...row,
+      name: getStatAbbreviationMeaning(row.abbr, surface, locale) ?? row.name,
+    }));
   return (
     <div>
-      <PageHeader title="Statistics Legend" />
+      <PageHeader title={m.legend.title} />
       <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-8">
-        <LegendTable title="Batting" rows={BATTING} />
-        <LegendTable title="Pitching" rows={PITCHING} />
-        <LegendTable title="Fielding" rows={FIELDING} />
+        <LegendTable title={m.legend.batting} rows={localize(BATTING)} abbr={m.legend.abbr} name={m.legend.name} formula={m.legend.formula} />
+        <LegendTable title={m.legend.pitching} rows={localize(PITCHING)} abbr={m.legend.abbr} name={m.legend.name} formula={m.legend.formula} />
+        <LegendTable title={m.legend.fielding} rows={localize(FIELDING, 'fielding')} abbr={m.legend.abbr} name={m.legend.name} formula={m.legend.formula} />
 
         <div className="mt-10 pt-6 border-t border-border">
           <Link
             href="/stats"
             className="text-sm font-medium text-accent hover:text-accent-light transition-colors inline-flex items-center gap-1"
           >
-            ← Back to Statistics
+            ← {m.legend.back}
           </Link>
         </div>
       </div>

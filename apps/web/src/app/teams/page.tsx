@@ -4,8 +4,13 @@ import { apiFetch } from '@/lib/api';
 import { PageHeader } from '@/components/ui/page-header';
 import { TeamMark } from '@/components/ui/team-mark';
 import { SeasonSelect } from '../standings/season-select';
+import { fill } from '@/lib/i18n/format';
+import { getI18n } from '@/lib/i18n/server';
 
-export const metadata: Metadata = { title: 'Teams' };
+export async function generateMetadata(): Promise<Metadata> {
+  const { messages } = await getI18n();
+  return { title: messages.teams.title };
+}
 
 function toArray<T>(v: unknown): T[] {
   if (Array.isArray(v)) return v;
@@ -16,6 +21,7 @@ function toArray<T>(v: unknown): T[] {
 type Props = { searchParams: Promise<{ season?: string }> };
 
 export default async function TeamsPage({ searchParams }: Props) {
+  const { messages: m } = await getI18n();
   let teams: any[] = [];
   let seasons: any[] = [];
   let currentSeasonId: number | null = null;
@@ -41,7 +47,7 @@ export default async function TeamsPage({ searchParams }: Props) {
 
   return (
     <div>
-      <PageHeader title="Teams" />
+      <PageHeader title={m.teams.title} />
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
         {seasons.length > 0 && (
           <div className="mb-4 flex justify-end">
@@ -50,8 +56,8 @@ export default async function TeamsPage({ searchParams }: Props) {
         )}
         {teams.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border bg-surface-alt p-10 text-center">
-            <p className="text-text-muted text-sm font-medium">No teams in this season yet</p>
-            <p className="text-text-faint text-xs mt-2">Choose another season or check back after leagues are set up.</p>
+            <p className="text-text-muted text-sm font-medium">{m.teams.empty}</p>
+            <p className="text-text-faint text-xs mt-2">{m.teams.emptyHint}</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -81,7 +87,7 @@ export default async function TeamsPage({ searchParams }: Props) {
                       {team.foundedYear && (
                         <>
                           <span className="text-text-faint">·</span>
-                          <span className="text-[11px] text-text-faint">Est. {team.foundedYear}</span>
+                          <span className="text-[11px] text-text-faint">{fill(m.teams.founded, { year: team.foundedYear })}</span>
                         </>
                       )}
                     </div>

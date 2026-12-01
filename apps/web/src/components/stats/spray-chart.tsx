@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useId, useState } from 'react';
+import { useI18n } from '@/lib/i18n/locale-context';
 import {
   SPRAY_VIEW,
   ballLabel,
@@ -52,6 +53,7 @@ function supportsWebGL(): boolean {
 
 export function SprayChart(props: SprayChartProps) {
   const { hits, compact = false } = props;
+  const { messages: m } = useI18n();
   const [flat, setFlat] = useState(compact);
   const [selected, setSelected] = useState<number | null>(null);
 
@@ -66,7 +68,7 @@ export function SprayChart(props: SprayChartProps) {
   if (hits.length === 0 && !compact) {
     return (
       <div className="flex items-center justify-center py-8 text-sm text-[#999]">
-        No hit location data
+        {m.spray.empty}
       </div>
     );
   }
@@ -85,7 +87,8 @@ export function SprayChart(props: SprayChartProps) {
 }
 
 function SprayHitCard({ hit, onClose }: { hit: SprayChartHit; onClose: () => void }) {
-  const detail = sprayHitDetail(hit);
+  const { locale, messages: m } = useI18n();
+  const detail = sprayHitDetail(hit, locale);
   return (
     <div className="mx-auto mt-3 max-w-4xl rounded-xl border border-border bg-surface px-4 py-3">
       <div className="flex items-start justify-between gap-3">
@@ -96,12 +99,12 @@ function SprayHitCard({ hit, onClose }: { hit: SprayChartHit; onClose: () => voi
           ))}
         </div>
         <button type="button" onClick={onClose} className="text-xs font-medium text-text-muted hover:text-text">
-          Close
+          {m.spray.close}
         </button>
       </div>
       {hit.gameId != null ? (
         <Link href={`/games/${hit.gameId}/live`} className="mt-2 inline-block text-sm font-medium text-accent hover:text-accent-light">
-          Open game
+          {m.spray.openGame}
         </Link>
       ) : null}
     </div>
@@ -152,12 +155,13 @@ function LegendSwatch({ kind }: { kind: 'fly' | 'pop' | 'line' | 'ground' }) {
 }
 
 function SprayChartFlat({ hits, width = 720, height = 480, compact = false, showLegend = true, onSelect }: SprayChartProps) {
+  const { messages: m } = useI18n();
   const skyId = `spray-sky-${useId().replace(/:/g, '')}`;
 
   if (hits.length === 0 && !compact) {
     return (
       <div className="flex items-center justify-center text-sm text-[#999] py-8">
-        No hit location data
+        {m.spray.empty}
       </div>
     );
   }
@@ -355,16 +359,16 @@ function SprayChartFlat({ hits, width = 720, height = 480, compact = false, show
       {showLegend && !compact && (
         <div className="mt-3 space-y-1">
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] text-text-muted">
-            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> Hit ({hitsCount})</span>
-            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> Out ({outsCount})</span>
-            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> Error ({errorsCount})</span>
-            <span className="flex items-center gap-1"><LegendSwatch kind="fly" /><span className="inline-block h-2 w-2 rounded-full bg-[#888]" /> Fly</span>
-            <span className="flex items-center gap-1"><LegendSwatch kind="pop" /><span className="inline-block h-2 w-2 rounded-full bg-[#888]" /> Pop</span>
-            <span className="flex items-center gap-1"><LegendSwatch kind="line" /><span className="inline-block h-2 w-2 rotate-45 bg-[#888]" /> Line</span>
-            <span className="flex items-center gap-1"><LegendSwatch kind="ground" /><span className="inline-block h-2 w-2 bg-[#888]" /> Ground</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> {m.spray.hit} ({hitsCount})</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> {m.spray.out} ({outsCount})</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> {m.spray.error} ({errorsCount})</span>
+            <span className="flex items-center gap-1"><LegendSwatch kind="fly" /><span className="inline-block h-2 w-2 rounded-full bg-[#888]" /> {m.spray.fly}</span>
+            <span className="flex items-center gap-1"><LegendSwatch kind="pop" /><span className="inline-block h-2 w-2 rounded-full bg-[#888]" /> {m.spray.pop}</span>
+            <span className="flex items-center gap-1"><LegendSwatch kind="line" /><span className="inline-block h-2 w-2 rotate-45 bg-[#888]" /> {m.spray.line}</span>
+            <span className="flex items-center gap-1"><LegendSwatch kind="ground" /><span className="inline-block h-2 w-2 bg-[#888]" /> {m.spray.ground}</span>
           </div>
           <p className="text-center text-[10px] text-text-muted">
-            Paths leave home plate. A fly ball arcs high, a pop-up is steeper, a line drive stays flat, and a ground ball runs on the field.
+            {m.spray.paths}
           </p>
         </div>
       )}

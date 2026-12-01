@@ -3,15 +3,27 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { returnLabelForPath, sanitizeReturnPath } from '@/lib/player-profile-nav';
+import { useI18n } from '@/lib/i18n/locale-context';
 
 const DEFAULT_HREF = '/stats';
-const DEFAULT_LABEL = 'Statistics';
 
 export function PlayerProfileBackLink() {
+  const { messages: m } = useI18n();
   const searchParams = useSearchParams();
   const from = sanitizeReturnPath(searchParams.get('from'));
   const href = from ?? DEFAULT_HREF;
-  const label = from ? returnLabelForPath(from) : DEFAULT_LABEL;
+  const labels = {
+    stats: m.players.backStats,
+    junioriem: m.players.backJunioriem,
+    teams: m.players.backTeams,
+    schedule: m.players.backSchedule,
+    standings: m.players.backStandings,
+    team: m.players.backTeam,
+    player: m.players.backPlayer,
+    game: m.players.backGame,
+    back: m.players.back,
+  };
+  const label = from ? returnLabelForPath(from, labels) : m.players.backStats;
 
   return (
     <Link

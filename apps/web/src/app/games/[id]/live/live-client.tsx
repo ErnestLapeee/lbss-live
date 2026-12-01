@@ -8,6 +8,8 @@ import { buildReplayScript } from '@/components/game/game-replay';
 import { GameReplayPanel, type ReplayCursor } from '@/components/game/game-replay-panel';
 import { useApiBase } from '@/lib/api-context';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
+import { fill, halfFull, plural } from '@/lib/i18n/format';
+import { useI18n } from '@/lib/i18n/locale-context';
 import { aggregatePitchingStatsByPitcher, inningsFromOuts, boundsFromEvents, buildPublicLineScores, formatLineScoreCell, computePlayerGameBattingLinesFromEvents, type PlayerGameBattingCounts } from '@lbss/shared';
 import { formatGameDateLong } from '@/lib/game-datetime';
 import { normalizeGameEvents, tryExtractEventArray } from '@/lib/normalize-game-events';
@@ -263,6 +265,7 @@ export function LiveGameClient({
   initialBatting, initialPitching, initialFielding, initialSeasonCtx,
 }: LiveGameClientProps) {
   const apiBase = useApiBase();
+  const { locale, messages: m } = useI18n();
   const [game, setGame] = useState<GameData | null>(initialData);
   const [events, setEvents] = useState<GameEvent[]>(() => normalizeGameEvents(initialEvents) as GameEvent[]);
   const [lineups, setLineups] = useState<LineupEntry[]>(initialLineups);
@@ -515,7 +518,7 @@ export function LiveGameClient({
       if (evt.eventType === 'adjust_score') {
         group.atBats.push({
           batterId: null,
-          batterName: 'Score correction',
+          batterName: m.game.scoreCorrection,
           result: evt,
           pitches: [],
           betweenEvents: [],
@@ -529,7 +532,7 @@ export function LiveGameClient({
       if (evt.eventType === 'substitution') {
         group.atBats.push({
           batterId: null,
-          batterName: 'Substitution',
+          batterName: m.game.substitution,
           result: evt,
           pitches: [],
           betweenEvents: [],
@@ -541,7 +544,7 @@ export function LiveGameClient({
       }
 
       if (evt.eventType === 'place_runner_second') {
-        const rnm = evt.runnerSecondName?.trim() || 'Runner on 2nd';
+        const rnm = evt.runnerSecondName?.trim() || m.game.runnerOnSecond;
         group.atBats.push({
           batterId: evt.runnerSecondId ?? null,
           batterName: rnm,
@@ -557,7 +560,7 @@ export function LiveGameClient({
 
       if (evt.eventType === 'pitch') {
         if (!currentAB) {
-          currentAB = { batterId: evt.batterId, batterName: evt.batterName || 'Unknown', result: null, pitches: [], betweenEvents: [], inning: evt.inning, half: evt.half };
+          currentAB = { batterId: evt.batterId, batterName: evt.batterName || m.game.unknown, result: null, pitches: [], betweenEvents: [], inning: evt.inning, half: evt.half };
           group.atBats.push(currentAB);
         }
         currentAB.pitches.push(evt);
@@ -567,7 +570,7 @@ export function LiveGameClient({
         } else {
           group.atBats.push({
             batterId: evt.batterId,
-            batterName: evt.batterName || 'Unknown',
+            batterName: evt.batterName || m.game.unknown,
             result: null,
             pitches: [],
             betweenEvents: [evt],
@@ -577,7 +580,7 @@ export function LiveGameClient({
         }
       } else {
         if (!currentAB) {
-          currentAB = { batterId: evt.batterId, batterName: evt.batterName || 'Unknown', result: null, pitches: [], betweenEvents: [], inning: evt.inning, half: evt.half };
+          currentAB = { batterId: evt.batterId, batterName: evt.batterName || m.game.unknown, result: null, pitches: [], betweenEvents: [], inning: evt.inning, half: evt.half };
           group.atBats.push(currentAB);
         }
         currentAB.result = evt;
@@ -587,7 +590,7 @@ export function LiveGameClient({
     // Reverse: latest inning first, latest at-bat first within each inning
     for (const g of groups) g.atBats.reverse();
     return groups.reverse();
-  }, [events]);
+  }, [events, m]);
 
   const replayScript = useMemo(() => buildReplayScript(events, game ? {
     homeTeamId: game.homeTeamId,
@@ -855,7 +858,7 @@ export function LiveGameClient({
   if (!game) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <div className="text-text-muted">Game not found</div>
+        <div className="text-text-muted">{m.game.notFound}</div>
       </div>
     );
   }
@@ -887,10 +890,10 @@ export function LiveGameClient({
               <thead>
                 <tr className="border-b border-border text-text-faint">
                   <th className="py-1.5 pl-2 pr-1 text-left w-8">#</th>
-                  <th className="min-w-[90px] py-1.5 pr-2 text-left">Player</th>
-                  <th className="w-7 px-0.5 py-1.5 text-center">Pos</th>
+                  <th className="min-w-[90px] py-1.5 pr-2 text-left">{m.game.player}</th>
+                  <th className="w-7 px-0.5 py-1.5 text-center">{m.game.pos}</th>
                   {['PA','AB','R','H','2B','3B','HR','RBI','BB','HBP','SO','Kc','Ks','SB','CS','SF','SH','BU','GDP','FC','CI','AVG','OPS'].map((h) => (
-                    <th key={h} title={getStatAbbreviationMeaning(h) ?? undefined} className={`px-1 py-1.5 text-center ${h === 'AVG' || h === 'OPS' ? 'w-9 text-text-muted' : 'w-8'}`}>
+                    <th key={h} title={getStatAbbreviationMeaning(h, undefined, locale) ?? undefined} className={`px-1 py-1.5 text-center ${h === 'AVG' || h === 'OPS' ? 'w-9 text-text-muted' : 'w-8'}`}>
                       {h === 'SH' ? 'SAC' : h}
                     </th>
                   ))}
@@ -990,7 +993,7 @@ export function LiveGameClient({
               return (
                 <tfoot>
                   <tr className="border-t border-border text-text font-bold">
-                    <td className="py-1.5 pl-2" colSpan={3}>Totals</td>
+                    <td className="py-1.5 pl-2" colSpan={3}>{m.game.totals}</td>
                     <td className="text-center font-mono">{tPA}</td>
                     <td className="text-center font-mono">{tAB}</td>
                     <td className="text-center font-mono">{tR}</td>
@@ -1033,11 +1036,7 @@ export function LiveGameClient({
     return 'P';
   };
 
-  const ordinalInning = (inning: number) => {
-    if (inning % 100 >= 11 && inning % 100 <= 13) return `${inning}th`;
-    const suffix = inning % 10 === 1 ? 'st' : inning % 10 === 2 ? 'nd' : inning % 10 === 3 ? 'rd' : 'th';
-    return `${inning}${suffix}`;
-  };
+  const inningLabel = (half: string, inning: number) => halfFull(locale, half, inning);
 
   const runnerReasonTag = (eventType: string, fallback?: string | null) => {
     const reason = String(fallback || eventType).toLowerCase();
@@ -1097,7 +1096,7 @@ export function LiveGameClient({
         entries.push(`${scoredNames[i]} scores (${runnerReasonTag(ab.result!.eventType, resultReasons[i])})`);
       }
     }
-    return entries.length > 0 ? `Runners: ${entries.join('; ')}` : '';
+    return entries.length > 0 ? fill(m.game.runners, { notes: entries.join('; ') }) : '';
   };
 
   const PitchLetterStrip = ({ symbols, max = 24 }: { symbols: ('B' | 'S' | 'F' | 'X' | 'P')[]; max?: number }) => {
@@ -1113,14 +1112,14 @@ export function LiveGameClient({
 
   const pitchLabel = (evt?: GameEvent | null) => {
     const detail = String(evt?.eventDetail || '').toLowerCase();
-    if (detail === 'ball') return 'Ball';
-    if (detail === 'called_strike') return 'Called strike';
-    if (detail === 'swinging_strike') return 'Swinging strike';
-    if (detail === 'strike') return 'Strike';
-    if (detail === 'foul') return 'Foul';
-    if (detail === 'in_play') return 'Ball in play';
-    if (!evt) return 'Pitch';
-    return detail ? detail.replace(/_/g, ' ') : 'Pitch';
+    if (detail === 'ball') return m.game.ball;
+    if (detail === 'called_strike') return m.game.calledStrike;
+    if (detail === 'swinging_strike') return m.game.swingingStrike;
+    if (detail === 'strike') return m.game.strike;
+    if (detail === 'foul') return m.game.foul;
+    if (detail === 'in_play') return m.game.inPlay;
+    if (!evt) return m.game.pitch;
+    return detail ? detail.replace(/_/g, ' ') : m.game.pitch;
   };
 
   const derivePitchBreakdown = (ab: AtBat) => {
@@ -1407,12 +1406,12 @@ export function LiveGameClient({
               <thead>
                 <tr className="border-b border-border text-text-faint">
                   <th className="sticky left-0 z-20 bg-surface text-left py-1.5 pl-2 pr-2 min-w-[7.5rem]">
-                    Pitcher
+                    {m.game.pitcher}
                   </th>
                   {pitchHeaders.map((h) => (
                     <th
                       key={h}
-                      title={getStatAbbreviationMeaning(h) ?? undefined}
+                      title={getStatAbbreviationMeaning(h, undefined, locale) ?? undefined}
                       className={`text-center py-2.5 px-1.5 text-[10px] font-semibold uppercase tracking-wide ${groupBorder(h)} ${thWidth(h)}`}
                     >
                       {h === 'SO' ? 'K' : h}
@@ -1435,7 +1434,7 @@ export function LiveGameClient({
               <tfoot>
                 <tr className="border-t border-border font-bold text-text">
                   <td className="sticky left-0 z-10 bg-surface py-1.5 pl-2 pr-2 text-left">
-                    Totals
+                    {m.game.totals}
                   </td>
                   {pitchHeaders.map((h) => totalCell(h))}
                 </tr>
@@ -1451,17 +1450,17 @@ export function LiveGameClient({
       {/* Header */}
       <div className="border-b border-border bg-surface">
         <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3">
-          <Link href="/schedule" className="text-sm text-text-muted transition-colors hover:text-text">← Schedule</Link>
+          <Link href="/schedule" className="text-sm text-text-muted transition-colors hover:text-text">← {m.game.schedule}</Link>
           <div className="flex items-center gap-2">
             {status === 'live' && (
-              <span className="text-xs font-semibold text-live">Live</span>
+              <span className="text-xs font-semibold text-live">{m.game.live}</span>
             )}
             {status === 'final' && (
-              <span className="text-xs text-text-muted">Final</span>
+              <span className="text-xs text-text-muted">{m.game.final}</span>
             )}
             {viewerCount > 0 && (
               <span className="text-xs text-text-faint">
-                {viewerCount} watching
+                {fill(m.game.watching, { n: viewerCount })}
               </span>
             )}
           </div>
@@ -1476,7 +1475,7 @@ export function LiveGameClient({
               {status === 'live' && (
                 <div className="flex items-center gap-3 text-sm">
                   <span className="font-semibold text-text">
-                    {displayHalf === 'top' ? 'Top' : 'Bottom'} {ordinalInning(displayInning)}
+                    {inningLabel(displayHalf, displayInning)}
                   </span>
                   <svg viewBox="0 0 50 50" className="h-5 w-5" aria-hidden>
                     <rect x="19" y="2" width="12" height="12" transform="rotate(45 25 8)"
@@ -1487,7 +1486,7 @@ export function LiveGameClient({
                       fill={displayBases.third ? '#111' : '#fff'} stroke="#666" strokeWidth="1.5" />
                   </svg>
                   <span className="text-text-muted">
-                    {displayOuts === 1 ? '1 out' : `${displayOuts} outs`}
+                    {plural(locale, displayOuts, m.game.outOne, m.game.outMany)}
                   </span>
                 </div>
               )}
@@ -1568,9 +1567,9 @@ export function LiveGameClient({
         <div className="flex flex-wrap items-end justify-between gap-x-3 border-t border-border px-2">
           <div className="flex gap-1">
           {([
-            { key: 'plays' as Tab, label: 'Plays' },
-            { key: 'boxscore' as Tab, label: 'Box score' },
-            { key: 'pitching' as Tab, label: 'Pitching' },
+            { key: 'plays' as Tab, label: m.game.plays },
+            { key: 'boxscore' as Tab, label: m.game.box },
+            { key: 'pitching' as Tab, label: m.game.pitching },
           ]).map(t => (
             <button
               key={t.key}
@@ -1593,14 +1592,14 @@ export function LiveGameClient({
                 onClick={() => setPlayMode('compact')}
                 className={playMode === 'compact' ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
               >
-                Summary
+                {m.game.summary}
               </button>
               <button
                 type="button"
                 onClick={() => setPlayMode('expanded')}
                 className={playMode === 'expanded' ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
               >
-                Pitch by pitch
+                {m.game.pitchByPitch}
               </button>
               <button
                 type="button"
@@ -1613,7 +1612,7 @@ export function LiveGameClient({
                 }}
                 className={replayOn ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
               >
-                Replay
+                {m.game.replay}
               </button>
             </div>
           )}
@@ -1634,9 +1633,9 @@ export function LiveGameClient({
                 />
               )}
               {loading ? (
-                <p className="text-sm text-text-muted">Loading plays.</p>
+                <p className="text-sm text-text-muted">{m.game.loadingPlays}</p>
               ) : groupedAtBats.length === 0 ? (
-                <p className="text-sm text-text-muted">No plays yet.</p>
+                <p className="text-sm text-text-muted">{m.game.noPlays}</p>
               ) : (
                 <div
                   ref={playListRef}
@@ -1647,7 +1646,7 @@ export function LiveGameClient({
                     <div key={group.key}>
                       <div className="-mx-4 border-y border-border bg-surface-alt px-4 py-1.5 sm:-mx-5 sm:px-5">
                         <span className="text-sm font-semibold text-text">
-                          {group.half === 'top' ? 'Top' : 'Bottom'} {ordinalInning(group.inning)}
+                          {inningLabel(group.half, group.inning)}
                         </span>
                         <span className="ml-2 text-sm text-text-muted">
                           {group.half === 'top' ? game.awayTeamName : game.homeTeamName}
@@ -1710,10 +1709,10 @@ export function LiveGameClient({
                             const title = formatted
                               ? formatted.title
                               : ab.pitches.length > 0
-                                ? `${ab.batterName} at bat`
+                                ? fill(m.game.atBat, { name: ab.batterName })
                                 : stateEvt
                                   ? formatPlayByPlay(stateEvt, fmtPbpCtx).title
-                                  : `${ab.batterName} play`;
+                                  : fill(m.game.play, { name: ab.batterName });
                             const anchorId = result?.id ?? ab.betweenEvents[0]?.id ?? ab.pitches[0]?.id ?? null;
                             const replayPlayId = anchorId != null ? replayScript.playIdByEventId.get(anchorId) ?? null : null;
                             const replayStartId = replayPlayId
@@ -1744,7 +1743,7 @@ export function LiveGameClient({
                                   </div>
                                   {!isSystemRow && (
                                     <div className="shrink-0 text-xs tabular-nums text-text-faint">
-                                      {outsAfter === 1 ? '1 out' : `${outsAfter} outs`}
+                                      {plural(locale, outsAfter, m.game.outOne, m.game.outMany)}
                                     </div>
                                   )}
                                 </div>
@@ -1791,7 +1790,7 @@ export function LiveGameClient({
                                   </div>
                                 )}
                                 {playMode === 'compact' && runnerSummary && (
-                                  <div className="mt-0.5 text-xs text-text-muted">{runnerSummary.replace(/^Runners: /, '')}</div>
+                                  <div className="mt-0.5 text-xs text-text-muted">{runnerSummary.replace(/^[^:]+: /, '')}</div>
                                 )}
                                 {playMode === 'expanded' && ab.betweenEvents.length > 0 && pitchBreakdown.rows.length === 0 && (
                                   <div className="mt-1 space-y-0.5">
@@ -1809,8 +1808,8 @@ export function LiveGameClient({
                                           } : undefined}
                                         >
                                           {reFormatted.title}
-                                          {re.runsScored > 0 && <span> ({re.runsScored} run{re.runsScored > 1 ? 's' : ''})</span>}
-                                          {re.outsRecorded > 0 && <span> ({re.outsRecorded} out{re.outsRecorded > 1 ? 's' : ''})</span>}
+                                          {re.runsScored > 0 && <span> ({plural(locale, re.runsScored, m.game.runOne, m.game.runMany)})</span>}
+                                          {re.outsRecorded > 0 && <span> ({plural(locale, re.outsRecorded, m.game.outOne, m.game.outMany)})</span>}
                                         </div>
                                       );
                                     })}
@@ -1842,7 +1841,7 @@ export function LiveGameClient({
               {renderPitchingTable(game.awayTeamName, awayPitching)}
               {renderPitchingTable(game.homeTeamName, homePitching)}
               {awayPitching.length === 0 && homePitching.length === 0 && (
-                <p className="text-sm text-text-muted">No pitching data yet</p>
+                <p className="text-sm text-text-muted">{m.game.noPitching}</p>
               )}
             </div>
           )}
@@ -1852,8 +1851,8 @@ export function LiveGameClient({
         {/* Game info footer */}
         <div className="mt-4 space-y-0.5 pb-8 text-center text-xs text-text-faint">
           {game.venue && <p>{game.venue}</p>}
-          {game.umpire && <p>Umpire: {game.umpire}</p>}
-          {game.officialScorer && <p>Scorer: {game.officialScorer}</p>}
+          {game.umpire && <p>{fill(m.game.umpire, { name: game.umpire })}</p>}
+          {game.officialScorer && <p>{fill(m.game.scorer, { name: game.officialScorer })}</p>}
           <p>{formatGameDateLong(game.scheduledAt)}</p>
         </div>
       </div>

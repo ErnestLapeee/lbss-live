@@ -11,6 +11,8 @@ import { SectionHeader } from '@/components/ui/section-header';
 import { TeamMark } from '@/components/ui/team-mark';
 import { sortStandingsRows } from '@/lib/standings-sort';
 import { defaultPublicSeason } from '@/lib/season-label';
+import { fill } from '@/lib/i18n/format';
+import { getI18n } from '@/lib/i18n/server';
 
 function toArray<T>(v: unknown): T[] {
   if (Array.isArray(v)) return v;
@@ -23,6 +25,7 @@ function toArray<T>(v: unknown): T[] {
 export const revalidate = 20;
 
 export default async function HomePage() {
+  const { messages: m } = await getI18n();
   let games: any[] = [];
   let seasons: any[] = [];
   let activeSeason: any | null = null;
@@ -143,21 +146,21 @@ export default async function HomePage() {
           <div className="max-w-3xl">
             <p className="text-xs text-[#666] uppercase tracking-wider mb-2">
               {activeSeason
-                ? `${activeSeason.year} Season`
-                : 'Season'}
+                ? fill(m.home.seasonYear, { year: activeSeason.year })
+                : m.home.season}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold text-[#111] leading-tight">
-              Latvijas Beisbola Liga
+              {m.home.leagueName}
             </h1>
             <div className="mt-6 flex flex-wrap gap-2">
               <Link href="/schedule" className="px-4 py-2 bg-[#111] text-white text-sm font-medium hover:bg-[#333]">
-                Schedule & Scores
+                {m.home.scheduleScores}
               </Link>
               <Link href="/standings" className="px-4 py-2 border border-[#ccc] text-[#111] text-sm font-medium hover:bg-[#f0f0f0]">
-                Standings
+                {m.home.standings}
               </Link>
               <Link href="/teams" className="px-4 py-2 border border-[#ccc] text-[#111] text-sm font-medium hover:bg-[#f0f0f0]">
-                Teams
+                {m.home.teams}
               </Link>
             </div>
           </div>
@@ -171,9 +174,9 @@ export default async function HomePage() {
           <div className="lg:col-span-2 space-y-10">
             {/* ── Upcoming Fixtures ── */}
             <section>
-              <SectionHeader title="Upcoming Games" href="/schedule" />
+              <SectionHeader title={m.home.upcoming} href="/schedule" />
               {upcomingGames.length === 0 ? (
-                <EmptyCard message="No upcoming games scheduled yet." />
+                <EmptyCard message={m.home.noUpcoming} />
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {upcomingGames.map((game: any) => (
@@ -191,7 +194,7 @@ export default async function HomePage() {
             {/* ── Recent Results ── */}
             {recentGames.length > 0 && (
               <section>
-                <SectionHeader title="Recent Results" href="/schedule" linkLabel="Full Schedule" />
+                <SectionHeader title={m.home.recent} href="/schedule" linkLabel={m.home.fullSchedule} />
                 <div className="space-y-2">
                   {recentGames.slice(0, 4).map((game: any) => (
                     <RecentGameCard key={game.id} game={game} />
@@ -207,15 +210,15 @@ export default async function HomePage() {
             <section className="rounded-xl border border-border bg-surface overflow-hidden">
               <div className="px-4 py-3 border-b border-border bg-surface-alt">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-heading text-sm font-bold uppercase tracking-wider">Standings</h3>
+                  <h3 className="font-heading text-sm font-bold uppercase tracking-wider">{m.home.standingsTitle}</h3>
                   <Link href="/standings" className="text-[11px] font-semibold text-accent hover:text-accent-light transition-colors">
-                    Full &rarr;
+                    {m.home.full} &rarr;
                   </Link>
                 </div>
               </div>
               <div className="p-3">
                 {miniStandings.length === 0 ? (
-                  <p className="text-sm text-text-muted py-4 text-center">No standings yet</p>
+                  <p className="text-sm text-text-muted py-4 text-center">{m.home.noStandings}</p>
                 ) : (
                   <div className="space-y-1">
                     {miniStandings.slice(0, 6).map((row: any, i: number) => (

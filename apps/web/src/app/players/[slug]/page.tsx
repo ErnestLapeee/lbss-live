@@ -5,6 +5,8 @@ import { notFound } from 'next/navigation';
 import { derivePrimaryPositionLabel } from '@/lib/derive-primary-position';
 import { PlayerProfileBackLink } from '@/components/player-profile-back-link';
 import { PlayerProfileClient } from './player-profile-client';
+import { fill } from '@/lib/i18n/format';
+import { getI18n } from '@/lib/i18n/server';
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -14,11 +16,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const player: any = await apiFetch(`/api/public/players/${slug}`);
     return { title: `${player.firstName} ${player.lastName}` };
   } catch {
-    return { title: 'Player' };
+    const { messages } = await getI18n();
+    return { title: messages.players.fallback };
   }
 }
 
 export default async function PlayerProfilePage({ params }: Props) {
+  const { messages: m } = await getI18n();
   const { slug } = await params;
   let player: any;
   let battingStats: any[] = [];
@@ -49,10 +53,10 @@ export default async function PlayerProfilePage({ params }: Props) {
     Array.isArray(player.accolades) ? player.accolades : [];
 
   const infoPills = [
-    primaryPositionLabel && `Position: ${primaryPositionLabel}`,
+    primaryPositionLabel && fill(m.players.position, { pos: primaryPositionLabel }),
     player.nationality,
-    player.bats && `B: ${player.bats}`,
-    player.throws && `T: ${player.throws}`,
+    player.bats && fill(m.players.bats, { hand: player.bats }),
+    player.throws && fill(m.players.throws, { hand: player.throws }),
     player.heightCm && `${player.heightCm} cm`,
     player.weightKg && `${player.weightKg} kg`,
   ].filter(Boolean);
@@ -105,7 +109,7 @@ export default async function PlayerProfilePage({ params }: Props) {
           <div className="mt-8">
             <h2 className="font-heading text-lg font-bold mb-3 flex items-center gap-2">
               <div className="w-1 h-5 rounded-full bg-gold" />
-              Bio
+              {m.players.bio}
             </h2>
             <p className="text-sm text-text-muted leading-relaxed max-w-3xl">{player.bio}</p>
           </div>

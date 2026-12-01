@@ -1,12 +1,27 @@
 /** Safe internal return paths for player profile back links (?from=). */
 
-const RETURN_LABELS: Record<string, string> = {
-  '/stats': 'Statistics',
-  '/stats/juniori': 'Statistika Junioriem',
-  '/junioriem': 'Statistika Junioriem',
-  '/teams': 'Teams',
-  '/schedule': 'Schedule',
-  '/standings': 'Standings',
+export type ReturnLabels = {
+  stats: string;
+  junioriem: string;
+  teams: string;
+  schedule: string;
+  standings: string;
+  team: string;
+  player: string;
+  game: string;
+  back: string;
+};
+
+const DEFAULT_RETURN_LABELS: ReturnLabels = {
+  stats: 'Statistics',
+  junioriem: 'Statistika Junioriem',
+  teams: 'Teams',
+  schedule: 'Schedule',
+  standings: 'Standings',
+  team: 'Team',
+  player: 'Player',
+  game: 'Game',
+  back: 'Back',
 };
 
 export function sanitizeReturnPath(raw: string | null | undefined): string | null {
@@ -31,22 +46,25 @@ export function playerProfilePath(slug: string, returnTo?: string | null): strin
   return `${base}?from=${encodeURIComponent(safe)}`;
 }
 
-export function returnLabelForPath(path: string): string {
+export function returnLabelForPath(path: string, labels: ReturnLabels = DEFAULT_RETURN_LABELS): string {
   const safe = sanitizeReturnPath(path);
-  if (!safe) return 'Back';
+  if (!safe) return labels.back;
 
   const pathname = safe.split('?')[0]?.split('#')[0] ?? safe;
-  if (RETURN_LABELS[pathname]) return RETURN_LABELS[pathname];
-  if (pathname === '/junioriem' || pathname.startsWith('/junioriem/')) return 'Statistika Junioriem';
+  if (pathname === '/stats') return labels.stats;
+  if (pathname === '/stats/juniori' || pathname === '/junioriem' || pathname.startsWith('/junioriem/')) return labels.junioriem;
+  if (pathname === '/teams') return labels.teams;
+  if (pathname === '/schedule') return labels.schedule;
+  if (pathname === '/standings') return labels.standings;
 
   const teamMatch = pathname.match(/^\/teams\/([^/]+)$/);
-  if (teamMatch) return 'Team';
+  if (teamMatch) return labels.team;
 
   const playerMatch = pathname.match(/^\/players\/([^/]+)$/);
-  if (playerMatch) return 'Player';
+  if (playerMatch) return labels.player;
 
   const gameMatch = pathname.match(/^\/games\/(\d+)/);
-  if (gameMatch) return 'Game';
+  if (gameMatch) return labels.game;
 
-  return 'Back';
+  return labels.back;
 }

@@ -7,15 +7,30 @@ export type SeasonLabelInput = {
   isActive?: boolean;
 };
 
-export function seasonOptionLabel(season: SeasonLabelInput): string {
+export type SeasonTagLabels = {
+  playoffs: string;
+  youth: string;
+  season: string;
+};
+
+const DEFAULT_SEASON_TAGS: SeasonTagLabels = {
+  playoffs: 'Playoffs',
+  youth: 'Jaunieši',
+  season: 'Season',
+};
+
+export function seasonOptionLabel(
+  season: SeasonLabelInput,
+  tags: SeasonTagLabels = DEFAULT_SEASON_TAGS,
+): string {
   const base =
     (season.name ?? '').trim() ||
-    (season.year != null ? String(season.year) : season.id != null ? `Season ${season.id}` : 'Season');
-  const tags = [
-    season.seasonKind === 'playoff' ? 'Playoffs' : '',
-    season.leagueLevel === 'youth' ? 'Jaunieši' : '',
+    (season.year != null ? String(season.year) : season.id != null ? `${tags.season} ${season.id}` : tags.season);
+  const parts = [
+    season.seasonKind === 'playoff' ? tags.playoffs : '',
+    season.leagueLevel === 'youth' ? tags.youth : '',
   ].filter(Boolean);
-  return tags.length ? `${base} (${tags.join(', ')})` : base;
+  return parts.length ? `${base} (${parts.join(', ')})` : base;
 }
 
 export function defaultPublicSeason<T extends { isActive?: boolean; leagueLevel?: string | null }>(

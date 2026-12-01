@@ -2,14 +2,9 @@ import { PageHeader } from '@/components/ui/page-header';
 import { JunioriemGroupSelect } from './group-select';
 import { groupLabel, type JunioriemSectionName } from './groups';
 import type { PublicSeason } from '../stats/load-stats-page';
+import { getI18n } from '@/lib/i18n/server';
 
-const TITLES: Record<JunioriemSectionName, string> = {
-  statistika: 'Statistika Junioriem',
-  schedule: 'Schedule',
-  standings: 'Standings',
-};
-
-export function JunioriemSection({
+export async function JunioriemSection({
   groups,
   seasonId,
   section,
@@ -22,9 +17,15 @@ export function JunioriemSection({
   ageGroups?: { id: number }[];
   children: React.ReactNode;
 }) {
+  const { messages } = await getI18n();
+  const titles: Record<JunioriemSectionName, string> = {
+    statistika: messages.junioriem.title,
+    schedule: messages.junioriem.schedule,
+    standings: messages.junioriem.standings,
+  };
   return (
     <div>
-      <PageHeader title={TITLES[section]} />
+      <PageHeader title={titles[section]} />
       <JunioriemGroupSelect
         seasonId={seasonId}
         section={section}
@@ -32,7 +33,7 @@ export function JunioriemSection({
       />
       {ageGroups.length === 0 ? (
         <p className="mx-auto max-w-none px-4 pt-6 text-sm text-text-muted sm:px-6 lg:px-10">
-          No age groups yet. Add them in admin under Age groups, then assign each game to one.
+          {messages.junioriem.noGroups}
         </p>
       ) : (
         children

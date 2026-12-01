@@ -7,15 +7,22 @@ import { usePathname, useSearchParams } from 'next/navigation';
 
 const SprayChart = dynamic(
   () => import('@/components/stats/spray-chart').then((m) => ({ default: m.SprayChart })),
-  { loading: () => <p className="text-sm text-text-muted py-8 text-center">Loading chart…</p> },
+  { loading: () => <ChartLoading /> },
 );
 import { TeamMark } from '@/components/ui/team-mark';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
+import { columnLabel } from '@/lib/i18n/format';
+import { useI18n } from '@/lib/i18n/locale-context';
 import { playerProfilePath } from '@/lib/player-profile-nav';
 import { POS_LABELS } from '@/lib/derive-primary-position';
 import { seasonOptionLabel } from '@/lib/season-label';
 import { sprayHitFromRecord } from '@/components/stats/spray-chart-geometry';
 
+
+function ChartLoading() {
+  const { messages: m } = useI18n();
+  return <p className="text-sm text-text-muted py-8 text-center">{m.players.loadingChart}</p>;
+}
 
 interface Season {
   id: number;
@@ -26,22 +33,24 @@ interface Season {
 }
 
 function JauniesiLabel({ cols }: { cols: number }) {
+  const { messages: m } = useI18n();
   return (
     <tr className="border-y border-border bg-surface-alt">
       <td colSpan={cols} className="px-2 py-2 text-xs font-semibold">
         Jaunieši
-        <span className="ml-2 font-normal text-text-muted">Same player. Not included in the all-time total.</span>
+        <span className="ml-2 font-normal text-text-muted">{m.players.youthNote}</span>
       </td>
     </tr>
   );
 }
 
 function BattingSeasonRow({ row }: { row: any }) {
+  const { messages: m } = useI18n();
   const s = row;
   return (
     <tr className="border-b border-border last:border-0 hover:bg-surface-alt/50 transition-colors">
       <td className="px-2 py-2 font-semibold text-xs">
-        {s.seasonYear != null ? `${s.seasonYear}${s.seasonLabel ? ` ${s.seasonLabel}` : ''}` : 'All time LBL'}
+        {s.seasonYear != null ? `${s.seasonYear}${s.seasonLabel ? ` ${s.seasonLabel}` : ''}` : m.players.allTime}
       </td>
       <td className="px-2 py-2 text-xs text-text-muted">
         <div className="flex items-center gap-2 min-w-0 max-w-[200px]">
@@ -86,11 +95,12 @@ function BattingSeasonRow({ row }: { row: any }) {
 }
 
 function PitchingSeasonRow({ row }: { row: any }) {
+  const { messages: m } = useI18n();
   const s = row;
   return (
     <tr className="border-b border-border last:border-0 hover:bg-surface-alt/50 transition-colors">
       <td className="px-2 py-2 font-semibold text-xs">
-        {s.seasonYear != null ? `${s.seasonYear}${s.seasonLabel ? ` ${s.seasonLabel}` : ''}` : 'All time LBL'}
+        {s.seasonYear != null ? `${s.seasonYear}${s.seasonLabel ? ` ${s.seasonLabel}` : ''}` : m.players.allTime}
       </td>
       <td className="px-2 py-2 text-xs text-text-muted">
         <div className="flex items-center gap-2 min-w-0 max-w-[200px]">
@@ -138,11 +148,12 @@ function PitchingSeasonRow({ row }: { row: any }) {
 }
 
 function FieldingSeasonRow({ row }: { row: any }) {
+  const { messages: m } = useI18n();
   const s = row;
   return (
     <tr className="border-b border-border last:border-0 hover:bg-surface-alt/50 transition-colors">
       <td className="px-2 py-2 font-semibold text-xs">
-        {s.seasonYear != null ? `${s.seasonYear}${s.seasonLabel ? ` ${s.seasonLabel}` : ''}` : 'All time LBL'}
+        {s.seasonYear != null ? `${s.seasonYear}${s.seasonLabel ? ` ${s.seasonLabel}` : ''}` : m.players.allTime}
       </td>
       <td className="px-2 py-2 text-xs text-text-muted">{s.teamName ?? '—'}</td>
       <td className="px-2 py-2 text-right font-mono text-xs">{s.positionLabel ?? '—'}</td>
@@ -465,6 +476,7 @@ const COUNT_SPLIT_ROWS = [
 export function PlayerProfileClient({ slug, initialBattingStats, seasons, accolades }: PlayerProfileClientProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { locale, messages: m } = useI18n();
   const profileReturnTo = useMemo(() => {
     const qs = searchParams.toString();
     return qs ? `${pathname}?${qs}` : pathname;
@@ -564,12 +576,12 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
 
   const honorLines = groupedHonors(accolades);
   const tabs: { key: Tab; label: string }[] = [
-    { key: 'batting', label: 'Batting' },
-    { key: 'pitching', label: 'Pitching' },
-    { key: 'fielding', label: 'Fielding' },
-    { key: 'gamelog', label: 'Game Log' },
-    { key: 'spraychart', label: 'Spray Chart' },
-    { key: 'honors', label: 'Honors' },
+    { key: 'batting', label: m.players.batting },
+    { key: 'pitching', label: m.players.pitching },
+    { key: 'fielding', label: m.players.fielding },
+    { key: 'gamelog', label: m.players.gameLog },
+    { key: 'spraychart', label: m.players.spray },
+    { key: 'honors', label: m.players.honors },
   ];
   const battingCountLines = useMemo(
     () => new Map((platoonSplits?.battingCounts?.counts ?? []).map((line: any) => [line.count, line])),
@@ -610,7 +622,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
       {(tab === 'batting' || tab === 'pitching' || tab === 'gamelog' || tab === 'spraychart') && (
         <div className="flex flex-wrap items-center gap-2 mb-5">
           <label htmlFor="profile-season-filter" className="text-xs font-medium text-text-muted">
-            Season:
+            {m.common.season}
           </label>
           <select
             id="profile-season-filter"
@@ -618,10 +630,10 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             onChange={e => setSelectedSeasonId(e.target.value === 'all' ? null : Number(e.target.value))}
             className="rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent/50 min-w-[160px]"
           >
-            <option value="all">All time LBL</option>
+            <option value="all">{m.players.allTime}</option>
             {seasons.map(s => (
               <option key={s.id} value={s.id}>
-                {seasonOptionLabel(s)}
+                {seasonOptionLabel(s, m.seasonTags)}
               </option>
             ))}
           </select>
@@ -633,7 +645,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
         <div className="space-y-8">
           {adultBatting.length === 0 && youthBatting.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">
-              <p className="text-sm text-text-muted">No batting statistics recorded yet.</p>
+              <p className="text-sm text-text-muted">{m.players.noBatting}</p>
             </div>
           ) : (
             <div className="rounded-xl border border-border bg-surface overflow-x-auto">
@@ -641,8 +653,8 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                 <thead>
                   <tr className="border-b border-border bg-surface-alt">
                     {['Season', 'Team', 'G', 'PA', 'AB', 'R', 'H', '1B', '2B', '3B', 'HR', 'TB', 'RBI', 'BB', 'IBB', 'HBP', 'SO', 'K-L', 'K-S', 'SB', 'CS', 'PK', 'SF', 'SH', 'ROE', 'FC', 'GIDP', 'GITP', 'CI', 'AVG', 'OBP', 'SLG', 'OPS', 'BABIP'].map(col => (
-                      <th title={getStatAbbreviationMeaning(col) ?? undefined} key={col} className={`px-2 py-2.5 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Season' || col === 'Team' ? 'text-left' : 'text-right'}`}>
-                        {col}
+                      <th title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined} key={col} className={`px-2 py-2.5 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Season' || col === 'Team' ? 'text-left' : 'text-right'}`}>
+                        {columnLabel(m, col)}
                       </th>
                     ))}
                   </tr>
@@ -655,7 +667,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                     const total = sumBattingRows(adultBatting)!;
                     return (
                       <tr className="bg-surface-alt border-t border-border/80">
-                        <td className="px-2 py-2 font-bold text-xs" colSpan={2}>TOTAL</td>
+                        <td className="px-2 py-2 font-bold text-xs" colSpan={2}>{m.columns.total}</td>
                         <td className="px-2 py-2 text-right font-mono text-xs font-bold">{n(total.games)}</td>
                         <td className="px-2 py-2 text-right font-mono text-xs font-bold">{n(total.plateAppearances)}</td>
                         <td className="px-2 py-2 text-right font-mono text-xs font-bold">{n(total.atBats)}</td>
@@ -705,7 +717,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             <div>
               <h3 className="font-heading text-sm font-bold mb-3 flex items-center gap-2">
                 <div className="w-1 h-4 rounded-full bg-gold" />
-                Batting vs pitcher
+                {m.players.vsPitcher}
               </h3>
               <div className="rounded-xl border border-border bg-surface overflow-x-auto max-w-5xl">
                 <table className="w-full text-sm min-w-[720px]">
@@ -714,17 +726,17 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       {['Pitcher', 'TH', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'BB', 'SO', 'HBP', 'RBI', 'R', 'SB', 'CS', 'AVG', 'OBP', 'SLG', 'OPS'].map((col) => (
                         <th
                           key={col}
-                          title={getStatAbbreviationMeaning(col) ?? undefined}
+                          title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                           className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Pitcher' ? 'text-left' : 'text-right'}`}
                         >
-                          {col}
+                          {columnLabel(m, col)}
                         </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {battingByPitcher.map((row: any) => {
-                      const name = `${row.pitcherFirstName ?? ''} ${row.pitcherLastName ?? ''}`.trim() || 'Unknown';
+                      const name = `${row.pitcherFirstName ?? ''} ${row.pitcherLastName ?? ''}`.trim() || m.players.unknown;
                       const inner = row.pitcherSlug ? (
                         <Link
                           href={playerProfilePath(row.pitcherSlug, profileReturnTo)}
@@ -772,7 +784,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             <div>
               <h3 className="font-heading text-sm font-bold mb-3 flex items-center gap-2">
                 <div className="w-1 h-4 rounded-full bg-accent" />
-                Platoon splits (batting)
+                {m.players.platoonBatting}
               </h3>
               <div className="rounded-xl border border-border bg-surface overflow-x-auto max-w-3xl">
                 <table className="w-full text-sm">
@@ -781,10 +793,10 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       {['Split', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'BB', 'SO', 'AVG', 'OBP', 'SLG', 'OPS'].map(col => (
                         <th
                           key={col}
-                          title={getStatAbbreviationMeaning(col) ?? undefined}
+                          title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                           className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Split' ? 'text-left' : 'text-right'}`}
                         >
-                          {col}
+                          {columnLabel(m, col)}
                         </th>
                       ))}
                     </tr>
@@ -792,14 +804,14 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                   <tbody>
                     {(
                       [
-                        ['vsRhp', 'vs RHP'],
-                        ['vsLhp', 'vs LHP'],
+                        ['vsRhp', m.players.vsRhp],
+                        ['vsLhp', m.players.vsLhp],
                       ] as const
                     ).map(([k, label]) => {
                       const line = platoonSplits.batting[k];
                       return (
                         <tr key={k} className="border-b border-border last:border-0">
-                          <td className="px-2 py-2 font-semibold text-xs">{label}</td>
+                          <td className="px-2 py-2 font-semibold text-xs">{columnLabel(m, label)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.plateAppearances)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.atBats)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.hits)}</td>
@@ -825,11 +837,11 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             <div>
               <h3 className="font-heading text-sm font-bold mb-3 flex items-center gap-2">
                 <div className="w-1 h-4 rounded-full bg-accent" />
-                Count splits (batting)
+                {m.players.countBatting}
               </h3>
               <div className="mb-3 grid gap-2 sm:grid-cols-3">
                 <div className="rounded-xl border border-border bg-surface p-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-text-faint">First-pitch strike</div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-text-faint">{m.players.firstPitchStrike}</div>
                   <div className="mt-1 font-mono text-xl font-bold">{fmtPct(platoonSplits.battingCounts.firstPitch?.strikePct)}</div>
                   <div className="text-[11px] text-text-muted">
                     {n(platoonSplits.battingCounts.firstPitch?.strikes)} / {n(platoonSplits.battingCounts.firstPitch?.total)}
@@ -841,9 +853,9 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                   <thead>
                     <tr className="border-b border-border bg-surface-alt">
                       {['Count', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'BB', 'SO', 'AVG', 'OBP', 'SLG', 'OPS'].map(col => (
-                        <th key={col} title={getStatAbbreviationMeaning(col) ?? undefined}
+                        <th key={col} title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                           className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Count' ? 'text-left' : 'text-right'}`}>
-                          {col}
+                          {columnLabel(m, col)}
                         </th>
                       ))}
                     </tr>
@@ -853,7 +865,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       const line = battingCountLines.get(key);
                       return (
                         <tr key={key} className="border-b border-border last:border-0">
-                          <td className="px-2 py-2 font-semibold text-xs">{label}</td>
+                          <td className="px-2 py-2 font-semibold text-xs">{columnLabel(m, label)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.plateAppearances)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.atBats)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.hits)}</td>
@@ -874,16 +886,16 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
               </div>
               <div className="mt-6">
                 <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
-                  Outcome after reaching count
+                  {m.players.afterCount}
                 </h4>
                 <div className="rounded-xl border border-border bg-surface overflow-x-auto max-w-5xl">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border bg-surface-alt">
                         {['Reached', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'BB', 'SO', 'AVG', 'OBP', 'SLG', 'OPS'].map(col => (
-                          <th key={col} title={getStatAbbreviationMeaning(col) ?? undefined}
+                          <th key={col} title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                             className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Reached' ? 'text-left' : 'text-right'}`}>
-                            {col}
+                            {columnLabel(m, col)}
                           </th>
                         ))}
                       </tr>
@@ -893,7 +905,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                         const line = battingReachedCountLines.get(key);
                         return (
                           <tr key={key} className="border-b border-border last:border-0">
-                            <td className="px-2 py-2 font-semibold text-xs">{label}</td>
+                            <td className="px-2 py-2 font-semibold text-xs">{columnLabel(m, label)}</td>
                             <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.plateAppearances)}</td>
                             <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.atBats)}</td>
                             <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.hits)}</td>
@@ -922,10 +934,10 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
       {tab === 'pitching' && (
         <div>
           {pitchingStats === null ? (
-            <p className="text-sm text-text-muted py-4">Loading...</p>
+            <p className="text-sm text-text-muted py-4">{m.common.loading}</p>
           ) : adultPitching.length === 0 && youthPitching.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">
-              <p className="text-sm text-text-muted">No pitching statistics recorded.</p>
+              <p className="text-sm text-text-muted">{m.players.noPitching}</p>
             </div>
           ) : (
             <div className="rounded-xl border border-border bg-surface overflow-x-auto">
@@ -933,8 +945,8 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                 <thead>
                   <tr className="border-b border-border bg-surface-alt">
                     {['Season', 'Team', 'G', 'GS', 'W', 'L', 'SV', 'HLD', 'SVO', 'BS', 'IP', 'BF', 'H', 'R', 'ER', 'BB', 'IBB', 'SO', 'K-L', 'K-S', 'HR', 'HBP', 'WP', 'BK', 'FPS%', 'IR', 'IRS', 'GO', 'AO', 'ERA', 'WHIP', 'FIP', 'K/9', 'BB/9', 'H/9', 'OBA', 'BABIP'].map(col => (
-                      <th title={getStatAbbreviationMeaning(col) ?? undefined} key={col} className={`px-2 py-2.5 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Season' || col === 'Team' ? 'text-left' : 'text-right'}`}>
-                        {col}
+                      <th title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined} key={col} className={`px-2 py-2.5 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Season' || col === 'Team' ? 'text-left' : 'text-right'}`}>
+                        {columnLabel(m, col)}
                       </th>
                     ))}
                   </tr>
@@ -947,7 +959,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                     const total = sumPitchingRows(adultPitching)!;
                     return (
                       <tr className="bg-surface-alt border-t border-border/80">
-                        <td className="px-2 py-2 font-bold text-xs" colSpan={2}>TOTAL</td>
+                        <td className="px-2 py-2 font-bold text-xs" colSpan={2}>{m.columns.total}</td>
                         <td className="px-2 py-2 text-right font-mono text-xs font-bold">{n(total.games)}</td>
                         <td className="px-2 py-2 text-right font-mono text-xs font-bold">{n(total.gamesStarted)}</td>
                         <td className="px-2 py-2 text-right font-mono text-xs font-bold">{n(total.wins)}</td>
@@ -1005,7 +1017,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             <div className="mt-8">
               <h3 className="font-heading text-sm font-bold mb-3 flex items-center gap-2">
                 <div className="w-1 h-4 rounded-full bg-accent" />
-                Platoon splits (pitching)
+                {m.players.platoonPitching}
               </h3>
               <div className="rounded-xl border border-border bg-surface overflow-x-auto max-w-4xl">
                 <table className="w-full min-w-[980px] text-sm">
@@ -1014,10 +1026,10 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       {['Split', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'BB', 'SO', 'K%', 'AVG', 'OBP', 'SLG', 'OPS'].map(col => (
                         <th
                           key={col}
-                          title={getStatAbbreviationMeaning(col) ?? undefined}
+                          title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                           className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Split' ? 'text-left' : 'text-right'}`}
                         >
-                          {col}
+                          {columnLabel(m, col)}
                         </th>
                       ))}
                     </tr>
@@ -1025,8 +1037,8 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                   <tbody>
                     {(
                       [
-                        ['vsRhb', 'vs RHB'],
-                        ['vsLhb', 'vs LHB'],
+                        ['vsRhb', m.players.vsRhb],
+                        ['vsLhb', m.players.vsLhb],
                       ] as const
                     ).map(([k, label]) => {
                       const line = platoonSplits.pitching[k];
@@ -1034,7 +1046,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       const so = Number(line?.strikeouts ?? 0);
                       return (
                         <tr key={k} className="border-b border-border last:border-0">
-                          <td className="px-2 py-2 font-semibold text-xs">{label}</td>
+                          <td className="px-2 py-2 font-semibold text-xs">{columnLabel(m, label)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.plateAppearances)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.atBats)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.hits)}</td>
@@ -1061,11 +1073,11 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             <div className="mt-8">
               <h3 className="font-heading text-sm font-bold mb-3 flex items-center gap-2">
                 <div className="w-1 h-4 rounded-full bg-accent" />
-                Count splits (pitching)
+                {m.players.countPitching}
               </h3>
               <div className="mb-3 grid gap-2 sm:grid-cols-3">
                 <div className="rounded-xl border border-border bg-surface p-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-text-faint">First-pitch strike</div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-text-faint">{m.players.firstPitchStrike}</div>
                   <div className="mt-1 font-mono text-xl font-bold">{fmtPct(platoonSplits.pitchingCounts.firstPitch?.strikePct)}</div>
                   <div className="text-[11px] text-text-muted">
                     {n(platoonSplits.pitchingCounts.firstPitch?.strikes)} / {n(platoonSplits.pitchingCounts.firstPitch?.total)}
@@ -1077,9 +1089,9 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                   <thead>
                     <tr className="border-b border-border bg-surface-alt">
                       {['Count', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'BB', 'SO', 'K%', 'AVG', 'OBP', 'SLG', 'OPS'].map(col => (
-                        <th key={col} title={getStatAbbreviationMeaning(col) ?? undefined}
+                        <th key={col} title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                           className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Count' ? 'text-left' : 'text-right'}`}>
-                          {col}
+                          {columnLabel(m, col)}
                         </th>
                       ))}
                     </tr>
@@ -1091,7 +1103,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       const so = Number(line?.strikeouts ?? 0);
                       return (
                         <tr key={key} className="border-b border-border last:border-0">
-                          <td className="px-2 py-2 font-semibold text-xs">{label}</td>
+                          <td className="px-2 py-2 font-semibold text-xs">{columnLabel(m, label)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.plateAppearances)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.atBats)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.hits)}</td>
@@ -1113,16 +1125,16 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
               </div>
               <div className="mt-6">
                 <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
-                  Outcome after reaching count
+                  {m.players.afterCount}
                 </h4>
                 <div className="rounded-xl border border-border bg-surface overflow-x-auto max-w-5xl">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border bg-surface-alt">
                         {['Reached', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'BB', 'SO', 'K%', 'AVG', 'OBP', 'SLG', 'OPS'].map(col => (
-                          <th key={col} title={getStatAbbreviationMeaning(col) ?? undefined}
+                          <th key={col} title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                             className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Reached' ? 'text-left' : 'text-right'}`}>
-                            {col}
+                            {columnLabel(m, col)}
                           </th>
                         ))}
                       </tr>
@@ -1134,7 +1146,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                         const so = Number(line?.strikeouts ?? 0);
                         return (
                           <tr key={key} className="border-b border-border last:border-0">
-                            <td className="px-2 py-2 font-semibold text-xs">{label}</td>
+                            <td className="px-2 py-2 font-semibold text-xs">{columnLabel(m, label)}</td>
                             <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.plateAppearances)}</td>
                             <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.atBats)}</td>
                             <td className="px-2 py-2 text-right font-mono text-xs">{n(line?.hits)}</td>
@@ -1164,10 +1176,10 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
       {tab === 'fielding' && (
         <div>
           {fieldingStats === null ? (
-            <p className="text-sm text-text-muted py-4">Loading...</p>
+            <p className="text-sm text-text-muted py-4">{m.common.loading}</p>
           ) : adultFielding.length === 0 && youthFielding.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">
-              <p className="text-sm text-text-muted">No fielding statistics recorded.</p>
+              <p className="text-sm text-text-muted">{m.players.noFielding}</p>
             </div>
           ) : (
             <>
@@ -1176,8 +1188,8 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                   <thead>
                     <tr className="border-b border-border bg-surface-alt">
                       {['Season', 'Team', 'Pos', 'G', 'INN', 'PO', 'A', 'E', 'DP', 'TP', 'PB', 'SB', 'CS', 'SBA', 'PK', 'FP%'].map(col => (
-                        <th title={getStatAbbreviationMeaning(col, 'fielding') ?? undefined} key={col} className={`px-2 py-2.5 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Season' || col === 'Team' ? 'text-left' : 'text-right'}`}>
-                          {col}
+                        <th title={getStatAbbreviationMeaning(col, 'fielding', locale) ?? undefined} key={col} className={`px-2 py-2.5 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Season' || col === 'Team' ? 'text-left' : 'text-right'}`}>
+                          {columnLabel(m, col)}
                         </th>
                       ))}
                     </tr>
@@ -1190,7 +1202,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       const total = sumFieldingRows(adultFielding)!;
                       return (
                         <tr className="bg-surface-alt border-t border-border/80">
-                          <td className="px-2 py-2 font-bold text-xs" colSpan={3}>TOTAL</td>
+                          <td className="px-2 py-2 font-bold text-xs" colSpan={3}>{m.columns.total}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs font-bold">{n(total.games)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs font-bold">{fmtIp(total.innings)}</td>
                           <td className="px-2 py-2 text-right font-mono text-xs font-bold">{n(total.putouts)}</td>
@@ -1219,14 +1231,14 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
               {fieldingByPos !== null && (
                 <div className="mt-5">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-2">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-text-faint">By Position</h3>
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-text-faint">{m.players.byPosition}</h3>
                     <div className="flex items-center gap-2">
                       <label
                         htmlFor="fielding-pos-season"
                         className="text-xs font-medium text-text-muted whitespace-nowrap"
-                        title="Filter defensive games by season"
+                        title={m.players.seasonFilterTitle}
                       >
-                        Season:
+                        {m.common.season}
                       </label>
                       <select
                         id="fielding-pos-season"
@@ -1236,9 +1248,9 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                         }
                         className="rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent/50 min-w-[140px]"
                       >
-                        <option value="all">All seasons</option>
+                        <option value="all">{m.common.allSeasons}</option>
                         {seasons.map(s => (
-                          <option key={s.id} value={s.id}>{seasonOptionLabel(s)}</option>
+                          <option key={s.id} value={s.id}>{seasonOptionLabel(s, m.seasonTags)}</option>
                         ))}
                       </select>
                     </div>
@@ -1250,7 +1262,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                           <tr className="border-b border-border bg-surface-alt">
                             {['Pos', 'G', 'INN', 'PO', 'A', 'E', 'DP', 'FP%'].map(col => (
                               <th key={col} className={`px-2.5 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Pos' ? 'text-left' : 'text-right'}`}>
-                                {col}
+                                {columnLabel(m, col)}
                               </th>
                             ))}
                           </tr>
@@ -1272,7 +1284,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       </table>
                     </div>
                   ) : (
-                    <p className="text-sm text-text-muted py-2">No fielding by position for this filter.</p>
+                    <p className="text-sm text-text-muted py-2">{m.players.noFieldingPos}</p>
                   )}
                 </div>
               )}
@@ -1285,7 +1297,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
       {tab === 'gamelog' && (
         <div className="space-y-6">
           {gameLog === null ? (
-            <p className="text-sm text-text-muted py-4">Loading...</p>
+            <p className="text-sm text-text-muted py-4">{m.common.loading}</p>
           ) : (
             <>
               {/* Batting game log */}
@@ -1293,7 +1305,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                 <div>
                   <h3 className="font-heading text-sm font-bold mb-2 flex items-center gap-2">
                     <div className="w-1 h-4 rounded-full bg-accent" />
-                    Batting Game Log
+                    {m.players.battingLog}
                   </h3>
                   <div className="rounded-xl border border-border bg-surface overflow-x-auto">
                     <table className="w-full text-sm min-w-[1640px]">
@@ -1305,10 +1317,10 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                           ].map(col => (
                             <th
                               key={col}
-                              title={getStatAbbreviationMeaning(col) ?? undefined}
+                              title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                               className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Date' || col === 'Opp' ? 'text-left' : 'text-right'}`}
                             >
-                              {col}
+                              {columnLabel(m, col)}
                             </th>
                           ))}
                         </tr>
@@ -1374,7 +1386,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                 <div>
                   <h3 className="font-heading text-sm font-bold mb-2 flex items-center gap-2">
                     <div className="w-1 h-4 rounded-full bg-gold" />
-                    Pitching Game Log
+                    {m.players.pitchingLog}
                   </h3>
                   <div className="rounded-xl border border-border bg-surface overflow-x-auto">
                     <table className="w-full text-sm min-w-[1720px]">
@@ -1387,10 +1399,10 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                           ].map(col => (
                             <th
                               key={col}
-                              title={getStatAbbreviationMeaning(col) ?? undefined}
+                              title={getStatAbbreviationMeaning(col, undefined, locale) ?? undefined}
                               className={`px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-text-faint whitespace-nowrap ${col === 'Date' || col === 'Opp' ? 'text-left' : 'text-right'}`}
                             >
-                              {col}
+                              {columnLabel(m, col)}
                             </th>
                           ))}
                         </tr>
@@ -1459,7 +1471,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
 
               {gameLog.batting.length === 0 && gameLog.pitching.length === 0 && (
                 <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">
-                  <p className="text-sm text-text-muted">No game log data available.</p>
+                  <p className="text-sm text-text-muted">{m.players.noGameLog}</p>
                 </div>
               )}
             </>
@@ -1481,7 +1493,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             </ul>
           ) : (
             <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">
-              <p className="text-sm text-text-muted">No honors yet.</p>
+              <p className="text-sm text-text-muted">{m.players.noHonors}</p>
             </div>
           )}
         </div>
@@ -1497,7 +1509,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             </div>
           ) : (
             <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">
-              <p className="text-sm text-text-muted">No spray chart data available.</p>
+              <p className="text-sm text-text-muted">{m.players.noSpray}</p>
             </div>
           )}
         </div>

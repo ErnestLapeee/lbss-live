@@ -2,7 +2,9 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { GameReplay3D } from './game-replay-3d';
-import { halfLabel, type ReplayPlay } from './game-replay';
+import { type ReplayPlay } from './game-replay';
+import { fill, halfFull } from '@/lib/i18n/format';
+import { useI18n } from '@/lib/i18n/locale-context';
 import { findReplayRow, scrollReplayRowIntoList } from './game-replay-scroll';
 
 export interface ReplayCursor {
@@ -19,6 +21,7 @@ interface GameReplayPanelProps {
 }
 
 export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange, listRef }: GameReplayPanelProps) {
+  const { locale, messages: m } = useI18n();
   const [index, setIndex] = useState(0);
   const [beatIndex, setBeatIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -147,7 +150,7 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange,
   };
 
   if (plays.length === 0) {
-    return <p className="mb-4 text-sm text-text-muted">No plays to replay yet.</p>;
+    return <p className="mb-4 text-sm text-text-muted">{m.replay.empty}</p>;
   }
 
   return (
@@ -166,35 +169,35 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange,
         <button
           type="button"
           onClick={toggle}
-          aria-label={playing ? 'Pause replay' : 'Play replay'}
+          aria-label={playing ? m.replay.pauseAria : m.replay.playAria}
           className="min-h-8 rounded-full border border-border bg-surface px-3 py-1 text-sm font-semibold text-text hover:bg-surface-alt"
         >
-          {playing ? 'Pause' : 'Play'}
+          {playing ? m.replay.pause : m.replay.play}
         </button>
         <button
           type="button"
           onClick={() => go(-1)}
-          aria-label="Previous play"
+          aria-label={m.replay.previousAria}
           disabled={index === 0}
           className="min-h-8 rounded-full border border-border bg-surface px-3 py-1 text-sm text-text hover:bg-surface-alt disabled:cursor-not-allowed disabled:text-text-faint"
         >
-          Previous
+          {m.replay.previous}
         </button>
         <button
           type="button"
           onClick={() => go(1)}
-          aria-label="Next play"
+          aria-label={m.replay.nextAria}
           disabled={index >= plays.length - 1}
           className="min-h-8 rounded-full border border-border bg-surface px-3 py-1 text-sm text-text hover:bg-surface-alt disabled:cursor-not-allowed disabled:text-text-faint"
         >
-          Next
+          {m.replay.next}
         </button>
         <p className="min-w-0 flex-1 text-sm leading-snug text-text">
-          <span className="text-text-muted">Play {index + 1} of {plays.length}</span>
+          <span className="text-text-muted">{fill(m.replay.counter, { n: index + 1, total: plays.length })}</span>
           {play ? (
             <>
               <span className="text-text-faint"> · </span>
-              <span className="text-text-muted">{halfLabel(play.half, play.inning)}</span>
+              <span className="text-text-muted">{halfFull(locale, play.half, play.inning)}</span>
               <span className="text-text-faint"> · </span>
               <span className="font-medium">{play.title}</span>
             </>
@@ -202,9 +205,9 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange,
         </p>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-text-muted">
-        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> Hit</span>
-        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> Out</span>
-        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> Error</span>
+        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> {m.replay.hit}</span>
+        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> {m.replay.out}</span>
+        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> {m.replay.error}</span>
       </div>
     </div>
   );

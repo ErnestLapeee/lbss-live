@@ -16,6 +16,8 @@ import {
 import { buildRecordByTeamIdFromStandings } from '@/lib/standings-records';
 import { seasonOptionLabel } from '@/lib/season-label';
 import { usePollingWhenVisible } from '@/hooks/use-polling-when-visible';
+import { fill, halfCompact } from '@/lib/i18n/format';
+import { useI18n } from '@/lib/i18n/locale-context';
 
 
 interface Game {
@@ -88,6 +90,7 @@ export function ScheduleClient({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { messages: m } = useI18n();
   const [games, setGames] = useState<Game[]>(initialGames);
   const [selectedSeasonId, setSelectedSeasonId] = useState<number | null>(defaultSeasonId);
   const [recordByTeamId, setRecordByTeamId] = useState<Record<string, string>>(initialRecordByTeamId);
@@ -188,11 +191,11 @@ export function ScheduleClient({
 
   return (
     <div>
-      {!embedded && <PageHeader title="Schedule & Scores" />}
+      {!embedded && <PageHeader title={m.schedule.title} />}
       <div className="mx-auto max-w-3xl px-4 sm:px-6 py-6 space-y-8">
         {!embedded && seasons.length > 0 && (
           <div className="flex items-center gap-3 p-3 rounded-xl bg-surface-alt border border-border mb-4">
-            <label className="text-sm font-medium text-text-muted whitespace-nowrap">Season:</label>
+            <label className="text-sm font-medium text-text-muted whitespace-nowrap">{m.common.season}</label>
             <select
               value={selectedSeasonId ?? 'all'}
               onChange={(e) => {
@@ -206,10 +209,10 @@ export function ScheduleClient({
               }}
               className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50 min-w-[160px]"
             >
-              <option value="all">All seasons</option>
+              <option value="all">{m.common.allSeasons}</option>
               {seasons.map(s => (
                 <option key={s.id} value={s.id}>
-                  {seasonOptionLabel(s)}
+                  {seasonOptionLabel(s, m.seasonTags)}
                 </option>
               ))}
             </select>
@@ -217,8 +220,8 @@ export function ScheduleClient({
         )}
         {games.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border bg-surface-alt p-16 text-center">
-            <p className="text-text-muted text-lg font-medium">No games scheduled yet</p>
-            <p className="text-text-faint text-sm mt-2">Check back when the season begins.</p>
+            <p className="text-text-muted text-lg font-medium">{m.schedule.noGames}</p>
+            <p className="text-text-faint text-sm mt-2">{m.schedule.noGamesHint}</p>
           </div>
         ) : showGroupedBySeason && gamesBySeason && gamesBySeason.length > 0 ? (
           <>
@@ -233,7 +236,7 @@ export function ScheduleClient({
                   </h2>
                   {live.length > 0 && (
                     <>
-                      <SectionLabel color="live" pulse>Live Now</SectionLabel>
+                      <SectionLabel color="live" pulse>{m.schedule.liveNow}</SectionLabel>
                       <div className="space-y-4">
                         {live.map(g => <LiveCard key={g.id} game={g} showAgeGroup={showAgeGroup} />)}
                       </div>
@@ -241,7 +244,7 @@ export function ScheduleClient({
                   )}
                   {upcoming.length > 0 && (
                     <>
-                      <SectionLabel color="muted">Upcoming</SectionLabel>
+                      <SectionLabel color="muted">{m.schedule.upcoming}</SectionLabel>
                       <div className="space-y-2">
                         {upcoming.map(g => (
                           <UpcomingCard key={g.id} game={g} showAgeGroup={showAgeGroup} recordByTeamId={recordForGame(g, recordByTeamId)} />
@@ -251,7 +254,7 @@ export function ScheduleClient({
                   )}
                   {final.length > 0 && (
                     <>
-                      <SectionLabel color="faint">Final</SectionLabel>
+                      <SectionLabel color="faint">{m.schedule.final}</SectionLabel>
                       <div className="space-y-3">
                         {final.map(g => <FinalCard key={g.id} game={g} showAgeGroup={showAgeGroup} />)}
                       </div>
@@ -265,7 +268,7 @@ export function ScheduleClient({
           <>
             {liveGames.length > 0 && (
               <section>
-                <SectionLabel color="live" pulse>Live Now</SectionLabel>
+                <SectionLabel color="live" pulse>{m.schedule.liveNow}</SectionLabel>
                 <div className="space-y-4">
                   {liveGames.map(g => <LiveCard key={g.id} game={g} showAgeGroup={showAgeGroup} />)}
                 </div>
@@ -273,7 +276,7 @@ export function ScheduleClient({
             )}
             {upcomingGames.length > 0 && (
               <section>
-                <SectionLabel color="muted">Upcoming</SectionLabel>
+                <SectionLabel color="muted">{m.schedule.upcoming}</SectionLabel>
                 <div className="space-y-2">
                   {upcomingGames.map(g => (
                     <UpcomingCard key={g.id} game={g} showAgeGroup={showAgeGroup} recordByTeamId={recordForGame(g, recordByTeamId)} />
@@ -283,7 +286,7 @@ export function ScheduleClient({
             )}
             {finishedGames.length > 0 && (
               <section>
-                <SectionLabel color="faint">Final</SectionLabel>
+                <SectionLabel color="faint">{m.schedule.final}</SectionLabel>
                 <div className="space-y-3">
                   {finishedGames.map(g => <FinalCard key={g.id} game={g} showAgeGroup={showAgeGroup} />)}
                 </div>
@@ -319,6 +322,7 @@ function SectionLabel({ children, color, pulse }: { children: React.ReactNode; c
    3 zones: State Bar → Confrontation → Context
    ═══════════════════════════════════════════ */
 function LiveCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: boolean }) {
+  const { locale, messages: m } = useI18n();
   const inn = game.currentInning ?? 1;
   const half = game.currentHalf ?? 'top';
   const outs = game.currentOuts ?? 0;
@@ -326,7 +330,7 @@ function LiveCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: b
   const homeScore = game.homeScore ?? 0;
   const awayLeading = awayScore > homeScore;
   const homeLeading = homeScore > awayScore;
-  const halfLabel = half === 'top' ? 'TOP' : 'BOT';
+  const inningLabel = halfCompact(locale, half, inn);
   const bases = game.bases ?? { first: false, second: false, third: false };
   const batter = game.currentBatter;
 
@@ -347,7 +351,7 @@ function LiveCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: b
               <span className="relative rounded-full h-2 w-2 bg-live" />
             </span>
             <span className="text-[11px] font-heading font-black uppercase tracking-[0.12em] text-text">
-              {halfLabel} {inn}
+              {inningLabel}
             </span>
             {showAgeGroup && game.leagueName ? (
               <span className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">{game.leagueName}</span>
@@ -356,7 +360,7 @@ function LiveCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: b
 
           {/* Center: outs */}
           <div className="flex items-center gap-1.5">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-text-faint mr-1">Out</span>
+            <span className="text-[9px] font-bold uppercase tracking-wider text-text-faint mr-1">{m.schedule.out}</span>
             {[0, 1, 2].map(i => (
               <div key={i} className={`w-2.5 h-2.5 rounded-full transition-all duration-300 ${
                 i < outs ? 'bg-red-500 scale-100' : 'bg-border scale-90'
@@ -388,20 +392,20 @@ function LiveCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: b
             <div className="flex items-center gap-3 flex-1 min-w-0">
               <TeamMark
                 variant="live"
-                name={game.awayTeamName || 'Away'}
+                name={game.awayTeamName || m.schedule.away}
                 shortName={game.awayTeamShort}
                 logoUrl={game.awayTeamLogoUrl}
                 emphasized={awayLeading}
               />
               <div className="min-w-0">
                 <div className={`text-sm font-bold truncate leading-tight ${awayLeading ? 'text-text' : 'text-text-muted'}`}>
-                  {game.awayTeamName || 'Away'}
+                  {game.awayTeamName || m.schedule.away}
                 </div>
                 {half === 'top' && (
                   <span className="inline-flex items-center gap-1 mt-0.5">
                     <span className="w-1 h-1 rounded-full bg-live" />
                     <span className="text-[8px] font-bold uppercase tracking-[0.15em] text-live">
-                      {batter ? `#${batter.battingOrder} ${batter.name} up to bat` : 'At Bat'}
+                      {batter ? fill(m.schedule.upToBat, { order: batter.battingOrder, name: batter.name }) : m.schedule.atBat}
                     </span>
                   </span>
                 )}
@@ -422,20 +426,20 @@ function LiveCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: b
             <div className="flex items-center gap-3 flex-1 min-w-0">
               <TeamMark
                 variant="live"
-                name={game.homeTeamName || 'Home'}
+                name={game.homeTeamName || m.schedule.home}
                 shortName={game.homeTeamShort}
                 logoUrl={game.homeTeamLogoUrl}
                 emphasized={homeLeading}
               />
               <div className="min-w-0">
                 <div className={`text-sm font-bold truncate leading-tight ${homeLeading ? 'text-text' : 'text-text-muted'}`}>
-                  {game.homeTeamName || 'Home'}
+                  {game.homeTeamName || m.schedule.home}
                 </div>
                 {half === 'bot' && (
                   <span className="inline-flex items-center gap-1 mt-0.5">
                     <span className="w-1 h-1 rounded-full bg-live" />
                     <span className="text-[8px] font-bold uppercase tracking-[0.15em] text-live">
-                      {batter ? `#${batter.battingOrder} ${batter.name} up to bat` : 'At Bat'}
+                      {batter ? fill(m.schedule.upToBat, { order: batter.battingOrder, name: batter.name }) : m.schedule.atBat}
                     </span>
                   </span>
                 )}
@@ -458,7 +462,7 @@ function LiveCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: b
             {game.venue || 'Latvijas Beisbola liga'}
           </span>
           <span className="flex items-center gap-1.5 text-[10px] font-medium text-text-faint group-hover:text-text-muted transition-colors">
-            Follow live
+            {m.schedule.followLive}
             <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M9 5l7 7-7 7" /></svg>
           </span>
         </div>
@@ -471,6 +475,7 @@ function LiveCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: b
    FINAL CARD — archival, calm, grayscale
    ═══════════════════════════════════════════ */
 function FinalCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: boolean }) {
+  const { messages: m } = useI18n();
   const awayWon = (game.awayScore ?? 0) > (game.homeScore ?? 0);
   const homeWon = (game.homeScore ?? 0) > (game.awayScore ?? 0);
   const awayLS = game.awayLineScore ?? [];
@@ -491,7 +496,7 @@ function FinalCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: 
               {showAgeGroup && game.leagueName ? (
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">{game.leagueName}</span>
               ) : null}
-              <span className="text-[9px] font-bold uppercase tracking-widest text-text-faint/60">Final</span>
+              <span className="text-[9px] font-bold uppercase tracking-widest text-text-faint/60">{m.schedule.final}</span>
             </span>
           </div>
 
@@ -657,7 +662,8 @@ function UpcomingTeamRow({
   logoUrl?: string | null;
   record?: string;
 }) {
-  const label = name || 'TBD';
+  const { messages: m } = useI18n();
+  const label = name || m.common.tbd;
   return (
     <div className="flex items-center gap-1.5 min-w-0 py-px">
       <TeamMark variant="tableSm" name={label} shortName={short} logoUrl={logoUrl} />
@@ -674,20 +680,22 @@ function UpcomingTeamRow({
 function FinalTeamRow({ name, short, logoUrl, score, won }: {
   name: string | null; short: string | null; logoUrl?: string | null; score: number; won: boolean;
 }) {
+  const { messages: m } = useI18n();
+  const label = name || m.common.tbd;
   return (
     <div className="flex items-center justify-between">
       <div className="flex items-center gap-2 min-w-0">
         <TeamMark
           variant="final"
-          name={name || 'TBD'}
+          name={label}
           shortName={short}
           logoUrl={logoUrl}
           won={won}
         />
         <span className={`text-sm font-semibold truncate ${won ? 'text-text' : 'text-text-muted'}`}>
-          {name || 'TBD'}
+          {label}
         </span>
-        {won && <span className="text-[8px] font-bold text-text-faint uppercase tracking-wider">W</span>}
+        {won && <span className="text-[8px] font-bold text-text-faint uppercase tracking-wider">{m.schedule.winMark}</span>}
       </div>
       <span className={`font-heading text-xl font-black tabular-nums ${won ? 'text-text' : 'text-text-faint'}`}>
         {score}

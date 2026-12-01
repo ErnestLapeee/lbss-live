@@ -2,22 +2,8 @@
 
 import Link from 'next/link';
 import { useState, useRef, useEffect } from 'react';
-
-const LEAGUE_LINKS = [
-  { href: '/schedule', label: 'Schedule' },
-  { href: '/standings', label: 'Standings' },
-  { href: '/stats', label: 'Statistics' },
-];
-
-const JUNIORIEM_LINKS = [
-  { href: '/junioriem/schedule', label: 'Schedule' },
-  { href: '/junioriem/standings', label: 'Standings' },
-  { href: '/junioriem/statistika', label: 'Statistics' },
-];
-
-const mainNavItems = [
-  { label: 'Teams', href: '/teams' },
-];
+import { LanguageSwitch } from '@/components/layout/language-switch';
+import { useI18n } from '@/lib/i18n/locale-context';
 
 function NavDropdown({
   label,
@@ -69,6 +55,20 @@ function NavDropdown({
 }
 
 export function SiteHeader() {
+  const { messages: m } = useI18n();
+  const leagueLinks = [
+    { href: '/schedule', label: m.nav.schedule },
+    { href: '/standings', label: m.nav.standings },
+    { href: '/stats', label: m.nav.statistics },
+  ];
+  const junioriemLinks = [
+    { href: '/junioriem/schedule', label: m.nav.schedule },
+    { href: '/junioriem/standings', label: m.nav.standings },
+    { href: '/junioriem/statistika', label: m.nav.statistics },
+  ];
+  const mainNavItems = [
+    { label: m.nav.teams, href: '/teams' },
+  ];
   const [openMenu, setOpenMenu] = useState<'league' | 'junioriem' | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -99,16 +99,17 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-50 bg-[#2f2f2f] text-white border-b border-black/30">
       <div className="mx-auto max-w-none px-4 sm:px-6 lg:px-10">
-        <div className="flex h-12 items-center justify-between">
+        <div className="flex h-12 items-center gap-2">
           <Link href="/" className="flex items-center gap-2">
             <img src="/lbss-logo.png" alt="LBSS" className="h-8 w-8 object-contain" />
             <span className="text-sm font-semibold text-white">LBSS</span>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-1 mr-14" data-nav-menu>
+          <div className="ml-auto flex items-center">
+          <nav className="hidden md:flex items-center gap-1" data-nav-menu>
             <NavDropdown
-              label="League"
-              items={LEAGUE_LINKS}
+              label={m.nav.league}
+              items={leagueLinks}
               open={openMenu === 'league'}
               onOpen={() => open('league')}
               onClose={close}
@@ -119,8 +120,8 @@ export function SiteHeader() {
               </Link>
             ))}
             <NavDropdown
-              label="Junioriem"
-              items={JUNIORIEM_LINKS}
+              label={m.nav.junioriem}
+              items={junioriemLinks}
               open={openMenu === 'junioriem'}
               prefetch={false}
               onOpen={() => open('junioriem')}
@@ -131,24 +132,26 @@ export function SiteHeader() {
           <button
             className="md:hidden p-2 text-white/85 hover:text-white"
             onClick={() => setMobileOpen(!mobileOpen)}
-            aria-label="Menu"
+            aria-label={m.nav.menu}
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               {mobileOpen ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /> : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />}
             </svg>
           </button>
+          <LanguageSwitch />
+          </div>
         </div>
       </div>
 
       {mobileOpen && (
         <div className="md:hidden border-t border-black/30 bg-[#2f2f2f]">
           <div className="px-4 py-2 space-y-0">
-            <div className="text-[11px] font-semibold text-white/55 uppercase pt-2 pb-1">League</div>
-            {LEAGUE_LINKS.map((item) => (
+            <div className="text-[11px] font-semibold text-white/55 uppercase pt-2 pb-1">{m.nav.league}</div>
+            {leagueLinks.map((item) => (
               <Link key={item.href} href={item.href} className="block py-1.5 text-sm text-white/85" onClick={() => setMobileOpen(false)}>{item.label}</Link>
             ))}
-            <div className="text-[11px] font-semibold text-white/55 uppercase pt-3 pb-1">Junioriem</div>
-            {JUNIORIEM_LINKS.map((item) => (
+            <div className="text-[11px] font-semibold text-white/55 uppercase pt-3 pb-1">{m.nav.junioriem}</div>
+            {junioriemLinks.map((item) => (
               <Link key={item.href} href={item.href} prefetch={false} className="block py-1.5 text-sm text-white/85" onClick={() => setMobileOpen(false)}>{item.label}</Link>
             ))}
             <div className="border-t border-white/10 my-2" />

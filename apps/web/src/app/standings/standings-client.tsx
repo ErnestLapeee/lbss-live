@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { PlayoffBracket } from '@/components/playoffs/playoff-bracket';
 import { TeamMark } from '@/components/ui/team-mark';
 import { defaultPublicSeason, seasonOptionLabel } from '@/lib/season-label';
+import { useI18n } from '@/lib/i18n/locale-context';
 
 type Season = {
   id: number;
@@ -90,10 +91,6 @@ function proxy(path: string) {
   return path.startsWith('/api/') ? path.replace(/^\/api\//, '/api/proxy/') : `/api/proxy${path}`;
 }
 
-function seasonSelectLabel(s: Season): string {
-  return seasonOptionLabel(s);
-}
-
 export function StandingsClient({
   initialSeasons = [],
   initialSeasonId = null,
@@ -103,6 +100,7 @@ export function StandingsClient({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { messages: m } = useI18n();
   const [seasons, setSeasons] = useState<Season[]>(initialSeasons);
   const [selectedSeasonId, setSelectedSeasonId] = useState<number | null>(initialSeasonId);
   const [standings, setStandings] = useState<LeagueStandings[]>(initialStandings);
@@ -245,7 +243,7 @@ export function StandingsClient({
       .catch((err: unknown) => {
         if (!cancelled) {
           setPlayoffs(null);
-          setPlayoffsFetchError(err instanceof Error ? err.message : 'Could not load playoffs');
+          setPlayoffsFetchError(err instanceof Error ? err.message : m.standings.loadError);
           const params = new URLSearchParams(searchParams?.toString() ?? '');
           params.delete('view');
           const qs = params.toString();
@@ -299,8 +297,8 @@ export function StandingsClient({
   }, [selectedSeasonId, seasons, pathname, router, searchParams]);
 
   const pageTitle = isPlayoffSeason
-    ? (currentSeason?.name?.trim() || 'Playoffs')
-    : 'Standings';
+    ? (currentSeason?.name?.trim() || m.standings.postseason)
+    : m.standings.title;
 
   return (
     <div>
@@ -309,21 +307,21 @@ export function StandingsClient({
         {!embedded && <div
           className={`mb-6 flex flex-wrap items-center gap-4 ${isPlayoffSeason ? 'rounded-xl border border-border bg-surface-alt p-4' : ''}`}
         >
-          <span className="text-sm font-medium text-text-muted">Season:</span>
+          <span className="text-sm font-medium text-text-muted">{m.common.season}</span>
           {loading ? (
-            <span className="text-text-faint text-sm">Loading seasons…</span>
+            <span className="text-text-faint text-sm">{m.standings.loadingSeasons}</span>
           ) : seasons.length === 0 ? (
-            <span className="text-text-faint text-sm">No seasons found</span>
+            <span className="text-text-faint text-sm">{m.standings.noSeasons}</span>
           ) : (
             <select
               value={selectedSeasonId ?? ''}
               onChange={(e) => handleSeasonChange(e.target.value)}
               className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50"
-              aria-label="Select season"
+              aria-label={m.standings.selectSeason}
             >
               {seasons.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {seasonSelectLabel(s)}
+                  {seasonOptionLabel(s, m.seasonTags)}
                 </option>
               ))}
             </select>
@@ -339,11 +337,11 @@ export function StandingsClient({
             )}
             {loadingPlayoffs ? (
               <div className="rounded-xl border border-border bg-surface-alt p-12 text-center">
-                <p className="text-text-muted">Loading bracket…</p>
+                <p className="text-text-muted">{m.standings.loadingBracket}</p>
               </div>
             ) : !hasPlayoffBracketData ? (
               <div className="rounded-xl border border-dashed border-border bg-surface-alt p-12 text-center">
-                <p className="text-lg font-medium text-text-muted">No playoffs configured for this season</p>
+                <p className="text-lg font-medium text-text-muted">{m.standings.noPlayoffs}</p>
               </div>
             ) : (
               <>
@@ -355,7 +353,7 @@ export function StandingsClient({
                       typeof s.gamesBehind === 'number' && Number.isFinite(s.gamesBehind)
                         ? s.gamesBehind.toFixed(1)
                         : '—';
-                    return `${s.wins}-${s.losses} • GB ${gb}`;
+                    return `${s.wins}-${s.losses} • ${m.standings.gb} ${gb}`;
                   };
                   return (
                     <section key={lg.leagueId} className="mx-auto w-full max-w-5xl space-y-3">
@@ -367,7 +365,7 @@ export function StandingsClient({
                       <div>
                         {leagueCount > 1 ? (
                           <p className="mb-4 text-[11px] leading-relaxed text-text-faint">
-                            Seeding matches each league&apos;s regular-season standings.
+                            {m.standings.seeding}
                           </p>
                         ) : null}
                         <PlayoffBracket rounds={lg.bracket?.rounds ?? []} recordText={recordFromSeeds} />
@@ -380,12 +378,12 @@ export function StandingsClient({
           </div>
         ) : loadingStandings ? (
           <div className="rounded-xl border border-border bg-surface-alt p-12 text-center">
-            <p className="text-text-muted">Loading standings…</p>
+            <p className="text-text-muted">{m.standings.loading}</p>
           </div>
         ) : !hasStandings && !(embedded && standings.length > 0) ? (
           <div className="rounded-xl border border-dashed border-border bg-surface-alt p-12 text-center">
             <p className="text-lg font-medium text-text-muted">
-              {embedded ? 'No standings yet' : 'No standings data for this season yet'}
+              {embedded ? m.standings.empty : m.standings.emptySeason}
             </p>
           </div>
         ) : (
@@ -394,7 +392,7 @@ export function StandingsClient({
               <div key={league.leagueId}>
                 <h2 className="mb-3 text-lg font-bold">{league.leagueName}</h2>
                 {league.rows.length === 0 ? (
-                  <p className="text-sm text-text-muted">No standings yet.</p>
+                  <p className="text-sm text-text-muted">{m.standings.emptyShort}</p>
                 ) : (
                 <>
                 <div className="overflow-x-auto overscroll-x-contain rounded-xl border border-border bg-surface">
@@ -405,28 +403,28 @@ export function StandingsClient({
                           #
                         </th>
                         <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          Team
+                          {m.standings.colTeam}
                         </th>
-                        <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          W
+                        <th title={m.standings.tipW} className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
+                          {m.standings.colW}
                         </th>
-                        <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          L
+                        <th title={m.standings.tipL} className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
+                          {m.standings.colL}
                         </th>
-                        <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          GP
+                        <th title={m.standings.tipGp} className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
+                          {m.standings.colGp}
                         </th>
-                        <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          PCT
+                        <th title={m.standings.tipPct} className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
+                          {m.standings.colPct}
                         </th>
-                        <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          GB
+                        <th title={m.standings.tipGb} className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
+                          {m.standings.colGb}
                         </th>
-                        <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          RS
+                        <th title={m.standings.tipRs} className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
+                          {m.standings.colRs}
                         </th>
-                        <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                          RA
+                        <th title={m.standings.tipRa} className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-text-faint">
+                          {m.standings.colRa}
                         </th>
                       </tr>
                     </thead>
@@ -485,7 +483,7 @@ export function StandingsClient({
                     const r = rowByTeam.get(String(teamName || '').trim());
                     if (!r) return '';
                     const gb = r.gamesBehind === '0' || r.gamesBehind === '0.0' ? '—' : (r.gamesBehind ?? '—');
-                    return `${r.wins}-${r.losses} • GB ${gb}`;
+                    return `${r.wins}-${r.losses} • ${m.standings.gb} ${gb}`;
                   };
 
                   return (
@@ -493,9 +491,9 @@ export function StandingsClient({
                       <div className="px-4 py-3 border-b border-border bg-surface-alt">
                         <div className="flex items-center justify-between gap-3">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-text-faint">
-                            Playoff picture
+                            {m.standings.playoffPicture}
                           </div>
-                          <div className="text-[11px] text-text-faint truncate">Configured bracket</div>
+                          <div className="text-[11px] text-text-faint truncate">{m.standings.configuredBracket}</div>
                         </div>
                       </div>
                       <div className="p-4 md:p-5">

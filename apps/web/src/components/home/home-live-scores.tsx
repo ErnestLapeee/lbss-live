@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { TeamMark } from '@/components/ui/team-mark';
 import { usePollingWhenVisible } from '@/hooks/use-polling-when-visible';
+import { useI18n } from '@/lib/i18n/locale-context';
 
 type LiveGame = {
   id: number;
@@ -24,6 +25,7 @@ export function HomeLiveScores({
   initialGames: LiveGame[];
   seasonId: number | null;
 }) {
+  const { messages: m } = useI18n();
   const [games, setGames] = useState(initialGames);
 
   useEffect(() => {
@@ -55,10 +57,10 @@ export function HomeLiveScores({
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3">
         <div className="flex items-center gap-2 mb-2">
           <span className="text-[10px] font-bold uppercase tracking-wider text-[#0a7d0a] live-badge">
-            Live now
+            {m.home.liveNow}
           </span>
           <Link href="/schedule" className="text-[11px] font-semibold text-accent hover:underline ml-auto">
-            Full schedule →
+            {m.home.fullScheduleLink} →
           </Link>
         </div>
         <div className="flex gap-2 overflow-x-auto scoreboard-scroll pb-1">
@@ -73,11 +75,11 @@ export function HomeLiveScores({
                   <div className="flex items-center gap-1 min-w-0">
                     <TeamMark
                       variant="tableSm"
-                      name={g.awayTeamName || 'TBD'}
+                      name={g.awayTeamName || m.common.tbd}
                       shortName={g.awayTeamShort}
                       logoUrl={g.awayTeamLogoUrl}
                     />
-                    <span className="text-[11px] font-semibold truncate">{g.awayTeamName || 'TBD'}</span>
+                    <span className="text-[11px] font-semibold truncate">{g.awayTeamName || m.common.tbd}</span>
                   </div>
                   <span className="text-sm font-bold tabular-nums">{g.awayScore ?? 0}</span>
                 </div>
@@ -85,11 +87,11 @@ export function HomeLiveScores({
                   <div className="flex items-center gap-1 min-w-0">
                     <TeamMark
                       variant="tableSm"
-                      name={g.homeTeamName || 'TBD'}
+                      name={g.homeTeamName || m.common.tbd}
                       shortName={g.homeTeamShort}
                       logoUrl={g.homeTeamLogoUrl}
                     />
-                    <span className="text-[11px] font-semibold truncate">{g.homeTeamName || 'TBD'}</span>
+                    <span className="text-[11px] font-semibold truncate">{g.homeTeamName || m.common.tbd}</span>
                   </div>
                   <span className="text-sm font-bold tabular-nums">{g.homeScore ?? 0}</span>
                 </div>

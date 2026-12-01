@@ -5,11 +5,15 @@ import { PageHeader } from '@/components/ui/page-header';
 import { StatsClient } from './stats-client';
 import { defaultPublicSeason } from '@/lib/season-label';
 import { fetchPublicSeasons, fetchStatsBundle, isYouthSeason } from './load-stats-page';
+import { getI18n } from '@/lib/i18n/server';
 
-export const metadata: Metadata = {
-  title: 'Statistics - LBSS',
-  description: 'Batting and pitching statistics for the Latvijas Beisbola Liga',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { messages } = await getI18n();
+  return {
+    title: messages.stats.title,
+    description: messages.stats.description,
+  };
+}
 
 export const revalidate = 60;
 
@@ -37,10 +41,11 @@ export default async function StatsPage({ searchParams }: Props) {
   } else seasonId = activeSeason?.id ?? null;
 
   const bundle = await fetchStatsBundle(seasonId);
+  const { messages } = await getI18n();
 
   return (
     <div>
-      <PageHeader title="Statistics" />
+      <PageHeader title={messages.stats.title} />
       <Suspense fallback={null}>
         <StatsClient
           audience="lbl"

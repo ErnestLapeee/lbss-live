@@ -1,5 +1,8 @@
+'use client';
+
 import Link from 'next/link';
 import { playerProfilePath } from '@/lib/player-profile-nav';
+import { useI18n } from '@/lib/i18n/locale-context';
 
 interface RosterPlayer {
   playerId: number;
@@ -19,6 +22,7 @@ const POS_LABELS: Record<number, string> = {
 };
 
 export function RosterTable({ roster, returnTo }: { roster: RosterPlayer[]; returnTo?: string }) {
+  const { messages: m } = useI18n();
   const formatPos = (position: RosterPlayer['position']) => {
     if (position == null || position === '') return '—';
     if (typeof position === 'number') return POS_LABELS[position] || String(position);
@@ -35,10 +39,10 @@ export function RosterTable({ roster, returnTo }: { roster: RosterPlayer[]; retu
         <thead>
           <tr className="border-b border-border bg-surface-alt">
             <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint w-12">#</th>
-            <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">Player</th>
-            <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">Pos</th>
-            <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">B/T</th>
-            <th className="px-4 py-3 text-center text-[11px] font-bold uppercase tracking-wider text-text-faint w-16">License</th>
+            <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">{m.roster.player}</th>
+            <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">{m.roster.pos}</th>
+            <th title={m.roster.batsThrowsTitle} className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">{m.roster.batsThrows}</th>
+            <th className="px-4 py-3 text-center text-[11px] font-bold uppercase tracking-wider text-text-faint w-16">{m.roster.license}</th>
           </tr>
         </thead>
         <tbody>
@@ -59,7 +63,7 @@ export function RosterTable({ roster, returnTo }: { roster: RosterPlayer[]; retu
                 <td className="px-4 py-3 text-text-muted font-mono text-xs">{[p.bats, p.throws].filter(Boolean).join('/') || '—'}</td>
                 <td className="px-4 py-3 text-center">
                   <span className={`inline-block w-2 h-2 rounded-full ${p.licensePaid === 'paid' ? 'bg-green-500' : 'bg-red-500'}`}
-                    title={p.licensePaid === 'paid' ? 'License paid' : 'License unpaid'} />
+                    title={p.licensePaid === 'paid' ? m.roster.paid : m.roster.unpaid} />
                 </td>
               </tr>
             );

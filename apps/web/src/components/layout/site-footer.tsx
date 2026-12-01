@@ -1,6 +1,10 @@
+'use client';
+
 import Link from 'next/link';
+import { useI18n } from '@/lib/i18n/locale-context';
 
 export function SiteFooter() {
+  const { messages: m } = useI18n();
   return (
     <footer className="bg-primary text-white/70">
       {/* Accent stripe */}
@@ -18,38 +22,38 @@ export function SiteFooter() {
               </div>
             </div>
             <p className="text-xs text-white/40 leading-relaxed">
-              Latvijas Beisbola Softbola Savieniba — the official governing body for baseball and softball in Latvia.
+              {m.footer.blurb}
             </p>
           </div>
 
           {/* League */}
           <div>
-            <h3 className="text-[11px] font-bold uppercase tracking-[0.12em] text-white/30 mb-3">League</h3>
+            <h3 className="text-[11px] font-bold uppercase tracking-[0.12em] text-white/30 mb-3">{m.footer.league}</h3>
             <ul className="space-y-2">
-              <li><Link href="/schedule" className="text-sm hover:text-white transition-colors">Schedule</Link></li>
-              <li><Link href="/standings" className="text-sm hover:text-white transition-colors">Standings</Link></li>
-              <li><Link href="/teams" className="text-sm hover:text-white transition-colors">Teams</Link></li>
-              <li><Link href="/leaderboards" className="text-sm hover:text-white transition-colors">Statistics</Link></li>
+              <li><Link href="/schedule" className="text-sm hover:text-white transition-colors">{m.footer.schedule}</Link></li>
+              <li><Link href="/standings" className="text-sm hover:text-white transition-colors">{m.footer.standings}</Link></li>
+              <li><Link href="/teams" className="text-sm hover:text-white transition-colors">{m.footer.teams}</Link></li>
+              <li><Link href="/leaderboards" className="text-sm hover:text-white transition-colors">{m.footer.statistics}</Link></li>
             </ul>
           </div>
 
           {/* Federation */}
           <div>
-            <h3 className="text-[11px] font-bold uppercase tracking-[0.12em] text-white/30 mb-3">Federation</h3>
+            <h3 className="text-[11px] font-bold uppercase tracking-[0.12em] text-white/30 mb-3">{m.footer.federation}</h3>
             <ul className="space-y-2">
-              <li><Link href="/junioriem" prefetch={false} className="text-sm hover:text-white transition-colors">Statistika Junioriem</Link></li>
-              <li><Link href="/about" className="text-sm hover:text-white transition-colors">About LBSS</Link></li>
-              <li><Link href="/news" className="text-sm hover:text-white transition-colors">News</Link></li>
-              <li><Link href="/stats" className="text-sm hover:text-white transition-colors">Statistics</Link></li>
-              <li><Link href="/contact" className="text-sm hover:text-white transition-colors">Contact</Link></li>
+              <li><Link href="/junioriem" prefetch={false} className="text-sm hover:text-white transition-colors">{m.footer.junioriem}</Link></li>
+              <li><Link href="/about" className="text-sm hover:text-white transition-colors">{m.footer.about}</Link></li>
+              <li><Link href="/news" className="text-sm hover:text-white transition-colors">{m.footer.news}</Link></li>
+              <li><Link href="/stats" className="text-sm hover:text-white transition-colors">{m.footer.statistics}</Link></li>
+              <li><Link href="/contact" className="text-sm hover:text-white transition-colors">{m.footer.contact}</Link></li>
             </ul>
           </div>
 
           {/* Contact */}
           <div>
-            <h3 className="text-[11px] font-bold uppercase tracking-[0.12em] text-white/30 mb-3">Contact</h3>
+            <h3 className="text-[11px] font-bold uppercase tracking-[0.12em] text-white/30 mb-3">{m.footer.contact}</h3>
             <ul className="space-y-2 text-sm text-white/50">
-              <li>Riga, Latvia</li>
+              <li>{m.footer.city}</li>
               <li>info@lbss.lv</li>
             </ul>
           </div>
@@ -57,7 +61,7 @@ export function SiteFooter() {
 
         <div className="mt-10 pt-6 border-t border-white/[0.06] text-center">
           <p className="text-[11px] text-white/30">
-            &copy; {new Date().getFullYear()} Latvijas Beisbola Softbola Savieniba. All rights reserved.
+            &copy; {new Date().getFullYear()} {m.footer.org}. {m.footer.rights}
           </p>
         </div>
       </div>

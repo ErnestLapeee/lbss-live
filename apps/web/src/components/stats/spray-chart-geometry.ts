@@ -1,3 +1,6 @@
+import { fill } from '@/lib/i18n/format';
+import { messages } from '@/lib/i18n/messages';
+
 export interface SprayChartHit {
   hitLocationX: number;
   hitLocationY: number;
@@ -241,7 +244,8 @@ export function sprayHitFromRecord(row: Record<string, unknown>): SprayChartHit 
   };
 }
 
-export function sprayHitDetail(hit: SprayChartHit): { title: string; lines: string[] } {
+export function sprayHitDetail(hit: SprayChartHit, locale: 'en' | 'lv' = 'en'): { title: string; lines: string[] } {
+  if (locale === 'lv') return sprayHitDetailLv(hit);
   const namedPlay = EVENT_TITLE[hit.eventType];
   const typeWord = hit.hitType === 'fly_ball'
     ? 'fly ball'
@@ -296,6 +300,79 @@ export function ballLabel(hit: Pick<SprayChartHit, 'eventType' | 'hitType'>): st
           ? 'ground ball'
           : 'no batted-ball type';
   return `${resultWord}, ${typeWord}`;
+}
+
+const SPRAY_EVENT_KEYS = {
+  single: 'single',
+  bunt_single: 'buntSingle',
+  double: 'double',
+  ground_rule_double: 'groundRuleDouble',
+  triple: 'triple',
+  home_run: 'homeRun',
+  inside_park_hr: 'insidePark',
+  ground_out: 'groundOut',
+  fly_out: 'flyOut',
+  line_out: 'lineOut',
+  pop_out: 'popOut',
+  bunt_out: 'buntOut',
+  foul_out: 'foulOut',
+  sacrifice_fly: 'sacrificeFly',
+  sacrifice_bunt: 'sacrificeBunt',
+  infield_fly: 'infieldFly',
+  fielders_choice: 'fieldersChoice',
+  error: 'error',
+  sac_bunt_error: 'sacBuntError',
+  sac_fly_error: 'sacFlyError',
+} as const;
+
+function sprayHitDetailLv(hit: SprayChartHit): { title: string; lines: string[] } {
+  const copy = messages.lv.spray;
+  const eventKey = SPRAY_EVENT_KEYS[hit.eventType as keyof typeof SPRAY_EVENT_KEYS];
+  const namedPlay = eventKey ? copy[eventKey] : null;
+  const typeWord = hit.hitType === 'fly_ball'
+    ? copy.flyBall
+    : hit.hitType === 'pop_up'
+      ? copy.popUp
+      : hit.hitType === 'line_drive'
+        ? copy.lineDrive
+        : hit.hitType === 'grounder'
+          ? copy.groundBall
+          : null;
+  const hardness = hit.hitHardness === 'hard'
+    ? copy.hard
+    : hit.hitHardness === 'soft'
+      ? copy.soft
+      : hit.hitHardness === 'medium'
+        ? copy.medium
+        : null;
+  const fallback = [
+    sprayResult(hit.eventType) === 'hit' ? copy.hit : sprayResult(hit.eventType) === 'error' ? copy.error : copy.out,
+    typeWord ?? copy.noType,
+  ].join(', ');
+  const title = namedPlay
+    ? [namedPlay, typeWord, hardness].filter(Boolean).join(', ')
+    : [fallback, hardness].filter(Boolean).join(', ');
+  const lines: string[] = [];
+  if (hit.awayTeam && hit.homeTeam) lines.push(fill(copy.at, { away: hit.awayTeam, home: hit.homeTeam }));
+  if (hit.playedOn) {
+    const date = new Date(hit.playedOn);
+    if (!Number.isNaN(date.getTime())) {
+      lines.push(new Intl.DateTimeFormat('lv-LV', {
+        timeZone: 'Europe/Riga',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }).format(date));
+    }
+  }
+  if (hit.inning != null) {
+    lines.push(hit.half === 'bot' || hit.half === 'bottom'
+      ? `${hit.inning}. ininga apakša`
+      : `${hit.inning}. ininga augša`);
+  }
+  if (hit.balls != null && hit.strikes != null) lines.push(fill(copy.count, { balls: hit.balls, strikes: hit.strikes }));
+  if (hit.pitcherName) lines.push(fill(copy.pitcher, { name: hit.pitcherName }));
+  return { title, lines };
 }
 
 /** Peak height of a trajectory, used to keep fly / line / ground visually distinct. */

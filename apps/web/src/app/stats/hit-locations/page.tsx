@@ -2,11 +2,15 @@ import type { Metadata } from 'next';
 import { PageHeader } from '@/components/ui/page-header';
 import { apiFetch } from '@/lib/api';
 import { HitLocationsClient } from './hit-locations-client';
+import { getI18n } from '@/lib/i18n/server';
 
-export const metadata: Metadata = {
-  title: 'Team Hit Locations - LBSS',
-  description: 'Hit location spray chart by team and season',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { messages } = await getI18n();
+  return {
+    title: messages.hits.title,
+    description: messages.hits.description,
+  };
+}
 
 export default async function TeamHitLocationsPage() {
   let seasons: { id: number; name: string; year: number }[] = [];
@@ -20,9 +24,11 @@ export default async function TeamHitLocationsPage() {
     teams = Array.isArray(t) ? (t as { id: number; name: string; shortName: string | null }[]) : [];
   } catch {}
 
+  const { messages } = await getI18n();
+
   return (
     <div>
-      <PageHeader title="Team Hit Locations" />
+      <PageHeader title={messages.hits.title} />
       <div className="mx-auto max-w-none px-4 sm:px-6 lg:px-10 py-6">
         <HitLocationsClient seasons={seasons} teams={teams} />
       </div>
