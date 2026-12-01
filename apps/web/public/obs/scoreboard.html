@@ -29,7 +29,9 @@
     }
     .board.on {
       display: grid;
-      grid-template-columns: 76px minmax(0, 1fr) 96px;
+      width: max-content;
+      max-width: 668px;
+      grid-template-columns: 76px max-content 90px;
       grid-template-rows: 1fr 1fr;
     }
     .board.on::before {
@@ -91,13 +93,13 @@
       grid-row: 1 / span 2;
       min-width: 0;
       display: grid;
-      grid-template-columns: max-content max-content minmax(0, 1fr);
+      grid-template-columns: max-content max-content;
       grid-template-rows: 1fr 1fr;
       column-gap: 10px;
       justify-content: start;
       align-content: stretch;
       position: relative;
-      padding: 0 4px 0 10px;
+      padding: 0 14px 0 10px;
       box-sizing: border-box;
       overflow: hidden;
     }
@@ -161,43 +163,45 @@
       position: relative;
       grid-column: 3;
       grid-row: 1 / span 2;
+      width: 90px;
       min-width: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
+      justify-content: flex-start;
       gap: 0;
-      padding: 10px 4px 1px 0;
+      padding: 24px 0 5px;
       box-sizing: border-box;
     }
     .inning {
       position: absolute;
-      top: 3px;
-      right: 7px;
+      top: 2px;
+      right: 5px;
       display: flex;
       align-items: center;
-      gap: 2px;
-      font-size: 12px;
+      gap: 4px;
+      font-size: 20px;
       font-weight: 700;
       line-height: 1;
     }
     .arrow {
       width: 0;
       height: 0;
-      border-left: 3px solid transparent;
-      border-right: 3px solid transparent;
+      border-left: 7px solid transparent;
+      border-right: 7px solid transparent;
     }
-    .arrow.up { border-bottom: 5px solid #fff; }
-    .arrow.down { border-top: 5px solid #fff; }
+    .arrow.up { border-bottom: 10px solid #fff; }
+    .arrow.down { border-top: 10px solid #fff; }
     .arrow.off { display: none; }
     .inning-num.final {
-      font-size: 10px;
-      letter-spacing: 0.08em;
+      font-size: 14px;
+      letter-spacing: 0.06em;
     }
     .diamond {
       display: block;
-      width: 78px;
-      height: 54px;
+      width: 72px;
+      height: 52px;
+      flex: 0 0 auto;
     }
     .base {
       fill: transparent;
@@ -208,25 +212,29 @@
     }
     .base.on { fill: #fff; }
     .count {
-      margin-top: -3px;
+      margin-top: 6px;
       font-size: 28px;
       font-weight: 700;
       letter-spacing: 0.01em;
-      line-height: 0.9;
+      line-height: 1;
+      text-align: center;
       font-variant-numeric: tabular-nums;
       font-feature-settings: "tnum" 1;
+      flex: 0 0 auto;
     }
     .outs {
       display: flex;
       justify-content: center;
-      gap: 3px;
-      margin-top: 1px;
-      height: 7px;
+      align-items: center;
+      gap: 4px;
+      margin-top: 5px;
+      height: 10px;
+      flex: 0 0 auto;
     }
     .outs i {
       display: block;
-      width: 6px;
-      height: 6px;
+      width: 10px;
+      height: 10px;
       box-sizing: border-box;
       border-radius: 50%;
       border: 1.5px solid #fff;
@@ -296,7 +304,7 @@
   <div class="setup" id="setup">
     <h1>LBSS scoreboard for OBS</h1>
     <p>Add a Browser source. Set the URL to this page with the game id, for example <code>/obs/scoreboard.html?game=123</code>.</p>
-    <p>Width 668, height 132. Turn on the transparent background.</p>
+    <p>Height 132. Width follows the team names and stays within 668. Turn on the transparent background.</p>
   </div>
   <script>
     function resolveTeamLogoUrl(logoUrl) {
