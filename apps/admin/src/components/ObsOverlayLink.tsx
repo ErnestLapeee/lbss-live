@@ -2,12 +2,20 @@ import React, { useRef, useState } from 'react';
 import { obsOverlayUrl } from '../lib/obs-overlay';
 
 /**
- * OBS overlay URL for the current game, shown as a row in the scorer Misc list.
- * Full URL, a copy button, and the browser-source size.
+ * Misc row for the current game's OBS overlay URL.
+ * Collapsed it matches the other Misc actions. A click reveals the URL and Copy.
  */
-export function ObsOverlayLink({ gameId }: { gameId: number }) {
+export function ObsOverlayLink({
+  gameId,
+  initiallyOpen = false,
+}: {
+  gameId: number;
+  /** First paint only. Used so the revealed row can be rendered without a click. */
+  initiallyOpen?: boolean;
+}) {
   const url = obsOverlayUrl(gameId);
   const urlRef = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(initiallyOpen);
   const [copied, setCopied] = useState(false);
 
   async function copyUrl() {
@@ -42,26 +50,32 @@ export function ObsOverlayLink({ gameId }: { gameId: number }) {
   }
 
   return (
-    <div className="px-4 py-3 text-center">
-      <div className="text-[10px] font-bold uppercase tracking-wide text-white/40">OBS overlay</div>
-      <div className="mx-auto mt-1.5 flex w-full max-w-2xl flex-col items-center gap-1 sm:flex-row sm:justify-center sm:gap-3">
-        <code
-          ref={urlRef}
-          className="min-w-0 select-all break-all text-center font-mono text-[11px] leading-snug text-blue-300 sm:text-left"
-        >
-          {url}
-        </code>
-        <button
-          type="button"
-          onClick={() => { void copyUrl(); }}
-          className="shrink-0 rounded px-3 py-1.5 text-sm text-blue-400 transition-colors hover:bg-white/5"
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </button>
-      </div>
-      <p className="mt-1.5 text-[11px] leading-snug text-white/40">
-        OBS: Browser source, 560×160, transparent background.
-      </p>
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="w-full py-3 px-4 text-sm text-blue-400 hover:bg-white/5 text-center transition-colors"
+      >
+        OBS Overlay
+      </button>
+      {open && (
+        <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-1 px-4 pb-3 sm:flex-row sm:justify-center sm:gap-3">
+          <code
+            ref={urlRef}
+            className="min-w-0 select-all break-all text-center font-mono text-[11px] leading-snug text-blue-300 sm:text-left"
+          >
+            {url}
+          </code>
+          <button
+            type="button"
+            onClick={() => { void copyUrl(); }}
+            className="shrink-0 rounded px-3 py-1.5 text-sm text-blue-400 transition-colors hover:bg-white/5"
+          >
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
