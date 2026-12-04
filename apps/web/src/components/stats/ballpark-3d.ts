@@ -22,13 +22,17 @@ export const FIELD_LANDMARKS = {
  */
 export const HOME_PLATE = { x: 150, y: 184 } as const;
 
-/** The four corners of the plate mesh, around {@link HOME_PLATE}. */
+/**
+ * A real plate: the flat edge faces the pitcher, and the point faces the catcher.
+ * Foul lines meet at that point.
+ */
 export function homePlateOutline(): { x: number; y: number }[] {
   return [
-    { x: HOME_PLATE.x, y: HOME_PLATE.y - 4 },
-    { x: HOME_PLATE.x - 3, y: HOME_PLATE.y },
-    { x: HOME_PLATE.x, y: HOME_PLATE.y + 4 },
-    { x: HOME_PLATE.x + 3, y: HOME_PLATE.y },
+    { x: HOME_PLATE.x - 3.6, y: HOME_PLATE.y - 4.2 },
+    { x: HOME_PLATE.x + 3.6, y: HOME_PLATE.y - 4.2 },
+    { x: HOME_PLATE.x + 3.6, y: HOME_PLATE.y - 0.4 },
+    { x: HOME_PLATE.x, y: HOME_PLATE.y + 4.2 },
+    { x: HOME_PLATE.x - 3.6, y: HOME_PLATE.y - 0.4 },
   ];
 }
 
@@ -41,7 +45,14 @@ export function homePlateOutline(): { x: number; y: number }[] {
 export function batterBoxPoint(bats?: string | null): { x: number; y: number } {
   const hand = (bats ?? '').trim().toUpperCase();
   const towardFirst = hand === 'L' ? 1 : -1;
-  return { x: HOME_PLATE.x + towardFirst * 8, y: HOME_PLATE.y + 1 };
+  return { x: HOME_PLATE.x + towardFirst * 11, y: HOME_PLATE.y - 1 };
+}
+
+/** The front corner of the batter's box, on the plate side, where a runner leaves for first. */
+export function batterBoxExit(bats?: string | null): { x: number; y: number } {
+  const hand = (bats ?? '').trim().toUpperCase();
+  const towardFirst = hand === 'L' ? 1 : -1;
+  return { x: HOME_PLATE.x + towardFirst * 4, y: HOME_PLATE.y - 14 };
 }
 
 /**
@@ -53,7 +64,7 @@ export function batterBoxPoint(bats?: string | null): { x: number; y: number } {
  */
 export const FIELDER_SPOTS: Record<number, { x: number; y: number }> = {
   1: { x: 150, y: 129 },
-  2: { x: 150, y: 194 },
+  2: { x: 150, y: 208 },
   3: { x: 213, y: 112 },
   4: { x: 168, y: 88 },
   5: { x: 87, y: 112 },
@@ -184,13 +195,8 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
   grassGeometry.rotateX(-Math.PI / 2);
   scene.add(new THREE.Mesh(grassGeometry, grassMaterial));
 
-  const catcherBox = [
-    { x: 124, y: 172 },
-    { x: 176, y: 172 },
-    { x: 178, y: 206 },
-    { x: 122, y: 206 },
-  ];
-  const catcherGeometry = trackGeometry(new THREE.ShapeGeometry(shapeFromField(catcherBox)));
+  const homeDirt = circleSamples(150, 190, 32, 40);
+  const catcherGeometry = trackGeometry(new THREE.ShapeGeometry(shapeFromField(homeDirt)));
   catcherGeometry.rotateX(-Math.PI / 2);
   catcherGeometry.translate(0, BALLPARK_SURFACE + 0.013, 0);
   scene.add(new THREE.Mesh(catcherGeometry, dirtMaterial));
@@ -206,18 +212,19 @@ export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, tr
     scene.add(new THREE.Mesh(geometry, material));
   };
 
-  addRibbon(fieldLine([fence[0]!, { x: 150, y: 182 }]), 0.055, chalkMaterial);
-  addRibbon(fieldLine([fence[fence.length - 1]!, { x: 150, y: 182 }]), 0.055, chalkMaterial);
-  addRibbon(fieldLine([{ x: 150, y: 182 }, { x: 202, y: 130 }]), 0.05, chalkMaterial);
-  addRibbon(fieldLine([{ x: 150, y: 182 }, { x: 98, y: 130 }]), 0.05, chalkMaterial);
+  const foulPoint = { x: 150, y: HOME_PLATE.y + 4.2 };
+  addRibbon(fieldLine([fence[0]!, foulPoint]), 0.055, chalkMaterial);
+  addRibbon(fieldLine([fence[fence.length - 1]!, foulPoint]), 0.055, chalkMaterial);
+  addRibbon(fieldLine([foulPoint, { x: 202, y: 130 }]), 0.05, chalkMaterial);
+  addRibbon(fieldLine([foulPoint, { x: 98, y: 130 }]), 0.05, chalkMaterial);
   addRibbon(fieldLine([{ x: 98, y: 130 }, { x: 150, y: 78 }]), 0.045, chalkMaterial);
   addRibbon(fieldLine([{ x: 202, y: 130 }, { x: 150, y: 78 }]), 0.045, chalkMaterial);
 
   const box = (x0: number, x1: number, y0: number, y1: number) => {
     addRibbon(fieldLine([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }, { x: x0, y: y0 }], 0.05), 0.035, chalkMaterial);
   };
-  box(136, 145, 176, 198);
-  box(155, 164, 176, 198);
+  box(133, 145, 170, 198);
+  box(155, 167, 170, 198);
 
   const stripes = [
     [{ x: 64, y: 86 }, { x: 150, y: 6 }, { x: 236, y: 86 }],
