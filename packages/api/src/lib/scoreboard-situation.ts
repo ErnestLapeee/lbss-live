@@ -1,4 +1,10 @@
-import { isBetweenPitchEvent, isPlateAppearanceEvent, type GameState } from '@lbss/shared';
+import {
+  computePlayerGameBattingLinesFromEvents,
+  isBetweenPitchEvent,
+  isPlateAppearanceEvent,
+  type BattingFromEventsRow,
+  type GameState,
+} from '@lbss/shared';
 
 export interface ScoreboardSituation {
   id: number;
@@ -132,16 +138,72 @@ export function battingAverageFromSeason(
   return formatBattingAvg(hits / atBats);
 }
 
+function summedBattingCounts(
+  rows: BattingAvgRow[],
+  teamId: number | null,
+): { hits: number; atBats: number } | null {
+  if (!rows.length) return null;
+  const onTeam = teamId == null ? [] : rows.filter((row) => row.teamId === teamId);
+  const chosen = onTeam.length ? onTeam : rows;
+  const counted = chosen.filter((row) => statCount(row.atBats) != null);
+  if (!counted.length) return null;
+  return {
+    hits: counted.reduce((sum, row) => sum + (statCount(row.hits) ?? 0), 0),
+    atBats: counted.reduce((sum, row) => sum + (statCount(row.atBats) ?? 0), 0),
+  };
+}
+
+/**
+ * Hits and at-bats already recorded in this game's event log.
+ * Null when this batter has no at-bats yet. Walks alone are not an average.
+ * The caller adds this only while the game is still unfinalized, so it is not
+ * already inside the season or game batting rows.
+ */
+export function liveGameBattingCounts(
+  events: BattingFromEventsRow[],
+  lineup: Array<{ playerId: number | null; teamId: number; isActive?: boolean | null }>,
+  homeTeamId: number,
+  awayTeamId: number,
+  batterId: number | null,
+): { hits: number; atBats: number } | null {
+  if (batterId == null) return null;
+  const playerTeamMap = new Map<number, number>();
+  const activeFirst = [...lineup].sort(
+    (a, b) => Number(a.isActive === false) - Number(b.isActive === false),
+  );
+  for (const row of activeFirst) {
+    if (row.playerId == null || playerTeamMap.has(row.playerId)) continue;
+    playerTeamMap.set(row.playerId, row.teamId);
+  }
+  const line = computePlayerGameBattingLinesFromEvents({
+    events,
+    homeTeamId,
+    awayTeamId,
+    playerTeamMap,
+  }).get(batterId);
+  if (!line || line.atBats <= 0) return null;
+  return { hits: line.hits, atBats: line.atBats };
+}
+
 /**
  * The stored player-season average when that row has one.
  * When the season row is missing, the same shape computed from game batting lines.
+ * At-bats from the live game are folded in when the stored rows do not include them yet.
+ * No at-bats anywhere stays null. A counted zero-at-bat season line stays ".000".
  */
 export function resolveBatterAverage(
   seasonRows: BattingAvgRow[],
   gameRows: BattingAvgRow[],
   teamId: number | null,
+  liveGame?: { hits: number; atBats: number } | null,
 ): string | null {
-  return battingAverageFromSeason(seasonRows, teamId) ?? battingAverageFromSeason(gameRows, teamId);
+  const stored = battingAverageFromSeason(seasonRows, teamId) ?? battingAverageFromSeason(gameRows, teamId);
+  const liveAtBats = liveGame == null ? 0 : statCount(liveGame.atBats) ?? 0;
+  const liveHits = liveGame == null ? 0 : statCount(liveGame.hits) ?? 0;
+  if (liveAtBats <= 0) return stored;
+  const base = summedBattingCounts(seasonRows, teamId) ?? summedBattingCounts(gameRows, teamId);
+  if (!base) return stored ?? formatBattingAvg(liveHits / liveAtBats);
+  return formatBattingAvg((base.hits + liveHits) / (base.atBats + liveAtBats));
 }
 
 function halfOf(value: string | null | undefined): 'top' | 'bot' {

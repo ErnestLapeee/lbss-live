@@ -41,6 +41,25 @@ describe('broadcast team labels', () => {
   });
 });
 
+describe('scorebug type', () => {
+  it('keeps the full cap height of the condensed names and scores', () => {
+    const abbr = source.slice(source.indexOf('.abbr {'), source.indexOf('.score {'));
+    const score = source.slice(source.indexOf('.score {'), source.indexOf('.sub {'));
+    const sub = source.slice(source.indexOf('.sub {'), source.indexOf('.situation {'));
+    expect(source).toContain('family=Bebas+Neue');
+    expect(source).toContain('family=Montserrat');
+    expect(source).toContain('"Bebas Neue", Oswald');
+    expect(sub).toContain('Montserrat, Inter');
+    for (const block of [abbr, score]) {
+      expect(block).not.toMatch(/overflow:\s*hidden/);
+      const line = block.match(/line-height:\s*([0-9.]+)/);
+      expect(line).toBeTruthy();
+      expect(Number(line?.[1])).toBeGreaterThanOrEqual(1);
+    }
+    expect(sub).not.toMatch(/overflow:\s*hidden/);
+  });
+});
+
 describe('scorebug secondary lines', () => {
   it('prints the pitcher as NAME P: count', () => {
     expect(api.pitcherLine({ pitcherName: 'Chandler', pitchCount: 7, status: 'live' })).toBe('Chandler P: 7');

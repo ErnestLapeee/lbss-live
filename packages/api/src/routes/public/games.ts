@@ -22,6 +22,7 @@ import { buildPublicLineScores, reduceGameState, type GameEvent } from '@lbss/sh
 import {
   broadcastMatchup,
   broadcastPlayerName,
+  liveGameBattingCounts,
   resolveBatterAverage,
   scoreboardSituation,
 } from '../../lib/scoreboard-situation.js';
@@ -634,6 +635,7 @@ export async function gamesRoutes(app: FastifyInstance) {
         .select({
           id: games.id,
           status: games.status,
+          isFinalized: games.isFinalized,
           homeTeamId: games.homeTeamId,
           awayTeamId: games.awayTeamId,
           seasonId: leagues.seasonId,
@@ -753,6 +755,10 @@ export async function gamesRoutes(app: FastifyInstance) {
       const person = (playerId: number | null) => people.find((row) => row.id === playerId);
       const pitcher = person(matchup.pitcherId);
       const batter = person(matchup.batterId);
+      // Season and finalized game lines omit the open game. Its at-bats are in the event log.
+      const liveCounts = game.isFinalized
+        ? null
+        : liveGameBattingCounts(evts, lineupRows, game.homeTeamId, game.awayTeamId, matchup.batterId);
       return reply.send(scoreboardSituation({
         id: game.id,
         status: game.status,
@@ -767,7 +773,7 @@ export async function gamesRoutes(app: FastifyInstance) {
         pitchCount: matchup.pitchCount,
         batterName: batter ? broadcastPlayerName(batter.firstName, batter.lastName) : null,
         batterOrder: matchup.batterOrder,
-        batterAvg: resolveBatterAverage(avgRows, gameAvgRows, battingTeamId),
+        batterAvg: resolveBatterAverage(avgRows, gameAvgRows, battingTeamId, liveCounts),
       }));
     } catch (err) {
       request.log.error(err);

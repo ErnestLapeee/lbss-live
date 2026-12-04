@@ -6,6 +6,7 @@ import {
   broadcastMatchup,
   broadcastPlayerName,
   formatBattingAvg,
+  liveGameBattingCounts,
   resolveBatterAverage,
   scoreboardSituation,
   teamLabel,
@@ -190,6 +191,35 @@ test('hits and at-bats become a .xxx average on the situation, and missing count
   });
   assert.equal(none, null);
   assert.equal(blank.batterAvg, null);
+});
+
+test('live at-bats fill the average when the season and game rows are empty', () => {
+  const events = [
+    { id: 1, eventNumber: 1, eventType: 'pitch', half: 'top', batterId: 180 },
+    { id: 2, eventNumber: 2, eventType: 'strikeout_looking', half: 'top', batterId: 180 },
+    { id: 3, eventNumber: 3, eventType: 'single', half: 'top', batterId: 180 },
+    { id: 4, eventNumber: 4, eventType: 'walk', half: 'top', batterId: 181 },
+  ];
+  const lineup = [
+    { teamId: 15, playerId: 180, isActive: true },
+    { teamId: 15, playerId: 181, isActive: true },
+  ];
+  const live = liveGameBattingCounts(events, lineup, 16, 15, 180);
+  assert.deepEqual(live, { hits: 1, atBats: 2 });
+  assert.equal(resolveBatterAverage([], [], 15, live), '.500');
+
+  const walksOnly = liveGameBattingCounts(events, lineup, 16, 15, 181);
+  assert.equal(walksOnly, null);
+  assert.equal(resolveBatterAverage([], [], 15, walksOnly), null);
+  assert.equal(resolveBatterAverage([], [], 15, { hits: 0, atBats: 0 }), null);
+  assert.equal(resolveBatterAverage([], [], 15, null), null);
+
+  assert.equal(resolveBatterAverage(
+    [{ teamId: 15, hits: 20, atBats: 80, battingAvg: '0.250' }],
+    [{ teamId: 15, hits: 9, atBats: 10, battingAvg: null }],
+    15,
+    { hits: 1, atBats: 2 },
+  ), '.256');
 });
 
 function pitch(n: number, batterId: number, pitcherId: number | null, half = 'top'): ScoreboardEventLite {
