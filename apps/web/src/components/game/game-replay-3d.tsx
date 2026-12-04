@@ -74,11 +74,11 @@ export function GameReplay3D({
     };
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xeef3f8);
+    scene.background = new THREE.Color(0xc5d8ea);
     const camera = new THREE.PerspectiveCamera(40, 1, 0.08, 240);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setClearColor(0xeef3f8, 1);
+    renderer.setClearColor(0xc5d8ea, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -94,7 +94,7 @@ export function GameReplay3D({
     el.appendChild(renderer.domElement);
 
     addBallparkLights(scene);
-    addBallpark(scene, trackGeometry, trackMaterial);
+    addBallpark(scene, trackGeometry, trackMaterial, { floor: 0x6d9a62 });
 
     const ballMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xf7f4ee }));
     const ball = new THREE.Mesh(trackGeometry(new THREE.SphereGeometry(0.16, 20, 16)), ballMaterial);
@@ -182,14 +182,14 @@ export function GameReplay3D({
     for (let index = 0; index < RUNNER_POOL; index++) {
       const body = trackMaterial(new THREE.MeshLambertMaterial({ color: 0x1e3a5f }));
       const head = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xf1d7bd }));
-      const torso = new THREE.Mesh(trackGeometry(new THREE.CylinderGeometry(0.09, 0.11, 0.28, 10)), body);
-      torso.position.y = 0.22;
-      const skull = new THREE.Mesh(trackGeometry(new THREE.SphereGeometry(0.11, 14, 12)), head);
-      skull.position.y = 0.46;
+      const torso = new THREE.Mesh(trackGeometry(new THREE.CylinderGeometry(0.1, 0.13, 0.34, 12)), body);
+      torso.position.y = 0.26;
+      const skull = new THREE.Mesh(trackGeometry(new THREE.SphereGeometry(0.12, 14, 12)), head);
+      skull.position.y = 0.54;
       const material = trackMaterial(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
       const sprite = new THREE.Sprite(material);
-      sprite.position.y = 0.84;
-      sprite.scale.set(1.8, 0.46, 1);
+      sprite.position.y = 0.92;
+      sprite.scale.set(1.15, 0.3, 1);
       sprite.visible = false;
       const group = new THREE.Group();
       group.add(torso, skull, sprite);
@@ -200,16 +200,16 @@ export function GameReplay3D({
 
     const fielders: RunnerView[] = [];
     for (let index = 0; index < FIELDER_POOL; index++) {
-      const body = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xe8eef5 }));
+      const body = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xf7f8fa }));
       const head = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xf1d7bd }));
-      const torso = new THREE.Mesh(trackGeometry(new THREE.CylinderGeometry(0.075, 0.09, 0.24, 10)), body);
-      torso.position.y = 0.18;
-      const skull = new THREE.Mesh(trackGeometry(new THREE.SphereGeometry(0.09, 14, 12)), head);
-      skull.position.y = 0.38;
+      const torso = new THREE.Mesh(trackGeometry(new THREE.CylinderGeometry(0.09, 0.11, 0.3, 12)), body);
+      torso.position.y = 0.22;
+      const skull = new THREE.Mesh(trackGeometry(new THREE.SphereGeometry(0.1, 14, 12)), head);
+      skull.position.y = 0.46;
       const material = trackMaterial(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
       const sprite = new THREE.Sprite(material);
-      sprite.position.y = 0.72;
-      sprite.scale.set(1.42, 0.36, 1);
+      sprite.position.y = 0.8;
+      sprite.scale.set(1.05, 0.28, 1);
       sprite.renderOrder = 2;
       sprite.visible = false;
       const group = new THREE.Group();
@@ -228,7 +228,7 @@ export function GameReplay3D({
     const size = bounds.getSize(new THREE.Vector3());
     const span = Math.max(size.x, size.y, size.z, 8);
     const viewTarget = new THREE.Vector3(center.x * 0.08, BALLPARK_SURFACE + Math.min(2.6, size.y * 0.34), center.z * 0.62);
-    const viewOffset = new THREE.Vector3(0.98, 0.7, -0.68).normalize().multiplyScalar(span * 1.32);
+    const viewOffset = new THREE.Vector3(0.98, 0.62, -0.68).normalize().multiplyScalar(span * 1.12);
     camera.position.copy(viewTarget).add(viewOffset);
     camera.lookAt(viewTarget);
 
@@ -276,7 +276,7 @@ export function GameReplay3D({
       }
       if (view.label !== shown) {
         view.label = shown;
-        const texture = labelTexture(shown);
+        const texture = labelTexture(fieldName(shown));
         textures.push(texture);
         if (view.material.map) view.material.map.dispose();
         view.material.map = texture;
@@ -546,7 +546,7 @@ export function GameReplay3D({
     <div className="relative mx-auto w-full max-w-4xl">
       <div
         ref={containerRef}
-        className="relative w-full cursor-grab overflow-hidden rounded-2xl border border-border/70 bg-[#eef3f8] touch-none active:cursor-grabbing"
+        className="relative w-full cursor-grab overflow-hidden rounded-2xl border border-border/70 bg-[#c5d8ea] touch-none active:cursor-grabbing"
         style={{ aspectRatio: '720 / 480' }}
       />
       <button
@@ -559,7 +559,7 @@ export function GameReplay3D({
       {caption ? (
         <div
           className={`pointer-events-none absolute z-10 max-w-[92%] rounded-full border border-[#ccc] bg-white/95 px-3 py-1.5 text-center text-xs text-[#111] shadow-sm ${
-            prominent ? 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-sm' : 'bottom-3 left-1/2 -translate-x-1/2'
+            prominent ? 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-sm' : 'top-3 left-1/2 -translate-x-1/2'
           }`}
         >
           {caption}
@@ -577,6 +577,11 @@ function ease(t: number): number {
 function progressWindow(progress: number, start: number, end: number): number {
   if (end <= start) return progress >= end ? 1 : 0;
   return Math.max(0, Math.min(1, (progress - start) / (end - start)));
+}
+
+function fieldName(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return parts.length > 1 ? parts[parts.length - 1]! : (parts[0] ?? '');
 }
 
 function labelTexture(text: string): THREE.CanvasTexture {

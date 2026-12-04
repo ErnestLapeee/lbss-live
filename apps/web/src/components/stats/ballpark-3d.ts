@@ -163,8 +163,13 @@ type TrackGeometry = (geometry: THREE.BufferGeometry) => THREE.BufferGeometry;
 type TrackMaterial = <T extends THREE.Material>(material: T) => T;
 
 /** The shared ballpark: grass, dirt, chalk, fence, bases, plate, and rubber. */
-export function addBallpark(scene: THREE.Scene, trackGeometry: TrackGeometry, trackMaterial: TrackMaterial) {
-  const floorMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: 0xe7eef3 }));
+export function addBallpark(
+  scene: THREE.Scene,
+  trackGeometry: TrackGeometry,
+  trackMaterial: TrackMaterial,
+  options?: { floor?: number },
+) {
+  const floorMaterial = trackMaterial(new THREE.MeshLambertMaterial({ color: options?.floor ?? 0xe7eef3 }));
   const floor = new THREE.Mesh(trackGeometry(new THREE.CircleGeometry(46, 48)), floorMaterial);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -0.02;
