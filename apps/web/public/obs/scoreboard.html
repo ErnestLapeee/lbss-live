@@ -9,12 +9,15 @@
   <style>
     html, body {
       margin: 0;
-      padding: 0;
       background: transparent;
       background-color: transparent;
       overflow: hidden;
     }
     body {
+      box-sizing: border-box;
+      width: fit-content;
+      height: fit-content;
+      padding: 8px;
       font-family: Montserrat, Inter, "Liberation Sans", Arial, Helvetica, sans-serif;
       color: #fff;
       -webkit-font-smoothing: antialiased;
@@ -22,28 +25,33 @@
     .board {
       display: none;
       position: relative;
+      top: 0;
+      left: 0;
       box-sizing: border-box;
-      width: 540px;
-      height: 200px;
+      width: 552px;
+      height: 224px;
       background: #202020;
       border-radius: 14px;
       overflow: hidden;
     }
     .board.on {
       display: grid;
-      width: 540px;
-      height: 200px;
-      grid-template-columns: 122px minmax(0, 1fr) 155px;
+      width: 552px;
+      height: 224px;
+      grid-template-columns: 136px minmax(0, 1fr) 155px;
       grid-template-rows: 1fr 1fr;
       column-gap: 0;
     }
     .logos { display: contents; }
     .logo {
+      position: relative;
       grid-column: 1;
       min-width: 0;
       min-height: 0;
-      display: grid;
-      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px;
       box-sizing: border-box;
       overflow: hidden;
       background: #1a1a1a;
@@ -58,12 +66,20 @@
       background: #151515;
     }
     .logo img {
+      position: absolute;
+      left: 6px;
+      top: 6px;
       display: block;
-      width: 100%;
-      height: 100%;
+      width: calc(100% - 12px);
+      height: calc(100% - 12px);
+      max-width: calc(100% - 12px);
+      max-height: calc(100% - 12px);
+      min-width: 0;
+      min-height: 0;
       object-fit: contain;
       object-position: center;
       background: transparent;
+      transform: none;
     }
     .mono {
       display: flex;
@@ -189,7 +205,7 @@
       top: 0;
       right: 0;
       width: 100%;
-      height: 23.1%;
+      height: 46px;
       background: #000;
       clip-path: polygon(36.8% 0, 100% 0, 100% 100%, 66% 100%);
       pointer-events: none;
@@ -264,7 +280,7 @@
       border: 1.5px solid #fff;
       background: transparent;
     }
-    .outs i.on { background: #fff; border-color: #fff; }
+    .outs i.on { background: #e10600; border-color: #e10600; }
     .dot {
       position: absolute;
       top: 7px;
@@ -329,7 +345,7 @@
   <div class="setup" id="setup">
     <h1>LBSS scoreboard for OBS</h1>
     <p>Add a Browser source. Set the URL to this page with the game id, for example <code>/obs/scoreboard.html?game=123</code>.</p>
-    <p>Width 540. Height 200. Turn on the transparent background.</p>
+    <p>Width 568. Height 240. Turn on the transparent background. The page has a transparent margin so the rounded corners are not cropped.</p>
   </div>
   <script>
     function resolveTeamLogoUrl(logoUrl) {
@@ -744,8 +760,31 @@
       });
     }
 
+    function previewBoard(kind) {
+      if (kind !== 'top' && kind !== 'bot') return sample(kind);
+      const data = sample('');
+      data.half = kind;
+      data.inning = 3;
+      data.outs = 2;
+      data.balls = 0;
+      data.strikes = 0;
+      data.awayScore = 5;
+      data.homeScore = 0;
+      data.awayName = 'Platone/BA-1 U11';
+      data.homeName = 'Sigulda U11';
+      data.awayAbbr = 'PLATONE';
+      data.homeAbbr = 'SIGULDA';
+      data.bases = { first: false, second: true, third: true };
+      data.pitcherName = 'Baumanis';
+      data.pitchCount = 29;
+      data.batterName = 'Antonacci';
+      data.batterOrder = 1;
+      data.batterAvg = '.268';
+      return data;
+    }
+
     if (preview) {
-      paint(sample(preview));
+      paint(previewBoard(preview));
     } else if (!gameId) {
       setup.classList.add('on');
     } else {

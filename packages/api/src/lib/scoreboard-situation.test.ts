@@ -282,6 +282,172 @@ test('no events and no lineup leaves the pitcher and batter empty', () => {
   });
 });
 
+test('a 0-0 count still names the batter due from the lineup, and the pitcher count stays', () => {
+  const events: ScoreboardEventLite[] = [
+    pitch(1, 10, 20),
+    { eventNumber: 2, inning: 1, half: 'top', batterId: 10, pitcherId: 20, eventType: 'ground_out' },
+    pitch(3, 11, 20),
+    { eventNumber: 4, inning: 1, half: 'top', batterId: 11, pitcherId: 20, eventType: 'fly_out' },
+  ];
+  const matchup = broadcastMatchup({
+    state: { inning: 3, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events,
+    lineup: [
+      { teamId: 1, playerId: 20, battingOrder: 9, position: 1, isStarter: true, isActive: true },
+      { teamId: 2, playerId: 10, battingOrder: 1, position: 8, isStarter: true, isActive: true },
+      { teamId: 2, playerId: 11, battingOrder: 2, position: 7, isStarter: true, isActive: true },
+      { teamId: 2, playerId: 12, battingOrder: 3, position: 6, isStarter: true, isActive: true },
+    ],
+  });
+  assert.equal(matchup.pitcherId, 20);
+  assert.equal(matchup.pitchCount, 4);
+  assert.equal(matchup.batterId, 12);
+  assert.equal(matchup.batterOrder, 3);
+
+  const state = initialGameState();
+  state.inning = 3;
+  state.half = 'top';
+  state.outs = 2;
+  const board = scoreboardSituation({
+    id: 3,
+    status: 'live',
+    state,
+    awayName: 'Platone/BA-1 U11',
+    awayShort: 'PLATONE',
+    homeName: 'Sigulda U11',
+    homeShort: 'SIGULDA',
+    pitcherName: 'Baumanis',
+    pitchCount: matchup.pitchCount,
+    batterName: 'Antonacci',
+    batterOrder: matchup.batterOrder,
+    batterAvg: null,
+  });
+  assert.equal(board.half, 'top');
+  assert.equal(board.pitcherName, 'Baumanis');
+  assert.equal(board.pitchCount, 4);
+  assert.equal(board.batterName, 'Antonacci');
+  assert.equal(board.batterOrder, 3);
+  assert.equal(board.batterAvg, null);
+});
+
+test('the bottom half names the home batter due and keeps the away pitcher', () => {
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'bot' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events: [
+      { eventNumber: 1, inning: 1, half: 'top', batterId: 10, pitcherId: 20, eventType: 'ground_out' },
+      { eventNumber: 2, inning: 1, half: 'bot', batterId: 30, pitcherId: 21, eventType: 'single' },
+    ],
+    lineup: [
+      { teamId: 1, playerId: 20, battingOrder: 9, position: 1, isStarter: true, isActive: true },
+      { teamId: 2, playerId: 21, battingOrder: 8, position: 1, isStarter: true, isActive: true },
+      { teamId: 1, playerId: 30, battingOrder: 1, position: 6, isStarter: true, isActive: true },
+      { teamId: 1, playerId: 31, battingOrder: 2, position: 4, isStarter: true, isActive: true },
+    ],
+  });
+  assert.equal(matchup.pitcherId, 21);
+  assert.equal(matchup.pitchCount, 1);
+  assert.equal(matchup.batterId, 31);
+  assert.equal(matchup.batterOrder, 2);
+});
+
+test('a youth lineup keeps the tenth batter due after nine plate appearances', () => {
+  const lineup = [
+    { teamId: 1, playerId: 20, battingOrder: 1, position: 1, isStarter: true, isActive: true },
+  ];
+  const events: ScoreboardEventLite[] = [];
+  for (let order = 1; order <= 11; order += 1) {
+    lineup.push({
+      teamId: 2,
+      playerId: 100 + order,
+      battingOrder: order,
+      position: 8,
+      isStarter: true,
+      isActive: true,
+    });
+    if (order <= 9) {
+      events.push({
+        eventNumber: order,
+        inning: 1,
+        half: 'top',
+        batterId: 100 + order,
+        pitcherId: 20,
+        eventType: 'ground_out',
+      });
+    }
+  }
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events,
+    lineup,
+    youth: true,
+  });
+  assert.equal(matchup.pitcherId, 20);
+  assert.equal(matchup.pitchCount, 9);
+  assert.equal(matchup.batterId, 110);
+  assert.equal(matchup.batterOrder, 10);
+});
+
+test('an adult lineup wraps to the leadoff hitter after nine plate appearances', () => {
+  const lineup = [
+    { teamId: 1, playerId: 20, battingOrder: 1, position: 1, isStarter: true, isActive: true },
+    { teamId: 2, playerId: 199, battingOrder: 10, position: 1, isStarter: true, isActive: true },
+  ];
+  const events: ScoreboardEventLite[] = [];
+  for (let order = 1; order <= 9; order += 1) {
+    lineup.push({
+      teamId: 2,
+      playerId: 100 + order,
+      battingOrder: order,
+      position: 8,
+      isStarter: true,
+      isActive: true,
+    });
+    events.push({
+      eventNumber: order,
+      inning: 1,
+      half: 'top',
+      batterId: 100 + order,
+      pitcherId: 20,
+      eventType: 'single',
+    });
+  }
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events,
+    lineup,
+    youth: false,
+  });
+  assert.equal(matchup.batterId, 101);
+  assert.equal(matchup.batterOrder, 1);
+  assert.equal(matchup.pitcherId, 20);
+});
+
+test('the leadoff batter is named before the first pitch', () => {
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events: [],
+    lineup: [
+      { teamId: 1, playerId: 20, battingOrder: 9, position: 1, isStarter: true, isActive: true },
+      { teamId: 2, playerId: 10, battingOrder: 1, position: 8, isStarter: true, isActive: false },
+      { teamId: 2, playerId: 15, battingOrder: 1, position: 8, isStarter: false, isActive: true },
+    ],
+  });
+  assert.equal(matchup.pitcherId, 20);
+  assert.equal(matchup.pitchCount, 0);
+  assert.equal(matchup.batterId, 15);
+  assert.equal(matchup.batterOrder, 1);
+});
+
 test('a lineup pitcher is shown with a zero count before the first pitch', () => {
   const matchup = broadcastMatchup({
     state: { inning: 1, half: 'top' },

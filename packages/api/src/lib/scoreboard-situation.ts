@@ -1,4 +1,4 @@
-import { isPlateAppearanceEvent, type GameState } from '@lbss/shared';
+import { isBetweenPitchEvent, isPlateAppearanceEvent, type GameState } from '@lbss/shared';
 
 export interface ScoreboardSituation {
   id: number;
@@ -159,6 +159,39 @@ function isThrownPitch(eventType: string): boolean {
   return eventType === 'pitch' || isPlateAppearanceEvent(eventType);
 }
 
+/** A finished plate appearance. Pitches, runner plays, and substitutions do not move the order. */
+function advancesBattingOrder(eventType: string): boolean {
+  return eventType !== 'pitch' && eventType !== 'substitution' && !isBetweenPitchEvent(eventType);
+}
+
+/**
+ * Who is due up when the current at-bat has no pitch yet (the count is 0-0).
+ * The cursor matches the scorer: completed plate appearances for this team,
+ * then the active batting order. A youth lineup cycles every hitter. An adult
+ * lineup cycles the first nine spots, so a tenth slot does not bat.
+ */
+function dueBatter(input: {
+  battingTeamId: number;
+  plateAppearances: number;
+  lineup: ScoreboardLineupSpot[];
+  youth: boolean;
+}): { playerId: number; battingOrder: number } | null {
+  const active = input.lineup.filter((row) =>
+    row.teamId === input.battingTeamId
+    && row.isActive !== false
+    && (row.battingOrder ?? 0) > 0,
+  );
+  if (!active.length) return null;
+  const orders = [...new Set(active.map((row) => Math.floor(row.battingOrder as number)))].sort((a, b) => a - b);
+  const youth = input.youth || orders.some((order) => order > 10);
+  const slot = youth
+    ? orders[input.plateAppearances % orders.length]
+    : (input.plateAppearances % 9) + 1;
+  const spot = active.find((row) => row.battingOrder === slot && row.playerId != null);
+  if (spot?.playerId == null || spot.battingOrder == null) return null;
+  return { playerId: spot.playerId, battingOrder: Math.floor(spot.battingOrder) };
+}
+
 function pitchingChange(detail: string | null | undefined): { teamId: number; playerId: number } | null {
   if (!detail) return null;
   try {
@@ -173,9 +206,10 @@ function pitchingChange(detail: string | null | undefined): { teamId: number; pl
 }
 
 /**
- * Current pitcher (the one fielding this half) and the batter of the open plate appearance.
- * Pitch count is that pitcher's pitches in the game. The batter is whoever has a pitch
- * in this half since the last plate appearance ended; runner events do not change the batter.
+ * Current pitcher (the one fielding this half) and the batter at the plate.
+ * Pitch count is that pitcher's pitches in the game. An open at-bat uses the
+ * batter on the pitches. Before the first pitch of an at-bat, the batter is
+ * whoever the lineup says is due. Runner events do not change either one.
  */
 export function broadcastMatchup(input: {
   state: Pick<GameState, 'inning' | 'half'>;
@@ -183,6 +217,8 @@ export function broadcastMatchup(input: {
   awayTeamId: number;
   events: ScoreboardEventLite[];
   lineup?: ScoreboardLineupSpot[];
+  /** Jaunieši / youth seasons bat the whole active order, including past nine. */
+  youth?: boolean;
 }): {
   pitcherId: number | null;
   pitchCount: number | null;
@@ -201,7 +237,8 @@ export function broadcastMatchup(input: {
   let homePitcher = startingPitcher(input.homeTeamId);
   let awayPitcher = startingPitcher(input.awayTeamId);
   const pitches = new Map<number, number>();
-  let batterId: number | null = null;
+  let openBatterId: number | null = null;
+  let plateAppearances = 0;
   const inning = Math.max(1, input.state.inning);
   const half = input.state.half === 'bot' ? 'bot' : 'top';
 
@@ -229,13 +266,21 @@ export function broadcastMatchup(input: {
       pitches.set(pitcherId, (pitches.get(pitcherId) ?? 0) + 1);
     }
 
+    if (eventHalf === half && advancesBattingOrder(event.eventType)) plateAppearances += 1;
     if (event.inning !== inning || eventHalf !== half) continue;
-    if (event.eventType === 'pitch' && event.batterId != null) batterId = event.batterId;
-    else if (isPlateAppearanceEvent(event.eventType)) batterId = null;
+    if (event.eventType === 'pitch' && event.batterId != null) openBatterId = event.batterId;
+    else if (advancesBattingOrder(event.eventType)) openBatterId = null;
   }
 
   const pitcherId = half === 'top' ? homePitcher : awayPitcher;
   const battingTeamId = half === 'bot' ? input.homeTeamId : input.awayTeamId;
+  const due = dueBatter({
+    battingTeamId,
+    plateAppearances,
+    lineup,
+    youth: input.youth === true,
+  });
+  const batterId = openBatterId ?? due?.playerId ?? null;
   const spot = batterId == null
     ? undefined
     : lineup.find((row) =>
@@ -245,11 +290,12 @@ export function broadcastMatchup(input: {
       && (row.battingOrder ?? 0) > 0,
     );
 
+  const sameAsDue = batterId != null && batterId === due?.playerId;
   return {
     pitcherId,
     pitchCount: pitcherId == null ? null : (pitches.get(pitcherId) ?? 0),
     batterId,
-    batterOrder: spot?.battingOrder ?? null,
+    batterOrder: spot?.battingOrder ?? (sameAsDue ? due?.battingOrder ?? null : null),
   };
 }
 

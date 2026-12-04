@@ -637,9 +637,11 @@ export async function gamesRoutes(app: FastifyInstance) {
           homeTeamId: games.homeTeamId,
           awayTeamId: games.awayTeamId,
           seasonId: leagues.seasonId,
+          leagueLevel: seasons.leagueLevel,
         })
         .from(games)
         .leftJoin(leagues, eq(games.leagueId, leagues.id))
+        .leftJoin(seasons, eq(leagues.seasonId, seasons.id))
         .where(eq(games.id, id))
         .limit(1);
       if (!game) return reply.status(404).send({ message: 'Game not found' });
@@ -699,6 +701,7 @@ export async function gamesRoutes(app: FastifyInstance) {
         awayTeamId: game.awayTeamId,
         events: evts,
         lineup: lineupRows,
+        youth: game.leagueLevel === 'youth',
       });
       const nameIds = [...new Set([matchup.pitcherId, matchup.batterId].filter((playerId): playerId is number => playerId != null))];
       const battingTeamId = state.half === 'bot' ? game.homeTeamId : game.awayTeamId;
