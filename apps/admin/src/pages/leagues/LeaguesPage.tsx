@@ -285,19 +285,13 @@ export function LeaguesPage() {
               </>
               )}
               {youth && (
-                <label className="flex items-start gap-3 rounded-lg border border-border bg-surface-alt px-3 py-3">
+                <label className="flex items-center gap-3 rounded-lg border border-border bg-surface-alt px-3 py-3">
                   <input
                     type="checkbox"
                     checked={form.coachPitch}
                     onChange={(e) => setForm({ ...form, coachPitch: e.target.checked })}
-                    className="mt-0.5"
                   />
-                  <span>
-                    <span className="block text-sm font-medium">Coach pitch</span>
-                    <span className="mt-0.5 block text-xs text-text-muted">
-                      Pitching statistics are not counted. Players can still field at pitcher. The overlay hides the pitcher and the pitch count.
-                    </span>
-                  </span>
+                  <span className="text-sm font-medium">Coach pitch</span>
                 </label>
               )}
               <div className="flex justify-end gap-3 pt-2">
