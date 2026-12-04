@@ -4,43 +4,6 @@
   <meta charset="utf-8" />
   <title>LBSS scoreboard</title>
   <style>
-    /* Self-hosted OFL faces. An OBS browser source often cannot load a remote
-       font host, and the overlay then falls back to Arial or Impact. Bebas Neue
-       is the tall condensed block for names, scores, the count, and the inning.
-       Montserrat Bold is the smaller pitcher and batter line. Latin-ext covers
-       Latvian letters. */
-    @font-face {
-      font-family: "Bebas Neue";
-      font-style: normal;
-      font-weight: 400;
-      font-display: swap;
-      src: url("fonts/bebas-neue-latin-ext-400-normal.woff2") format("woff2");
-      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-    }
-    @font-face {
-      font-family: "Bebas Neue";
-      font-style: normal;
-      font-weight: 400;
-      font-display: swap;
-      src: url("fonts/bebas-neue-latin-400-normal.woff2") format("woff2");
-      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-    }
-    @font-face {
-      font-family: Montserrat;
-      font-style: normal;
-      font-weight: 700;
-      font-display: swap;
-      src: url("fonts/montserrat-latin-ext-700-normal.woff2") format("woff2");
-      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-    }
-    @font-face {
-      font-family: Montserrat;
-      font-style: normal;
-      font-weight: 700;
-      font-display: swap;
-      src: url("fonts/montserrat-latin-700-normal.woff2") format("woff2");
-      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-    }
     html, body {
       margin: 0;
       background: transparent;
@@ -52,7 +15,7 @@
       width: fit-content;
       height: fit-content;
       padding: 8px;
-      font-family: Montserrat, "Liberation Sans", Arial, Helvetica, sans-serif;
+      font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
       font-weight: 700;
       color: #fff;
       -webkit-font-smoothing: antialiased;
@@ -129,9 +92,8 @@
       border: 0;
       border-radius: 0;
       color: #fff;
-      font-family: "Bebas Neue", "Arial Narrow", Impact, sans-serif;
-      font-weight: 400;
-      font-synthesis: none;
+      font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      font-weight: 800;
       line-height: 1.2;
       letter-spacing: 0.04em;
       text-align: center;
@@ -169,12 +131,11 @@
     }
     #home-row { background: #191919; }
     .abbr, .score, .count, .inning {
-      font-family: "Bebas Neue", "Arial Narrow", Impact, sans-serif;
-      font-weight: 400;
-      font-synthesis: none;
+      font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      font-weight: 800;
     }
-    /* Bebas Neue caps sit inside the em box. A line-height below 1, or
-       overflow:hidden on that short line box, still slices the cap height. */
+    /* A line-height below 1, or overflow:hidden on that short line box,
+       still slices the cap height. */
     .abbr {
       grid-column: 1;
       grid-row: 1;
@@ -183,7 +144,7 @@
       min-width: 0;
       overflow: visible;
       color: #fff;
-      /* One size for both rows. 24px is the shared Bebas Neue size. A longer name
+      /* One size for both rows. 24px is the shared size. A longer name
          steps both rows down together in fitTeamNames. */
       font-size: 24px;
       letter-spacing: 0.04em;
@@ -216,10 +177,9 @@
       min-height: 18px;
       overflow: visible;
       color: #fff;
-      font-family: Montserrat, "Liberation Sans", Arial, Helvetica, sans-serif;
+      font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
       font-size: 11px;
       font-weight: 700;
-      font-synthesis: none;
       letter-spacing: 0.03em;
       line-height: 1.35;
       text-transform: uppercase;

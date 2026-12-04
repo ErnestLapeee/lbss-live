@@ -42,21 +42,22 @@ describe('broadcast team labels', () => {
 });
 
 describe('scorebug type', () => {
-  it('keeps the full cap height of the condensed names and scores', () => {
+  it('keeps the full cap height of the names and scores', () => {
     const abbr = source.slice(source.indexOf('.abbr {'), source.indexOf('.score {'));
     const score = source.slice(source.indexOf('.score {'), source.indexOf('.sub {'));
     const sub = source.slice(source.indexOf('.sub {'), source.indexOf('.situation {'));
+    const uiSans = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
     expect(source).not.toContain('fonts.googleapis.com');
-    expect(source).not.toContain('fonts/anton-');
+    expect(source).not.toContain('@font-face');
+    expect(source).not.toContain('.woff2');
+    expect(source).not.toContain('Bebas Neue');
+    expect(source).not.toContain('Montserrat');
     expect(source).not.toContain('font-family: Anton');
-    expect(source).toContain('fonts/bebas-neue-latin-400-normal.woff2');
-    expect(source).toContain('fonts/bebas-neue-latin-ext-400-normal.woff2');
-    expect(source).toContain('fonts/montserrat-latin-700-normal.woff2');
-    expect(source).toContain('fonts/montserrat-latin-ext-700-normal.woff2');
-    expect(source).toContain('font-family: "Bebas Neue",');
-    expect(source).toMatch(/\.abbr,\s*\.score,\s*\.count,\s*\.inning\s*\{[^}]*font-family:\s*"Bebas Neue"/);
-    expect(sub).toContain('font-family: Montserrat,');
+    expect(source).toMatch(/\.abbr,\s*\.score,\s*\.count,\s*\.inning\s*\{[^}]*font-family:\s*"Segoe UI", "Helvetica Neue", Arial, sans-serif/);
+    expect(source).toMatch(/\.abbr,\s*\.score,\s*\.count,\s*\.inning\s*\{[^}]*font-weight:\s*800/);
+    expect(sub).toContain(`font-family: ${uiSans}`);
     expect(abbr).toContain('font-size: 24px');
+    expect(sub).toContain('font-size: 11px');
     for (const block of [abbr, score]) {
       expect(block).not.toMatch(/overflow:\s*hidden/);
       const line = block.match(/line-height:\s*([0-9.]+)/);
