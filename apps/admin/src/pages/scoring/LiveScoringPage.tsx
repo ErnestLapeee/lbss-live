@@ -56,10 +56,8 @@ function pickLineupFieldingPosition(
   for (const pos of preferred ?? []) {
     if (Number.isInteger(pos) && allowed(pos) && !used.has(pos)) return pos;
   }
-  // Youth games leave the mound empty unless a player is actually a pitcher.
-  // An empty mound is coach pitch: the coach throws and is not in the batting order.
   const pool = youth
-    ? [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16]
+    ? [...Array.from({ length: 9 }, (_, i) => i + 1), 11, 12, 13, 14, 15, 16]
     : Array.from({ length: 10 }, (_, i) => i + 1);
   for (const pos of pool) {
     if (!used.has(pos)) return pos;
@@ -73,27 +71,6 @@ function positionChoices(youth: boolean): Array<[string, string]> {
   for (let pos = 1; pos <= 9; pos++) choices.push([String(pos), POS_LABELS[pos] ?? String(pos)]);
   for (let pos = 11; pos <= 16; pos++) choices.push([String(pos), POS_LABELS[pos] ?? `EF${pos - 10}`]);
   return choices;
-}
-
-function fieldingSpotFace(
-  label: string,
-  fielder: { playerId: number | null; lastName: string } | undefined,
-  jersey: string,
-  coachPitch: boolean,
-) {
-  return (
-    <>
-      <span className="block text-base">{label}</span>
-      {fielder ? (
-        <>
-          <span className="mt-0.5 block font-mono text-xs font-bold tabular-nums text-amber-200">{jersey || '—'}</span>
-          <span className="block truncate text-[10px] text-white/70">{fielder.lastName}</span>
-        </>
-      ) : coachPitch && label === 'P' ? (
-        <span className="mt-0.5 block truncate text-[10px] font-semibold text-amber-200/90">Coach</span>
-      ) : null}
-    </>
-  );
 }
 
 function fieldingGrid(extraPositions: number[]): Array<{ pos: number; label: string }> {
@@ -1005,7 +982,6 @@ export function LiveScoringPage() {
     }));
   }, [defensiveChangeLineup, pendingPositionChanges]);
   const currentPitcher = fieldingLineupActive.find(l => l.position === 1 && l.playerId != null);
-  const coachPitch = youthGame && !currentPitcher;
   const extraFielderPositions = (youthGame ? [...homeLineup, ...awayLineup] : [])
     .map((entry) => entry.position)
     .filter((pos): pos is number => pos != null && pos >= 11);
@@ -2462,11 +2438,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
             </div>
             <div className="flex min-h-0 flex-col overflow-hidden border-t border-white/10 pt-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
               <h3 className="mb-2 shrink-0 text-sm font-bold uppercase text-white/50">Batting order</h3>
-              {youthGame && !currentSetup.some((entry) => entry.position === 1) && (
-                <p className="mb-2 shrink-0 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-                  Coach pitch. No one is the pitcher, so the coach throws and is not in the batting order.
-                </p>
-              )}
               <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-0.5">
                 {currentSetup.map((entry, idx) => {
                   const player =
@@ -2824,17 +2795,12 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                 ? `${currentBatter.firstName} ${currentBatter.lastName}`
                 : <span className="italic text-white/40">(empty)</span>}
             </span>
-            {currentPitcher ? (
+            {currentPitcher && (
               <span className="flex min-w-0 max-w-[46%] items-center justify-end gap-1.5 text-[11px] text-white/70">
                 <JerseyBadge value={jerseyFor(currentPitcher.playerId)} />
                 <span className="truncate">{currentPitcher.lastName}</span>
               </span>
-            ) : coachPitch ? (
-              <span className="flex min-w-0 max-w-[46%] items-center justify-end gap-1.5 text-[11px] text-amber-200/90">
-                <span className="text-[10px] font-bold uppercase text-white/40">P</span>
-                <span className="truncate">Coach</span>
-              </span>
-            ) : null}
+            )}
           </div>
         </div>
       </div>
@@ -2879,18 +2845,13 @@ function needsRunnerAdvanceErrorFieldingPrompt(
               <span className="mr-1.5 font-mono text-amber-200">BO {battingOrderSlot}</span>
               {currentBatter ? `${currentBatter.firstName} ${currentBatter.lastName}` : <span className="italic text-white/40">empty slot</span>}
             </span>
-            {currentPitcher ? (
+            {currentPitcher && (
               <span className="ml-auto flex min-w-0 items-center gap-2 text-sm text-white/75">
                 <span className="text-[10px] font-bold uppercase text-white/40">P</span>
                 <JerseyBadge value={jerseyFor(currentPitcher.playerId)} />
                 <span className="truncate">{currentPitcher.firstName.charAt(0)}. {currentPitcher.lastName}</span>
               </span>
-            ) : coachPitch ? (
-              <span className="ml-auto flex min-w-0 items-center gap-2 text-sm text-amber-200/90">
-                <span className="text-[10px] font-bold uppercase text-white/40">P</span>
-                <span className="truncate">Coach</span>
-              </span>
-            ) : null}
+            )}
           </div>
         </div>
       </div>
@@ -2924,25 +2885,19 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           </div>
 
           {/* Pitcher info with pitch count */}
-          {(currentPitcher || coachPitch) && (
+          {currentPitcher && (
             <div className="bg-scoring-card rounded-lg px-3 py-2 border border-white/5 lg:mb-0">
               <div className="text-[9px] text-white/30 font-bold uppercase tracking-wider mb-0.5">Pitching</div>
-              {currentPitcher ? (
-                <>
-                  <button onClick={() => { setSubTeamId(fieldingTeamId ?? null); setSubPosition(1); setStep('sub_defense'); }}
-                    className="flex w-full items-center gap-2 text-left text-sm font-bold text-white transition-colors hover:text-amber-300">
-                    <JerseyBadge value={jerseyFor(currentPitcher.playerId)} />
-                    <span className="min-w-0 truncate">{currentPitcher.firstName} {currentPitcher.lastName}</span>
-                  </button>
-                  <div className="flex items-center gap-3 mt-1.5 font-mono text-xs">
-                    <div className="text-white/50">P <span className="text-white font-bold">{getCurrentPitcherPitches(currentPitcher.playerId)}</span></div>
-                    <div className="text-green-400/60">B <span className="text-green-400 font-bold">{getCurrentPitcherBalls(currentPitcher.playerId)}</span></div>
-                    <div className="text-yellow-400/60">S <span className="text-yellow-400 font-bold">{getCurrentPitcherStrikes(currentPitcher.playerId)}</span></div>
-                  </div>
-                </>
-              ) : (
-                <p className="text-sm font-bold text-amber-200">Coach</p>
-              )}
+              <button onClick={() => { setSubTeamId(fieldingTeamId ?? null); setSubPosition(1); setStep('sub_defense'); }}
+                className="flex w-full items-center gap-2 text-left text-sm font-bold text-white transition-colors hover:text-amber-300">
+                <JerseyBadge value={jerseyFor(currentPitcher.playerId)} />
+                <span className="min-w-0 truncate">{currentPitcher.firstName} {currentPitcher.lastName}</span>
+              </button>
+              <div className="flex items-center gap-3 mt-1.5 font-mono text-xs">
+                <div className="text-white/50">P <span className="text-white font-bold">{getCurrentPitcherPitches(currentPitcher.playerId)}</span></div>
+                <div className="text-green-400/60">B <span className="text-green-400 font-bold">{getCurrentPitcherBalls(currentPitcher.playerId)}</span></div>
+                <div className="text-yellow-400/60">S <span className="text-yellow-400 font-bold">{getCurrentPitcherStrikes(currentPitcher.playerId)}</span></div>
+              </div>
             </div>
           )}
           </div>
@@ -3433,7 +3388,13 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                         return (
                           <button key={p.pos} type="button" onClick={() => setRunnerAdvanceErrorFielding([...runnerAdvanceErrorFielding, p.pos])}
                             className="py-3 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-bold rounded-lg transition-colors">
-                            {fieldingSpotFace(p.label, fielder, jerseyFor(fielder?.playerId), coachPitch)}
+                            <span className="block text-base">{p.label}</span>
+                            {fielder && (
+                              <>
+                                <span className="mt-0.5 block font-mono text-xs font-bold tabular-nums text-amber-200">{jerseyFor(fielder.playerId) || '—'}</span>
+                                <span className="block truncate text-[10px] text-white/70">{fielder.lastName}</span>
+                              </>
+                            )}
                           </button>
                         );
                       })}
@@ -3537,7 +3498,13 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                           return (
                             <button key={p.pos} onClick={() => setRunnerOutFielding([...runnerOutFielding, p.pos])}
                               className="py-3 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-bold rounded-lg transition-colors">
-                              {fieldingSpotFace(p.label, fielder, jerseyFor(fielder?.playerId), coachPitch)}
+                              <span className="block text-base">{p.label}</span>
+                              {fielder && (
+                              <>
+                                <span className="mt-0.5 block font-mono text-xs font-bold tabular-nums text-amber-200">{jerseyFor(fielder.playerId) || '—'}</span>
+                                <span className="block truncate text-[10px] text-white/70">{fielder.lastName}</span>
+                              </>
+                            )}
                             </button>
                           );
                         })}
@@ -3836,7 +3803,13 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                             return (
                               <button key={p.pos} onClick={() => setRunnerActionFielding([...runnerActionFielding, p.pos])}
                                 className="py-3 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-bold rounded-lg transition-colors">
-                                {fieldingSpotFace(p.label, fielder, jerseyFor(fielder?.playerId), coachPitch)}
+                                <span className="block text-base">{p.label}</span>
+                                {fielder && (
+                              <>
+                                <span className="mt-0.5 block font-mono text-xs font-bold tabular-nums text-amber-200">{jerseyFor(fielder.playerId) || '—'}</span>
+                                <span className="block truncate text-[10px] text-white/70">{fielder.lastName}</span>
+                              </>
+                            )}
                               </button>
                             );
                           })}
@@ -3919,7 +3892,13 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                           return (
                             <button key={p.pos} onClick={() => setRunnerActionFielding([...runnerActionFielding, p.pos])}
                               className="py-3 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-bold rounded-lg transition-colors">
-                              {fieldingSpotFace(p.label, fielder, jerseyFor(fielder?.playerId), coachPitch)}
+                              <span className="block text-base">{p.label}</span>
+                              {fielder && (
+                              <>
+                                <span className="mt-0.5 block font-mono text-xs font-bold tabular-nums text-amber-200">{jerseyFor(fielder.playerId) || '—'}</span>
+                                <span className="block truncate text-[10px] text-white/70">{fielder.lastName}</span>
+                              </>
+                            )}
                             </button>
                           );
                         })}
