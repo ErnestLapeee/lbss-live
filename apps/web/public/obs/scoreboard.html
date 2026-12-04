@@ -217,7 +217,7 @@
       overflow: visible;
       color: #fff;
       font-family: Montserrat, "Liberation Sans", Arial, Helvetica, sans-serif;
-      font-size: 15px;
+      font-size: 11px;
       font-weight: 700;
       font-synthesis: none;
       letter-spacing: 0.03em;
@@ -679,11 +679,6 @@
       if (!line) {
         el.removeAttribute('title');
         return;
-      }
-      let size = 15;
-      while (el.clientWidth && el.scrollWidth > el.clientWidth + 1 && size > 11) {
-        size -= 1;
-        el.style.fontSize = size + 'px';
       }
       if (line.length > 28) el.title = line;
       else el.removeAttribute('title');
