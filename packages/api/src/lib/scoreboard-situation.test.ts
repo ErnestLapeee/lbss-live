@@ -478,6 +478,41 @@ test('the leadoff batter is named before the first pitch', () => {
   assert.equal(matchup.batterOrder, 1);
 });
 
+test('a youth lineup with no pitcher is coach pitch and stays off the overlay', () => {
+  const matchup = broadcastMatchup({
+    state: { inning: 1, half: 'top' },
+    homeTeamId: 1,
+    awayTeamId: 2,
+    events: [
+      { eventNumber: 1, inning: 1, half: 'top', batterId: 10, pitcherId: null, eventType: 'pitch', eventDetail: 'strike' },
+    ],
+    youth: true,
+    lineup: [
+      { teamId: 2, playerId: 10, battingOrder: 1, position: 8, isStarter: true, isActive: true },
+      { teamId: 1, playerId: 30, battingOrder: 1, position: 2, isStarter: true, isActive: true },
+    ],
+  });
+  assert.equal(matchup.pitcherId, null);
+  assert.equal(matchup.pitchCount, null);
+  const board = scoreboardSituation({
+    id: 1,
+    status: 'live',
+    state: initialGameState(),
+    awayName: 'Away',
+    awayShort: null,
+    homeName: 'Home',
+    homeShort: null,
+    awayLogoUrl: null,
+    homeLogoUrl: null,
+    pitcherName: null,
+    pitchCount: matchup.pitchCount,
+    batterName: 'Lee',
+    batterOrder: 1,
+    batterAvg: '.250',
+  });
+  assert.equal(board.pitcherName, null);
+});
+
 test('a lineup pitcher is shown with a zero count before the first pitch', () => {
   const matchup = broadcastMatchup({
     state: { inning: 1, half: 'top' },
