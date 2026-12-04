@@ -434,29 +434,27 @@ export function LiveGameClient({
   const viewAsFinal = isFinal || game?.status === 'final';
 
   const displayLineScores = useMemo(() => {
-    const rawAway = evtLineScore.away;
-    const rawHome = evtLineScore.home;
-    if (viewAsFinal) {
-      return buildPublicLineScores({
-        awayScoring: rawAway,
-        homeScoring: rawHome,
-        bounds: lineBounds,
-        gameStatus: 'final',
-        isFinalized: !!(game as { isFinalized?: boolean })?.isFinalized,
-        awayRuns: displayScore.away,
-        homeRuns: displayScore.home,
-        currentInning: game?.currentInning ?? null,
-        currentHalf: game?.currentHalf ?? null,
-      });
-    }
-    if (gameState?.awayLineScore?.length || gameState?.homeLineScore?.length) {
-      return {
-        awayLineScore: gameState!.awayLineScore,
-        homeLineScore: gameState!.homeLineScore,
-      };
-    }
-    return { awayLineScore: rawAway, homeLineScore: rawHome };
-  }, [viewAsFinal, evtLineScore, lineBounds, game, gameState, displayScore.away, displayScore.home]);
+    // Socket state is the latest run totals, but it also pre-fills the next
+    // half with 0. Played vs not-yet-reached is decided from the inning, not
+    // from how long those arrays happen to be. Event totals cover the first
+    // paint, before a game:update arrives.
+    const awayScoring = gameState?.awayLineScore ?? evtLineScore.away;
+    const homeScoring = gameState?.homeLineScore ?? evtLineScore.home;
+    return buildPublicLineScores({
+      awayScoring,
+      homeScoring,
+      bounds: lineBounds,
+      gameStatus: viewAsFinal ? 'final' : (gameStatus ?? game?.status ?? 'scheduled'),
+      isFinalized: viewAsFinal && !!(game as { isFinalized?: boolean })?.isFinalized,
+      awayRuns: displayScore.away,
+      homeRuns: displayScore.home,
+      // Live inning comes from the socket. A final game must not invent "top of
+      // the 1st" when the stored half is missing — that would turn a played
+      // home 9th into the walk-off X.
+      currentInning: viewAsFinal ? (game?.currentInning ?? null) : displayInning,
+      currentHalf: viewAsFinal ? (game?.currentHalf ?? null) : displayHalf,
+    });
+  }, [viewAsFinal, evtLineScore, lineBounds, game, gameState, gameStatus, displayScore.away, displayScore.home, displayInning, displayHalf]);
 
   const awayLineScore = displayLineScores.awayLineScore;
   const homeLineScore = displayLineScores.homeLineScore;
@@ -1517,12 +1515,11 @@ export function LiveGameClient({
                         <div className="text-[11px] text-text-muted sm:hidden">{awayTeamHitsDisplay} H · {errorCounts.away} E</div>
                       </td>
                   {Array.from({ length: maxInnings }, (_, i) => {
-                    const hasVal = i < awayLineScore.length;
+                    const cell = i < awayLineScore.length ? awayLineScore[i] : null;
                     const isCurrent = status === 'live' && i + 1 === displayInning && displayHalf === 'top';
-                    const isFuture = i + 1 > Math.max(awayLineScore.length, homeLineScore.length);
                     return (
-                      <td key={i} className={`py-2 text-center tabular-nums ${isCurrent ? 'text-live font-bold' : hasVal ? 'text-text-muted' : 'text-text-faint'}`}>
-                        {hasVal ? formatLineScoreCell(awayLineScore[i]!) : (isCurrent ? '•' : isFuture ? '' : '')}
+                      <td key={i} className={`py-2 text-center tabular-nums ${isCurrent ? 'text-live font-bold' : cell != null ? 'text-text-muted' : 'text-text-faint'}`}>
+                        {formatLineScoreCell(cell)}
                       </td>
                     );
                   })}
@@ -1542,14 +1539,11 @@ export function LiveGameClient({
                     <div className="text-[11px] text-text-muted sm:hidden">{homeTeamHitsDisplay} H · {errorCounts.home} E</div>
                   </td>
                   {Array.from({ length: maxInnings }, (_, i) => {
-                    const hasVal = i < homeLineScore.length;
+                    const cell = i < homeLineScore.length ? homeLineScore[i] : null;
                     const isCurrent = status === 'live' && i + 1 === displayInning && displayHalf === 'bot';
-                    // If it's top of this inning, home hasn't batted — show empty, not 0
-                    const isTopOfThis = status === 'live' && i + 1 === displayInning && displayHalf === 'top';
-                    const isFuture = i + 1 > Math.max(awayLineScore.length, homeLineScore.length);
                     return (
-                      <td key={i} className={`py-2 text-center tabular-nums ${isCurrent ? 'text-live font-bold' : hasVal ? 'text-text-muted' : 'text-text-faint'}`}>
-                        {hasVal ? formatLineScoreCell(homeLineScore[i]!) : (isCurrent ? '•' : (isTopOfThis || isFuture) ? '' : '')}
+                      <td key={i} className={`py-2 text-center tabular-nums ${isCurrent ? 'text-live font-bold' : cell != null ? 'text-text-muted' : 'text-text-faint'}`}>
+                        {formatLineScoreCell(cell)}
                       </td>
                     );
                   })}

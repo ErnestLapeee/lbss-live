@@ -20,6 +20,23 @@ export function boundsFromEvents(
   return { maxTop, maxBot };
 }
 
+/** Last inning (1-based) with a non-zero total. Trailing zeros are padding, not extra innings. */
+function lastScoringInning(scores: readonly number[]): number {
+  let last = 0;
+  for (let i = 0; i < scores.length; i++) {
+    if (Number(scores[i]) !== 0) last = i + 1;
+  }
+  return last;
+}
+
+/**
+ * Public line-score columns.
+ *
+ * A cell is 0 when that half has started and produced no runs: every completed
+ * half, and the half the team is batting now. A half that has not been reached
+ * is omitted (formatLineScoreCell renders that as blank). Completed 0-run
+ * innings stay 0 — they are not trimmed just because both teams were scoreless.
+ */
 export function buildPublicLineScores(input: {
   awayScoring: number[];
   homeScoring: number[];
@@ -32,53 +49,60 @@ export function buildPublicLineScores(input: {
   currentHalf: string | null;
 }): { awayLineScore: number[]; homeLineScore: number[] } {
   const isFinal = input.gameStatus === 'final' || input.isFinalized;
+  const inProgress = !isFinal && (input.gameStatus === 'live' || input.gameStatus === 'suspended');
 
   let maxTop = input.bounds.maxTop;
   let maxBot = input.bounds.maxBot;
-  const scoringLen = Math.max(input.awayScoring.length, input.homeScoring.length, 1);
+  const inning = input.currentInning;
+  const half = input.currentHalf;
+
+  if (inProgress && inning != null && inning >= 1) {
+    maxTop = Math.max(maxTop, inning);
+    const botThrough = half === 'bot' ? inning : inning - 1;
+    maxBot = Math.max(maxBot, botThrough);
+  }
 
   if (maxTop === 0 && maxBot === 0) {
-    maxTop = scoringLen;
-    maxBot = scoringLen;
+    const scoringLen = Math.max(input.awayScoring.length, input.homeScoring.length, isFinal ? 1 : 0);
+    if (scoringLen > 0) {
+      maxTop = scoringLen;
+      maxBot = scoringLen;
+    }
   }
 
   if (
     isFinal &&
     maxTop === maxBot &&
     input.awayRuns > input.homeRuns &&
-    input.currentHalf === 'top' &&
-    input.currentInning != null &&
-    input.currentInning >= 1
+    half === 'top' &&
+    inning != null &&
+    inning >= 1
   ) {
-    maxTop = Math.max(maxTop, input.currentInning);
-    maxBot = Math.max(0, input.currentInning - 1);
+    maxTop = Math.max(maxTop, inning);
+    maxBot = Math.max(0, inning - 1);
   }
 
-  let columns = Math.max(maxTop, maxBot, input.awayScoring.length, input.homeScoring.length, 1);
+  maxTop = Math.max(maxTop, lastScoringInning(input.awayScoring));
+  maxBot = Math.max(maxBot, lastScoringInning(input.homeScoring));
 
-  const away = Array.from({ length: columns }, (_, i) => Number(input.awayScoring[i] ?? 0));
-  const home = Array.from({ length: columns }, (_, i) => Number(input.homeScoring[i] ?? 0));
+  const away = Array.from({ length: Math.max(0, maxTop) }, (_, i) => Number(input.awayScoring[i] ?? 0));
 
-  if (isFinal && maxTop > maxBot && maxTop >= 1 && input.awayRuns > input.homeRuns) {
-    home[maxTop - 1] = LINE_SCORE_X_MARKER;
-  }
+  const homeSkippedLast =
+    isFinal && maxTop > maxBot && maxTop >= 1 && input.awayRuns > input.homeRuns;
+  const homeLen = homeSkippedLast ? maxTop : Math.max(0, maxBot);
+  const home = Array.from({ length: homeLen }, (_, i) => Number(input.homeScoring[i] ?? 0));
+  if (homeSkippedLast) home[maxTop - 1] = LINE_SCORE_X_MARKER;
 
-  while (columns > 1) {
-    const j = columns - 1;
-    if (away[j] === 0 && home[j] === 0) {
-      columns -= 1;
-    } else {
-      break;
-    }
-  }
-
-  return {
-    awayLineScore: away.slice(0, columns),
-    homeLineScore: home.slice(0, columns),
-  };
+  return { awayLineScore: away, homeLineScore: home };
 }
 
-export function formatLineScoreCell(value: number): string {
+/**
+ * "0" is a half that has started, including the one at bat, with no runs.
+ * Null or undefined is a half that has not been reached.
+ * LINE_SCORE_X_MARKER is the unplayed bottom of a game the visitors already won.
+ */
+export function formatLineScoreCell(value: number | null | undefined): string {
+  if (value == null) return '';
   if (value === LINE_SCORE_X_MARKER) return 'X';
   return String(value);
 }
