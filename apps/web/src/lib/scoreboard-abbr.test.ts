@@ -47,12 +47,14 @@ describe('scorebug type', () => {
     const score = source.slice(source.indexOf('.score {'), source.indexOf('.sub {'));
     const sub = source.slice(source.indexOf('.sub {'), source.indexOf('.situation {'));
     expect(source).not.toContain('fonts.googleapis.com');
-    expect(source).toContain('fonts/anton-latin-400-normal.woff2');
-    expect(source).toContain('fonts/anton-latin-ext-400-normal.woff2');
+    expect(source).not.toContain('fonts/anton-');
+    expect(source).not.toContain('font-family: Anton');
+    expect(source).toContain('fonts/bebas-neue-latin-400-normal.woff2');
+    expect(source).toContain('fonts/bebas-neue-latin-ext-400-normal.woff2');
     expect(source).toContain('fonts/montserrat-latin-700-normal.woff2');
     expect(source).toContain('fonts/montserrat-latin-ext-700-normal.woff2');
-    expect(source).toContain('font-family: Anton,');
-    expect(source).toMatch(/\.abbr,\s*\.score,\s*\.count,\s*\.inning\s*\{[^}]*font-family:\s*Anton/);
+    expect(source).toContain('font-family: "Bebas Neue",');
+    expect(source).toMatch(/\.abbr,\s*\.score,\s*\.count,\s*\.inning\s*\{[^}]*font-family:\s*"Bebas Neue"/);
     expect(sub).toContain('font-family: Montserrat,');
     expect(abbr).toContain('font-size: 27px');
     for (const block of [abbr, score]) {
