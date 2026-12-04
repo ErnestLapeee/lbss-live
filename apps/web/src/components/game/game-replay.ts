@@ -1,6 +1,6 @@
 import { applyEvent, initialGameState, isRunnerOnlyEvent, type GameEvent } from '@lbss/shared';
 import { formatPlayByPlay, type PlayInput } from '@/lib/format-play';
-import { batterBoxExit, batterBoxPoint, FIELD_LANDMARKS, FIELDER_SPOTS, HOME_PLATE } from '@/components/stats/ballpark-3d';
+import { batterBoxPoint, FIELD_LANDMARKS, FIELDER_SPOTS, HOME_PLATE } from '@/components/stats/ballpark-3d';
 import {
   buildTrajectory3D,
   fieldToWorld,
@@ -653,12 +653,11 @@ function outCue(occupant: Occupant, from: Stand, batterBats?: string | null): Ru
     x: start.x + (bag.x - start.x) * 0.8,
     y: start.y + (bag.y - start.y) * 0.8,
   };
-  const path = from === 'home' ? [start, batterBoxExit(batterBats), stop] : [start, stop];
   return {
     id: occupant.id,
     name: occupant.name,
     action: 'out',
-    points: resample(path),
+    points: resample([start, stop]),
     steps: 1,
     seconds: runnerDuration('out', 1),
     goal,
@@ -697,9 +696,6 @@ function routePoints(
     if (key === 'home') return batterBoxPoint(batterBats);
     return FIELD_LANDMARKS[key];
   });
-  if (keys[0] === 'home' && stops.length > 1) {
-    stops.splice(1, 0, batterBoxExit(batterBats));
-  }
   return { points: resample(stops), steps: Math.max(1, keys.length - 1) };
 }
 
