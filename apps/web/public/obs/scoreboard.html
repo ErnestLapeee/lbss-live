@@ -183,9 +183,9 @@
       min-width: 0;
       overflow: visible;
       color: #fff;
-      /* One size for both rows. 27px is the shared Bebas Neue size. A longer name
+      /* One size for both rows. 24px is the shared Bebas Neue size. A longer name
          steps both rows down together in fitTeamNames. */
-      font-size: 27px;
+      font-size: 24px;
       letter-spacing: 0.04em;
       line-height: 1.2;
       text-transform: uppercase;
@@ -474,7 +474,7 @@
       if (!els.length || els.some((el) => !el.clientWidth)) return;
       const fits = () => els.every((el) => el.scrollWidth <= el.clientWidth + 1);
       if (fits()) return;
-      let size = parseFloat(getComputedStyle(els[0]).fontSize) || 27;
+      let size = parseFloat(getComputedStyle(els[0]).fontSize) || 24;
       while (!fits() && size > 16) {
         size -= 1;
         for (const el of els) el.style.fontSize = size + 'px';

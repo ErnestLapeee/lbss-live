@@ -56,7 +56,7 @@ describe('scorebug type', () => {
     expect(source).toContain('font-family: "Bebas Neue",');
     expect(source).toMatch(/\.abbr,\s*\.score,\s*\.count,\s*\.inning\s*\{[^}]*font-family:\s*"Bebas Neue"/);
     expect(sub).toContain('font-family: Montserrat,');
-    expect(abbr).toContain('font-size: 27px');
+    expect(abbr).toContain('font-size: 24px');
     for (const block of [abbr, score]) {
       expect(block).not.toMatch(/overflow:\s*hidden/);
       const line = block.match(/line-height:\s*([0-9.]+)/);
