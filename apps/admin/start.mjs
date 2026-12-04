@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { injectedPublicWebOrigin } from './resolve-public-web-origin.mjs';
 
 const require = createRequire(import.meta.url);
 const httpProxy = require('http-proxy');
@@ -37,19 +38,11 @@ function resolveUpstreamOrigin() {
 const upstreamOrigin = resolveUpstreamOrigin();
 
 fs.mkdirSync(distDir, { recursive: true });
-function resolvePublicWebOrigin() {
-  const raw = (process.env.WEB_URL || process.env.VITE_WEB_URL || '').trim();
-  if (!raw) return '';
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
-    return url.origin;
-  } catch {
-    return '';
-  }
-}
-
-const publicWebOrigin = resolvePublicWebOrigin();
+// Publish only a non-loopback WEB_URL / VITE_WEB_URL. A localhost value is the local
+// CORS default and must not become the overlay link on the deployed admin. The page
+// then uses http://localhost:3000 only when it was opened on localhost, and the
+// production public site otherwise.
+const publicWebOrigin = injectedPublicWebOrigin(process.env);
 fs.writeFileSync(
   path.join(distDir, 'config.js'),
   `window.__LBSS_API_URL__="";\nwindow.__LBSS_WEB_URL__=${JSON.stringify(publicWebOrigin)};\n`,
