@@ -11,6 +11,7 @@ import {
   playerSeasonFielding,
   standings,
   teams,
+  leagues,
 } from '../db/schema/index.js';
 import { eq, and, sql, desc } from 'drizzle-orm';
 import {
@@ -513,8 +514,9 @@ export async function finalizeGameInTransaction(
   );
 
   const pitcherIds = new Set([...pitcherAgg.keys()]);
+  const coachPitch = await leagueUsesCoachPitch(conn, game.leagueId);
 
-  for (const pitcherId of pitcherIds) {
+  if (!coachPitch) for (const pitcherId of pitcherIds) {
     const a = pitcherAgg.get(pitcherId);
     if (!a) continue;
     const pitcherEvent = eventsForPitching.find((e) => e.pitcherId === pitcherId);
@@ -606,7 +608,9 @@ export async function finalizeGameInTransaction(
   }
 
   /* ── Pitcher Win / Loss decisions ── */
-  await assignPitcherDecisions(conn, gameId, game, eventsForPitching, lineups, pitcherAgg, playerTeamMap);
+  if (!coachPitch) {
+    await assignPitcherDecisions(conn, gameId, game, eventsForPitching, lineups, pitcherAgg, playerTeamMap);
+  }
 
   /* ── Per-game FIELDING stats ── */
 
@@ -909,6 +913,16 @@ function resolvePitcherOfRecord(
     }
   }
   return bestId;
+}
+
+async function leagueUsesCoachPitch(conn: ScoringDbConnection, leagueId: number | null | undefined): Promise<boolean> {
+  if (leagueId == null) return false;
+  const [row] = await conn
+    .select({ coachPitch: leagues.coachPitch })
+    .from(leagues)
+    .where(eq(leagues.id, leagueId))
+    .limit(1);
+  return row?.coachPitch === true;
 }
 
 async function assignPitcherDecisions(

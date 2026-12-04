@@ -76,6 +76,9 @@ async function ensurePlayoffsTables(): Promise<void> {
     sql`ALTER TABLE seasons ADD COLUMN IF NOT EXISTS league_level varchar(20) NOT NULL DEFAULT 'adult'`,
   );
   await db.execute(sql`ALTER TABLE seasons ADD COLUMN IF NOT EXISTS youth_rules jsonb DEFAULT '{}'::jsonb`);
+  await db.execute(
+    sql`ALTER TABLE leagues ADD COLUMN IF NOT EXISTS coach_pitch boolean NOT NULL DEFAULT false`,
+  );
 
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS playoffs (

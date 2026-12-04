@@ -1,7 +1,18 @@
 import type { FastifyInstance } from 'fastify';
 import { db } from '../../db/index.js';
-import { leagueTeams, leagues, playerSeasons, seasons, standings, teams } from '../../db/schema/index.js';
+import { games, leagueTeams, leagues, playerGamePitching, playerSeasons, seasons, standings, teams } from '../../db/schema/index.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
+import { recomputeSeasonPitching } from '../../services/finalize-game.js';
+
+/** Drop stored pitching lines for every game in this age group, then rebuild the season totals. */
+async function clearCoachPitchStats(leagueId: number, seasonId: number) {
+  const rows = await db.select({ id: games.id }).from(games).where(eq(games.leagueId, leagueId));
+  const ids = rows.map((row) => row.id);
+  if (ids.length > 0) {
+    await db.delete(playerGamePitching).where(inArray(playerGamePitching.gameId, ids));
+  }
+  await recomputeSeasonPitching(seasonId);
+}
 
 export async function adminLeaguesRoutes(app: FastifyInstance) {
   // GET / - list all leagues
@@ -16,6 +27,7 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
         slug: leagues.slug,
         sport: leagues.sport,
         level: leagues.level,
+        coachPitch: leagues.coachPitch,
         createdAt: leagues.createdAt,
       }).from(leagues);
       return reply.send(result);
@@ -33,10 +45,11 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
       slug: string;
       sport?: string;
       level?: string;
+      coachPitch?: boolean;
     };
   }>('/', async (request, reply) => {
     try {
-      const { seasonId, name, slug, sport, level } = request.body ?? {};
+      const { seasonId, name, slug, sport, level, coachPitch } = request.body ?? {};
       if (!seasonId || !name || !slug) {
         return reply.status(400).send({ message: 'seasonId, name, and slug required' });
       }
@@ -49,6 +62,7 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
           slug,
           sport: sport ?? 'baseball',
           level: level ?? 'senior',
+          coachPitch: coachPitch === true,
         })
         .returning();
 
@@ -242,6 +256,7 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
       slug?: string;
       sport?: string;
       level?: string;
+      coachPitch?: boolean;
     };
   }>('/:id', async (request, reply) => {
     try {
@@ -250,7 +265,16 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'Invalid league id' });
       }
 
-      const { seasonId, name, slug, sport, level } = request.body ?? {};
+      const { seasonId, name, slug, sport, level, coachPitch } = request.body ?? {};
+
+      const [existing] = await db
+        .select({ seasonId: leagues.seasonId, coachPitch: leagues.coachPitch })
+        .from(leagues)
+        .where(eq(leagues.id, id))
+        .limit(1);
+      if (!existing) {
+        return reply.status(404).send({ message: 'League not found' });
+      }
 
       const [league] = await db
         .update(leagues)
@@ -260,12 +284,17 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
           ...(slug !== undefined && { slug }),
           ...(sport !== undefined && { sport }),
           ...(level !== undefined && { level }),
+          ...(coachPitch !== undefined && { coachPitch: coachPitch === true }),
         })
         .where(eq(leagues.id, id))
         .returning();
 
       if (!league) {
         return reply.status(404).send({ message: 'League not found' });
+      }
+
+      if (coachPitch === true && existing.coachPitch !== true) {
+        await clearCoachPitchStats(id, existing.seasonId);
       }
 
       return reply.send(league);

@@ -3,6 +3,7 @@ import {
   serial,
   integer,
   varchar,
+  boolean,
   timestamp,
   index,
   uniqueIndex,
@@ -20,6 +21,8 @@ export const leagues = pgTable(
     slug: varchar('slug', { length: 100 }).notNull(),
     sport: varchar('sport', { length: 20 }).default('baseball'),
     level: varchar('level', { length: 20 }).default('senior'),
+    /** Youth age groups only. The coach throws, so pitching lines are not counted and the overlay hides the pitcher. */
+    coachPitch: boolean('coach_pitch').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
   },
   (table) => [

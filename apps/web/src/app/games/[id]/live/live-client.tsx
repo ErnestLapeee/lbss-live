@@ -86,6 +86,8 @@ interface GameData {
   umpire?: string | null;
   officialScorer?: string | null;
   scheduledAt: string;
+  /** Set on a youth age group. Pitching lines and the overlay pitcher are omitted. */
+  coachPitch?: boolean;
 }
 
 function ScoreboardTeamLogo({
@@ -679,6 +681,7 @@ export function LiveGameClient({
 
   // Build live pitching stats from events (same R/ER rules as finalizeGame — @lbss/shared)
   const livePitchingMap = useMemo(() => {
+    if (game?.coachPitch) return {};
     const pitcherTeamById = new Map<number, number>();
     const eventsWithPitchers = events.map(e => {
       const fieldingTeamId = e.half === 'top' ? game?.homeTeamId : game?.awayTeamId;
@@ -763,6 +766,7 @@ export function LiveGameClient({
   }, [events, game, lineups, positionMapsByEvent]);
 
   const homePitching = useMemo(() => {
+    if (game?.coachPitch) return [];
     const finalized = pitchingBox.filter(p => p.teamId === game?.homeTeamId);
     if (status === 'final' && finalized.length > 0) {
       return finalized.map(p => {
@@ -785,6 +789,7 @@ export function LiveGameClient({
   }, [pitchingBox, game, livePitchingMap, lineups, status]);
 
   const awayPitching = useMemo(() => {
+    if (game?.coachPitch) return [];
     const finalized = pitchingBox.filter(p => p.teamId === game?.awayTeamId);
     if (status === 'final' && finalized.length > 0) {
       return finalized.map(p => {

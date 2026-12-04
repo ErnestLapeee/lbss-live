@@ -81,6 +81,16 @@ function toScoreboardEvent(row: {
   };
 }
 
+async function leagueCoachPitch(leagueId: number | null | undefined): Promise<boolean> {
+  if (leagueId == null) return false;
+  const [row] = await db
+    .select({ coachPitch: leagues.coachPitch })
+    .from(leagues)
+    .where(eq(leagues.id, leagueId))
+    .limit(1);
+  return row?.coachPitch === true;
+}
+
 export async function gamesRoutes(app: FastifyInstance) {
   // GET / - list games with optional filters: seasonId, leagueId, status, from/to dates
   app.get<{
@@ -496,6 +506,7 @@ export async function gamesRoutes(app: FastifyInstance) {
         awayTeamShortName: awayTeam?.shortName ?? null,
         homeTeamLogoUrl: homeTeam?.logoUrl ?? null,
         awayTeamLogoUrl: awayTeam?.logoUrl ?? null,
+        coachPitch: await leagueCoachPitch(game.leagueId),
       });
     } catch (err) {
       request.log.error(err);
@@ -640,6 +651,7 @@ export async function gamesRoutes(app: FastifyInstance) {
           awayTeamId: games.awayTeamId,
           seasonId: leagues.seasonId,
           leagueLevel: seasons.leagueLevel,
+          coachPitch: leagues.coachPitch,
         })
         .from(games)
         .leftJoin(leagues, eq(games.leagueId, leagues.id))
@@ -769,8 +781,8 @@ export async function gamesRoutes(app: FastifyInstance) {
         homeShort: home?.shortName,
         awayLogoUrl: away?.logoUrl,
         homeLogoUrl: home?.logoUrl,
-        pitcherName: pitcher ? broadcastPlayerName(pitcher.firstName, pitcher.lastName) : null,
-        pitchCount: matchup.pitchCount,
+        pitcherName: game.coachPitch ? null : (pitcher ? broadcastPlayerName(pitcher.firstName, pitcher.lastName) : null),
+        pitchCount: game.coachPitch ? null : matchup.pitchCount,
         batterName: batter ? broadcastPlayerName(batter.firstName, batter.lastName) : null,
         batterOrder: matchup.batterOrder,
         batterAvg: resolveBatterAverage(avgRows, gameAvgRows, battingTeamId, liveCounts),
@@ -823,6 +835,15 @@ export async function gamesRoutes(app: FastifyInstance) {
     try {
       const id = parseInt(request.params.id, 10);
       if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
+
+      const [boxGame] = await db
+        .select({ leagueId: games.leagueId })
+        .from(games)
+        .where(eq(games.id, id))
+        .limit(1);
+      if (boxGame && await leagueCoachPitch(boxGame.leagueId)) {
+        return reply.send([]);
+      }
 
       const stats = await db
         .select({

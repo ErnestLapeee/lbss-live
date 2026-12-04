@@ -24,6 +24,7 @@ export function LeaguesPage() {
     seasonId: '',
     sport: 'baseball',
     level: 'senior',
+    coachPitch: false,
   });
   const [saving, setSaving] = useState(false);
 
@@ -59,6 +60,7 @@ export function LeaguesPage() {
       seasonId: selectedSeasonId != null ? String(selectedSeasonId) : seasons.length > 0 ? String(seasons[0].id) : '',
       sport: 'baseball',
       level: youth ? 'youth' : 'senior',
+      coachPitch: false,
     });
     setShowForm(true);
   };
@@ -71,6 +73,7 @@ export function LeaguesPage() {
       seasonId: String(item.seasonId ?? ''),
       sport: item.sport ?? 'baseball',
       level: item.level ?? 'senior',
+      coachPitch: item.coachPitch === true,
     });
     setShowForm(true);
   };
@@ -93,6 +96,7 @@ export function LeaguesPage() {
         seasonId: parseInt(youth && selectedSeasonId != null ? String(selectedSeasonId) : form.seasonId, 10),
         sport: youth ? 'baseball' : form.sport,
         level: youth ? 'youth' : form.level,
+        coachPitch: youth ? form.coachPitch : false,
       };
       if (editing) {
         await apiPut(`/admin/leagues/${editing.id}`, payload);
@@ -151,19 +155,20 @@ export function LeaguesPage() {
               <th className="px-4 py-3 text-left font-semibold text-text-muted">Season Year</th>
               {!youth && <th className="px-4 py-3 text-left font-semibold text-text-muted">Sport</th>}
               {!youth && <th className="px-4 py-3 text-left font-semibold text-text-muted">Level</th>}
+              {youth && <th className="px-4 py-3 text-left font-semibold text-text-muted">Coach pitch</th>}
               <th className="px-4 py-3 text-left font-semibold text-text-muted">Actions</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
               <tr>
-                <td className="px-4 py-8 text-center text-text-muted" colSpan={youth ? 3 : 5}>
+                <td className="px-4 py-8 text-center text-text-muted" colSpan={youth ? 4 : 5}>
                   Loading...
                 </td>
               </tr>
             ) : filteredItems.length === 0 ? (
               <tr>
-                <td className="px-4 py-8 text-center text-text-muted" colSpan={youth ? 3 : 5}>
+                <td className="px-4 py-8 text-center text-text-muted" colSpan={youth ? 4 : 5}>
                   {youth
                     ? 'No age groups yet. Add U12, U15, and so on.'
                     : items.length === 0
@@ -178,6 +183,7 @@ export function LeaguesPage() {
                   <td className="px-4 py-3">{seasonMap[item.seasonId]?.year ?? '—'}</td>
                   {!youth && <td className="px-4 py-3 capitalize">{item.sport ?? '—'}</td>}
                   {!youth && <td className="px-4 py-3 capitalize">{item.level ?? '—'}</td>}
+                  {youth && <td className="px-4 py-3">{item.coachPitch ? 'On' : 'Off'}</td>}
                   <td className="px-4 py-3">
                     <div className="flex gap-2">
                       <button
@@ -277,6 +283,22 @@ export function LeaguesPage() {
                 </select>
               </div>
               </>
+              )}
+              {youth && (
+                <label className="flex items-start gap-3 rounded-lg border border-border bg-surface-alt px-3 py-3">
+                  <input
+                    type="checkbox"
+                    checked={form.coachPitch}
+                    onChange={(e) => setForm({ ...form, coachPitch: e.target.checked })}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block text-sm font-medium">Coach pitch</span>
+                    <span className="mt-0.5 block text-xs text-text-muted">
+                      Pitching statistics are not counted. Players can still field at pitcher. The overlay hides the pitcher and the pitch count.
+                    </span>
+                  </span>
+                </label>
               )}
               <div className="flex justify-end gap-3 pt-2">
                 <button
