@@ -46,10 +46,15 @@ describe('scorebug type', () => {
     const abbr = source.slice(source.indexOf('.abbr {'), source.indexOf('.score {'));
     const score = source.slice(source.indexOf('.score {'), source.indexOf('.sub {'));
     const sub = source.slice(source.indexOf('.sub {'), source.indexOf('.situation {'));
-    expect(source).toContain('family=Bebas+Neue');
-    expect(source).toContain('family=Montserrat');
-    expect(source).toContain('"Bebas Neue", Oswald');
-    expect(sub).toContain('Montserrat, Inter');
+    expect(source).not.toContain('fonts.googleapis.com');
+    expect(source).toContain('fonts/anton-latin-400-normal.woff2');
+    expect(source).toContain('fonts/anton-latin-ext-400-normal.woff2');
+    expect(source).toContain('fonts/montserrat-latin-700-normal.woff2');
+    expect(source).toContain('fonts/montserrat-latin-ext-700-normal.woff2');
+    expect(source).toContain('font-family: Anton,');
+    expect(source).toMatch(/\.abbr,\s*\.score,\s*\.count,\s*\.inning\s*\{[^}]*font-family:\s*Anton/);
+    expect(sub).toContain('font-family: Montserrat,');
+    expect(abbr).toContain('font-size: 27px');
     for (const block of [abbr, score]) {
       expect(block).not.toMatch(/overflow:\s*hidden/);
       const line = block.match(/line-height:\s*([0-9.]+)/);
