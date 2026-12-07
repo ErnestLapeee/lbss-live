@@ -83,6 +83,46 @@ export function displayEventType(type: string): string {
   return EVENT_TYPE_LABELS[type] ?? type.replace(/_/g, ' ');
 }
 
+export type EditSection = 'Play' | 'Runners' | 'Fielding' | 'Details';
+
+const fieldsBySection: Record<Exclude<EditSection, 'Details'>, (keyof PlayDraft)[]> = {
+  Play: ['eventType', 'batterId', 'pitcherId', 'outsRecorded'],
+  Runners: [...baseFields.map(([key]) => key), 'runsScored', 'rbi', 'runnersScored', 'runnerScoredReasons'],
+  Fielding: [...creditFields.map(([key]) => key), 'fieldingSequence', 'errorsOnPlay'],
+};
+
+const reviewLabels: Partial<Record<keyof PlayDraft, string>> = {
+  eventType: 'Play result', eventDetail: 'Play description', batterId: 'Batter', pitcherId: 'Pitcher',
+  outsRecorded: 'Outs on play', runnersScored: 'Runners who scored', runnerScoredReasons: 'Scoring reasons',
+  rbi: 'RBI', hitLocationX: 'Hit location X', hitLocationY: 'Hit location Y',
+  ...Object.fromEntries(baseFields), ...Object.fromEntries(creditFields),
+};
+
+export function summarizePlayChanges(original: PlayDraft, draft: PlayDraft, playerName: (id: number) => string) {
+  function format(key: keyof PlayDraft, play: PlayDraft): string {
+    const value = play[key];
+    if (key === 'eventType') return displayEventType(play.eventType);
+    if (key === 'eventDetail' && original.eventType === 'adjust_score') {
+      const { awayDelta, homeDelta } = readScoreAdjustment(play.eventDetail);
+      return `Away ${awayDelta > 0 ? '+' : ''}${awayDelta} · Home ${homeDelta > 0 ? '+' : ''}${homeDelta}`;
+    }
+    if (key === 'half') return value === 'top' ? 'Top' : 'Bottom';
+    if (value == null || value === '') return '—';
+    if (Array.isArray(value)) return value.map((v) => typeof v === 'number' ? playerName(v) : v.replace(/_/g, ' ')).join(', ') || '—';
+    if (typeof value === 'number' && key.endsWith('Id')) return playerName(value);
+    return String(value);
+  }
+  return (Object.keys(changedPlayFields(original, draft)) as (keyof PlayDraft)[]).map((key) => {
+    const affectsPitch = key === 'eventDetail' && original.eventType === 'pitch';
+    const affectsScore = key === 'eventDetail' && original.eventType === 'adjust_score';
+    const section: EditSection = affectsPitch || affectsScore || fieldsBySection.Play.includes(key) ? 'Play'
+      : fieldsBySection.Runners.includes(key) ? 'Runners' : fieldsBySection.Fielding.includes(key) ? 'Fielding' : 'Details';
+    const label = affectsPitch ? 'Pitch result' : affectsScore ? 'Score adjustment'
+      : reviewLabels[key] ?? `${key[0].toUpperCase()}${key.slice(1).replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`)}`;
+    return { key, section, label, before: format(key, original), after: format(key, draft) };
+  });
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   return a === b || (Array.isArray(a) && Array.isArray(b) &&
     a.length === b.length && a.every((value, i) => value === b[i]));
@@ -124,7 +164,8 @@ export function changePlayOutcome(draft: PlayDraft, type: string, batterName: st
   const prefix = batterName ? `${batterName}: ` : '';
   const body = detail?.startsWith(prefix) ? detail.slice(prefix.length) : detail;
   const lower = body?.toLowerCase();
-  const oldLabel = [previous, raw].find((text) => lower === text || lower?.startsWith(`${text} `) || lower?.startsWith(`${text}.`));
+  const oldLabel = [previous, raw].find((text) => lower?.startsWith(text) &&
+    (lower.length === text.length || /^[\s.,:;()–-]/.test(lower.slice(text.length))));
   const nextDetail = oldLabel && body
     ? `${detail?.startsWith(prefix) ? prefix : ''}${label}${body.slice(oldLabel.length)}`
     : detail;
