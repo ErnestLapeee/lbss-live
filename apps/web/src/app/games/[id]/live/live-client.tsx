@@ -1629,8 +1629,6 @@ export function LiveGameClient({
               {replayScript && (
                 <GameReplayPanel
                   plays={replayScript.plays}
-                  away={{ name: game.awayTeamName, shortName: game.awayTeamShortName, logoUrl: game.awayTeamLogoUrl }}
-                  home={{ name: game.homeTeamName, shortName: game.homeTeamShortName, logoUrl: game.homeTeamLogoUrl }}
                   jumpEventId={replayJump?.eventId ?? null}
                   jumpNonce={replayJump?.nonce ?? 0}
                   onActiveChange={onReplayCursor}

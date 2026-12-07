@@ -23,25 +23,6 @@ function event(partial: Partial<ReplaySource> & Pick<ReplaySource, 'id' | 'event
 }
 
 describe('game replay', () => {
-  it('records historical count, bases, score and half transitions for the scorebug', () => {
-    const script = buildReplayScript([
-      event({ id: 1, eventType: 'pitch', eventDetail: 'ball', batterId: 7 }),
-      event({ id: 2, eventType: 'single', batterId: 7, runnerFirstId: 7 }),
-      event({ id: 3, eventType: 'home_run', batterId: 9, runnersScored: [7, 9], runsScored: 2 }),
-      event({ id: 4, eventType: 'triple_play', outsRecorded: 3, batterId: 11 }),
-      event({ id: 5, eventType: 'adjust_score', half: 'bot', eventDetail: '{"homeDelta":1,"awayDelta":0}' }),
-    ]);
-    const [pitch, single, homer, lastOut, correction] = script.plays.flatMap((play) => play.beats);
-    expect(pitch?.situation.before).toMatchObject({ balls: 0, awayScore: 0 });
-    expect(pitch?.situation.after).toMatchObject({ balls: 1, awayScore: 0 });
-    expect(single?.situation.after).toMatchObject({ balls: 0, bases: { first: 7 } });
-    expect(homer?.situation.before).toMatchObject({ awayScore: 0, bases: { first: 7 } });
-    expect(homer?.situation.after).toMatchObject({ awayScore: 2, bases: { first: null } });
-    expect(lastOut?.situation.before).toMatchObject({ half: 'top' });
-    expect(lastOut?.situation.after).toMatchObject({ half: 'bot', outs: 0 });
-    expect(correction?.situation.after).toMatchObject({ half: 'bot', awayScore: 2, homeScore: 1 });
-  });
-
   it('delivers a pitch straight to the plate, low, with no invented break', () => {
     const points = pitchDelivery();
     expect(points[0]?.x).toBeCloseTo(0, 5);

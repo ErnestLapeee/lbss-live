@@ -1,4 +1,4 @@
-import { applyEvent, initialGameState, isRunnerOnlyEvent, type GameEvent, type GameState } from '@lbss/shared';
+import { applyEvent, initialGameState, isRunnerOnlyEvent, type GameEvent } from '@lbss/shared';
 import { formatPlayByPlay, type PlayInput } from '@/lib/format-play';
 import { batterBoxPoint, FIELD_LANDMARKS, FIELDER_SPOTS, HOME_PLATE } from '@/components/stats/ballpark-3d';
 import {
@@ -116,12 +116,9 @@ export interface BatterCue {
   bats: string | null;
 }
 
-export type ReplaySituation = Pick<GameState, 'homeScore' | 'awayScore' | 'inning' | 'half' | 'outs' | 'balls' | 'strikes' | 'bases'>;
-
 export interface ReplayBeat {
   eventId: number;
   caption: string;
-  situation: { before: ReplaySituation; after: ReplaySituation };
   /** Seconds of motion. Progress is 1 once this elapses; `duration` adds a short hold. */
   motion: number;
   duration: number;
@@ -145,8 +142,6 @@ export interface ReplayBeat {
    */
   ballArrival: number;
 }
-
-type UnscoredBeat = Omit<ReplayBeat, 'situation'>;
 
 export interface ReplayPlay {
   id: string;
@@ -268,21 +263,16 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
       atBat = batterCue(event, names, atBat);
     }
 
-    const previousState = state;
     const before = basesFromIds(state.bases, names);
     const halfBefore = state.half;
     const inningBefore = state.inning;
     state = applyEvent(state, asEngineEvent(event));
     const halfEnded = state.half !== halfBefore || state.inning !== inningBefore;
-    const record = (beat: UnscoredBeat): ReplayBeat => ({
-      ...finishBeat(beat, event, defense),
-      situation: { before: replaySituation(previousState), after: replaySituation(state) },
-    });
 
     if (event.eventType === 'pitch') {
       if (!open) open = { events: [], beats: [], inning: event.inning, half: event.half };
       open.events.push(event);
-      open.beats.push(record(makeBeat(event.id, pitchCaption(event.eventDetail), { type: 'pitch', points: PITCH_POINTS }, [], before, before, null, atBat, true)));
+      open.beats.push(finishBeat(makeBeat(event.id, pitchCaption(event.eventDetail), { type: 'pitch', points: PITCH_POINTS }, [], before, before, null, atBat, true), event, defense));
       continue;
     }
 
@@ -292,14 +282,14 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
       const runners = event.eventType === 'adjust_score'
         ? []
         : diffRunners(before, after, [], null, names, false, event.eventType, event.batterBats);
-      pushSolo(event, record(makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null, null, true)));
+      pushSolo(event, finishBeat(makeBeat(event.id, formatPlayByPlay(toPlayInput(event)).title, { type: 'hidden' }, runners, before, after, null, null, true), event, defense));
       continue;
     }
 
     if (isRunnerOnlyEvent(event.eventType)) {
       const snapshot = snapshotBases(event, names);
       const runners = diffRunners(before, snapshot, event.runnersScored ?? [], null, names, halfEnded, event.eventType, event.batterBats);
-      const beat = record(makeBeat(
+      const beat = finishBeat(makeBeat(
         event.id,
         formatPlayByPlay(toPlayInput(event)).title,
         { type: 'hidden' },
@@ -309,7 +299,7 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
         null,
         atBat,
         true,
-      ));
+      ), event, defense);
       if (open) {
         open.events.push(event);
         open.beats.push(beat);
@@ -322,16 +312,12 @@ export function buildReplayScript(events: ReplaySource[], context?: ReplayDefens
     if (!open) open = { events: [], beats: [], inning: event.inning, half: event.half };
     const hadPitches = open.events.some((item) => item.eventType === 'pitch');
     open.events.push(event);
-    open.beats.push(record(resultBeat(event, before, halfEnded, names, hadPitches, atBat)));
+    open.beats.push(finishBeat(resultBeat(event, before, halfEnded, names, hadPitches, atBat), event, defense));
     closeOpen();
   }
   closeOpen();
 
   return { plays, playIdByEventId };
-}
-
-function replaySituation({ homeScore, awayScore, inning, half, outs, balls, strikes, bases }: GameState): ReplaySituation {
-  return { homeScore, awayScore, inning, half, outs, balls, strikes, bases };
 }
 
 function batterCue(event: ReplaySource, names: Map<number, string>, previous: BatterCue | null): BatterCue {
@@ -343,7 +329,7 @@ function batterCue(event: ReplaySource, names: Map<number, string>, previous: Ba
   };
 }
 
-function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, names: Map<number, string>, hadPitches: boolean, batter: BatterCue | null): UnscoredBeat {
+function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, names: Map<number, string>, hadPitches: boolean, batter: BatterCue | null): ReplayBeat {
   const title = formatPlayByPlay(toPlayInput(event)).title;
   const snapshot = snapshotBases(event, names);
   const runners = diffRunners(before, snapshot, event.runnersScored ?? [], event.batterId, names, halfEnded, event.eventType, event.batterBats);
@@ -375,7 +361,7 @@ function resultBeat(event: ReplaySource, before: Bases, halfEnded: boolean, name
   return makeBeat(event.id, title, ball, runners, before, basesAfter, event.hitType ?? null, batter, false);
 }
 
-function finishBeat(beat: UnscoredBeat, event: ReplaySource, defense: DefenseBook): UnscoredBeat {
+function finishBeat(beat: ReplayBeat, event: ReplaySource, defense: DefenseBook): ReplayBeat {
   const fielders = defense.fieldersAt(event.id, event.half);
   const subMoves = event.eventType === 'substitution'
     ? diffDefense(defense.fieldersBefore(event.id, event.half), fielders)
@@ -543,7 +529,7 @@ function makeBeat(
   hitType: string | null,
   batter: BatterCue | null,
   batterStays: boolean,
-): UnscoredBeat {
+): ReplayBeat {
   const ballSeconds = ball.type === 'pitch' ? 1.05 : ball.type === 'path' ? flightSeconds(hitType) : 0;
   let runnerSeconds = 0;
   for (const runner of runners) {

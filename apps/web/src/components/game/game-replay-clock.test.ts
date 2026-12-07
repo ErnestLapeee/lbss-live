@@ -1,18 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { advanceReplay, findReplayEvent, reconcileReplay, replayPosition } from './game-replay-clock';
-import type { ReplayBeat, ReplayPlay, ReplaySituation } from './game-replay';
-
-const situation: ReplaySituation = {
-  homeScore: 0, awayScore: 0, inning: 1, half: 'top', outs: 0, balls: 0, strikes: 0,
-  bases: { first: null, second: null, third: null },
-};
+import type { ReplayBeat, ReplayPlay } from './game-replay';
 
 function play(...events: number[]): ReplayPlay {
   return {
     id: `play-${events[0]}`, inning: 1, half: 'top', title: '', eventIds: events,
     beats: events.map((eventId): ReplayBeat => ({
       eventId, caption: '', motion: 0.6, duration: 1, ball: { type: 'hidden' },
-      situation: { before: situation, after: situation },
       runners: [], basesBefore: { first: null, second: null, third: null },
       basesAfter: { first: null, second: null, third: null }, fielders: [], fielderMoves: [],
       batter: null, batterStays: false, throws: [], ballArrival: 1,
