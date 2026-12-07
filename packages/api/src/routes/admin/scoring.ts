@@ -24,6 +24,7 @@ import { lockScoringGame } from '../../lib/scoring-game-lock.js';
 import { gameTransitionError } from '../../lib/game-lifecycle.js';
 import {
   applyEvent,
+  inferBattingRunnerActors,
   initialGameState,
   isNumberedFielder,
   isKnownEventType,
@@ -285,10 +286,17 @@ function scoringTimelineIssues(events: StoredGameEvent[], from: number) {
 /** Permit old irregular records to remain, but never make a later play newly invalid. */
 function validateCorrection(before: StoredGameEvent[], after: StoredGameEvent[], eventNumber: number) {
   const replay = scoringTimelineIssues(after, eventNumber);
-  if (replay.issues.size === 0) return replay.state;
-  const oldIssues = scoringTimelineIssues(before, eventNumber).issues;
-  for (const [number, reasons] of replay.issues) {
-    const message = reasons.find((reason) => !oldIssues.get(number)?.includes(reason));
+  const oldIssues = replay.issues.size ? scoringTimelineIssues(before, eventNumber).issues : undefined;
+  const oldActors = inferBattingRunnerActors(before);
+  const newActors = inferBattingRunnerActors(after);
+  for (const row of after) {
+    const number = row.eventNumber;
+    if (number < eventNumber) continue;
+    const newIssue = replay.issues.get(number)?.find((reason) => !oldIssues?.get(number)?.includes(reason));
+    // A later CS or pickoff can have the same valid, empty base snapshot even when
+    // removing an earlier play changes which runner the stat line would credit.
+    const actorChanged = number > eventNumber && oldActors.get(row.id) !== newActors.get(row.id);
+    const message = newIssue ?? (actorChanged ? 'The runner credited for this baserunning play would change' : undefined);
     if (message) {
       throw new ScoringAbortReply(number === eventNumber ? 400 : 409, `Play #${number}: ${message}. ${number === eventNumber
         ? 'Check the correction and try again.'

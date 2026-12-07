@@ -462,4 +462,41 @@ if (!TEST_DB_URL) {
       finally { await app.close(); }
     }
   });
+
+  test('an earlier correction cannot silently reassign a caught stealing', async () => {
+    const app = await buildApp();
+    const fx = await createFixture();
+    try {
+      const [reach] = await db.insert(gameEvents).values([
+        {
+          gameId: fx.game.id, eventNumber: 1, inning: 1, half: 'top', eventType: 'single',
+          batterId: fx.awayPlayers[0], runnerFirstId: fx.awayPlayers[0],
+        },
+        {
+          gameId: fx.game.id, eventNumber: 2, inning: 1, half: 'top', eventType: 'caught_stealing',
+          batterId: fx.awayPlayers[1], outsRecorded: 1,
+        },
+      ]).returning();
+      const url = `/api/admin/scoring/${fx.game.id}/event/${reach.id}`;
+      const headers = { cookie: fx.cookie };
+
+      const reassigned = await app.inject({
+        method: 'PUT', url, headers,
+        payload: { batterId: fx.awayPlayers[1], runnerFirstId: fx.awayPlayers[1] },
+      });
+      assert.equal(reassigned.statusCode, 409, reassigned.body);
+      assert.match(reassigned.json().message, /Play #2.*runner credited/i);
+      const removed = await app.inject({ method: 'DELETE', url, headers });
+      assert.equal(removed.statusCode, 409, removed.body);
+      assert.match(removed.json().message, /Play #2.*runner credited/i);
+      const saved = await app.inject({ method: 'PUT', url, headers, payload: { eventDetail: 'Hit single' } });
+      assert.equal(saved.statusCode, 200, saved.body);
+      const [persisted] = await db.select().from(gameEvents).where(eq(gameEvents.id, reach.id));
+      assert.equal(persisted.runnerFirstId, fx.awayPlayers[0]);
+      assert.equal(persisted.isDeleted, false);
+    } finally {
+      try { await fx.cleanup(); }
+      finally { await app.close(); }
+    }
+  });
 }
