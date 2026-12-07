@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogFilter, type LogGroup } from '@/lib/scoring-log';
 import { displayEventType } from '@/lib/scoring-play-edit';
 import { PlayEditor, PlayStateCards, usePlayContext } from './PlayEditor';
+import { ManualStatsPanel } from './ManualStatsPanel';
 import {
   discardBook,
   dropLastPending,
@@ -1263,11 +1264,12 @@ export function LiveScoringPage() {
     finally { setSubmitting(false); }
   };
 
-  /** Temporary pitch hotkeys (B/S/F) — only on main pitch step, not while typing in inputs. */
+  /** Pitch hotkeys are active only on the pitch step, outside the corrections drawer and inputs. */
   const pitchHotkeyRef = useRef({
     phase,
     step,
     submitting,
+    showEventTimeline,
     currentBatter,
     gameState,
     switchBatSide,
@@ -1279,6 +1281,7 @@ export function LiveScoringPage() {
     phase,
     step,
     submitting,
+    showEventTimeline,
     currentBatter,
     gameState,
     switchBatSide,
@@ -1290,7 +1293,7 @@ export function LiveScoringPage() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const s = pitchHotkeyRef.current;
-      if (s.phase !== 'scoring' || s.step !== 'pitch' || s.submitting) return;
+      if (s.phase !== 'scoring' || s.step !== 'pitch' || s.submitting || s.showEventTimeline) return;
       if (!s.currentBatter || s.currentBatter.playerId == null || !s.gameState) return;
       if ((s.currentBatter.bats || '').trim().toUpperCase() === 'S' && !s.switchBatSide) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -4487,7 +4490,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
               <button type="button" onClick={() => navigate('/games')} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Exit</button>
               <button type="button" onClick={handleUndo} disabled={historyBusy} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white disabled:opacity-30 lg:min-h-0">Undo</button>
               <button type="button" onClick={handleRedo} disabled={historyBusy} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white disabled:opacity-30 lg:min-h-0">Redo</button>
-              <button type="button" onClick={() => setShowEventTimeline(v => !v)} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Log</button>
+              <button type="button" aria-label="Game Log" onClick={() => setShowEventTimeline(v => !v)} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Log</button>
               <button type="button" onClick={cancelWizard} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Reset</button>
               <button type="button" onClick={() => setStep('misc')} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Misc</button>
             </div>
@@ -4839,9 +4842,9 @@ function EventTimelinePanel({
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'log' | 'stats'>('log');
-  const [statsLoading, setStatsLoading] = useState(false);
-  const [gameStats, setGameStats] = useState<{ batting: any[]; pitching: any[]; fielding: any[] } | null>(null);
-  const [statsEdits, setStatsEdits] = useState<Record<string, Record<string, any>>>({});
+  const [statsStatus, setStatsStatus] = useState({ dirty: 0, saving: false });
+  const [leaveStats, setLeaveStats] = useState<'log' | 'close' | null>(null);
+  const onStatsStatus = useCallback((dirty: number, saving: boolean) => setStatsStatus({ dirty, saving }), []);
   const [logQuery, setLogQuery] = useState('');
   const [logFilter, setLogFilter] = useState<LogFilter>('all');
   const [openLogId, setOpenLogId] = useState<string | null>(null);
@@ -4938,45 +4941,22 @@ function EventTimelinePanel({
     return 'text-white/40';
   };
 
-  const loadStats = async () => {
-    setStatsLoading(true);
-    try {
-      const res = await apiGet<{ batting: any[]; pitching: any[]; fielding: any[] }>(`/admin/games/${gameId}/stats`);
-      setGameStats(res);
-      setStatsEdits({});
-    } catch (err: any) {
-      alert(err.message || 'Failed to load game stats');
-      setGameStats({ batting: [], pitching: [], fielding: [] });
-    } finally {
-      setStatsLoading(false);
+  const leavePanel = (destination: 'log' | 'close', discard = false) => {
+    if (busy || statsStatus.saving) return;
+    if (!discard && mode === 'stats' && statsStatus.dirty) {
+      setLeaveStats(destination);
+      return;
     }
-  };
-
-  const setRowEdit = (kind: 'batting' | 'pitching' | 'fielding', playerId: number, patch: Record<string, any>) => {
-    if (!canEditStats) return;
-    const key = `${kind}:${playerId}`;
-    setStatsEdits(prev => ({ ...prev, [key]: { ...(prev[key] || {}), ...patch } }));
-  };
-
-  const saveRow = async (kind: 'batting' | 'pitching' | 'fielding', playerId: number) => {
-    if (!canEditStats || !canCorrect) return;
-    const key = `${kind}:${playerId}`;
-    const patch = statsEdits[key] || {};
-    if (Object.keys(patch).length === 0) return;
-    setBusy(true);
-    try {
-      await apiPut(`/admin/games/${gameId}/stats/${kind}/${playerId}`, patch);
-      await loadStats();
-      await onRefresh();
-    } catch (err: any) {
-      alert(err.message || 'Failed to save');
-    } finally {
-      setBusy(false);
+    if (destination === 'close') onClose();
+    else {
+      setLeaveStats(null);
+      setStatsStatus({ dirty: 0, saving: false });
+      setPreviewNumber(null);
+      setMode('log');
     }
   };
 
   const afterCorrection = async (text: string) => {
-    setGameStats(null);
     setPreviewNumber(null);
     setNotice({ kind: 'success', text });
     try { await onRefresh(); }
@@ -5019,12 +4999,13 @@ function EventTimelinePanel({
 
   return (
     <div className="fixed inset-0 z-50 flex" onKeyDown={(e) => {
-      if (e.key !== 'Escape' || busy || editingId != null) return;
+      if (e.key !== 'Escape' || busy || statsStatus.saving || editingId != null) return;
+      if (leaveStats) { setLeaveStats(null); return; }
       if (removeEvent) { setRemoveEvent(null); setNotice(null); }
       else if (previewNumber != null) setPreviewNumber(null);
-      else onClose();
+      else leavePanel('close');
     }}>
-      <div className="absolute inset-0 bg-black/60" onClick={() => { if (!busy && editingId == null && !removeEvent) onClose(); }} />
+      <div className="absolute inset-0 bg-black/60" onClick={() => { if (editingId == null && !removeEvent && !leaveStats) leavePanel('close'); }} />
       <div role="dialog" aria-modal="true" aria-label="Game log and corrections" className="relative ml-auto flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-white/10 bg-scoring-timeline pt-[env(safe-area-inset-top)]">
         {editingId != null && (editingEvent ? (
           <PlayEditor key={editingId} gameId={gameId} event={editingEvent} finalized={game.isFinalized} blocked={!canCorrect}
@@ -5047,24 +5028,32 @@ function EventTimelinePanel({
             <div className="flex gap-1">
               <button
                 type="button"
-                onClick={() => { setMode('log'); setPreviewNumber(null); }}
-                aria-pressed={mode === 'log'} disabled={busy || removeEvent != null}
+                onClick={() => leavePanel('log')}
+                aria-pressed={mode === 'log'} disabled={busy || statsStatus.saving || removeEvent != null || leaveStats != null}
                 className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
               >
                 Plays
               </button>
               <button
                 type="button"
-                onClick={async () => { setMode('stats'); setPreviewNumber(null); if (!gameStats) await loadStats(); }}
-                aria-pressed={mode === 'stats'} disabled={busy || removeEvent != null}
+                onClick={() => { setMode('stats'); setPreviewNumber(null); setNotice(null); }}
+                aria-pressed={mode === 'stats'} disabled={busy || statsStatus.saving || removeEvent != null || leaveStats != null}
                 className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
               >
                 Stats
               </button>
             </div>
           </div>
-          <button type="button" aria-label="Close game log" disabled={busy} onClick={onClose} className={`${logButton} text-lg`}>&times;</button>
+          <button type="button" aria-label="Close game log" disabled={busy || statsStatus.saving || leaveStats != null} onClick={() => leavePanel('close')} className={`${logButton} text-lg`}>&times;</button>
         </div>
+
+        {leaveStats && <section aria-label="Unsaved stat lines" className="shrink-0 space-y-2 border-b border-amber-400/20 bg-amber-500/10 px-4 py-3 text-white">
+          <p>Discard {statsStatus.dirty} unsaved {statsStatus.dirty === 1 ? 'stat line' : 'stat lines'}?</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className={logButton} autoFocus onClick={() => setLeaveStats(null)}>Keep editing</button>
+            <button type="button" className={logButton} onClick={() => leavePanel(leaveStats, true)}>Discard and leave</button>
+          </div>
+        </section>}
 
         {!canCorrect && (
           <p className="border-b border-amber-400/20 bg-amber-500/10 px-4 py-2 text-sm text-amber-100">
@@ -5227,166 +5216,16 @@ function EventTimelinePanel({
             </>
           )}
 
-          {mode === 'stats' && (
-            <div className="p-4 space-y-6">
-              {statsLoading && <div className="text-white/40 text-xs">Loading…</div>}
-              {!statsLoading && !gameStats && <div className="text-white/30 text-xs">No stats loaded.</div>}
-
-              {!statsLoading && gameStats && (
-                <fieldset disabled={!canEditStats || !canCorrect} className="space-y-6">
-                  <p className="text-xs text-white/60">
-                    {canEditStats
-                      ? 'Edit per-game stat lines here. Saving also recalculates season totals and standings.'
-                      : 'Game stats are read-only. Use Plays to correct the scoring record while the game is live.'}
-                  </p>
-
-                  {/* Pitching */}
-                  <section>
-                    <div className="text-white font-bold text-[10px] uppercase tracking-wider mb-2">Pitching</div>
-                    <div className="space-y-2">
-                      {gameStats.pitching.length === 0 && <div className="text-white/20 text-xs">No pitching rows</div>}
-                      {gameStats.pitching.map((p: any) => (
-                        <div key={`p:${p.playerId}`} className="bg-white/5 border border-white/10 rounded p-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="text-white text-xs font-bold truncate">{playerName(p.playerId)}</div>
-                            {canEditStats && <button
-                              onClick={() => saveRow('pitching', p.playerId)}
-                              disabled={busy || Object.keys(statsEdits[`pitching:${p.playerId}`] || {}).length === 0}
-                              className="px-2 py-1 bg-green-700 hover:bg-green-600 disabled:opacity-30 text-white text-[9px] font-bold rounded uppercase"
-                            >
-                              Save
-                            </button>}
-                          </div>
-                          <div className="grid grid-cols-4 gap-2 mt-2 text-[10px]">
-                            {[
-                              ['inningsPitched','IP'],
-                              ['runsAllowed','R'],
-                              ['earnedRuns','ER'],
-                              ['wildPitches','WP'],
-                              ['walksAllowed','BB'],
-                              ['hitsAllowed','H'],
-                              ['strikeouts','K'],
-                            ].map(([k, label]) => (
-                              <label key={k} className="text-white/40">
-                                {label}
-                                <input
-                                  value={(statsEdits[`pitching:${p.playerId}`]?.[k] ?? p[k] ?? '')}
-                                  onChange={(e) => setRowEdit('pitching', p.playerId, { [k]: e.target.value })}
-                                  className="mt-0.5 w-full bg-scoring-input border border-white/10 rounded px-1 py-0.5 text-white"
-                                />
-                              </label>
-                            ))}
-
-                            <label className="text-white/40">
-                              Dec
-                              <select
-                                value={(statsEdits[`pitching:${p.playerId}`]?.decision ?? p.decision ?? '')}
-                                onChange={(e) => setRowEdit('pitching', p.playerId, { decision: e.target.value || null })}
-                                className={ADMIN_SELECT_ROW}
-                              >
-                                <option value="">—</option>
-                                <option value="W">W</option>
-                                <option value="L">L</option>
-                                <option value="S">S</option>
-                                <option value="H">H</option>
-                              </select>
-                            </label>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-
-                  {/* Batting */}
-                  <section>
-                    <div className="text-white font-bold text-[10px] uppercase tracking-wider mb-2">Batting</div>
-                    <div className="space-y-2">
-                      {gameStats.batting.length === 0 && <div className="text-white/20 text-xs">No batting rows</div>}
-                      {gameStats.batting.map((b: any) => (
-                        <div key={`b:${b.playerId}`} className="bg-white/5 border border-white/10 rounded p-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="text-white text-xs font-bold truncate">{playerName(b.playerId)}</div>
-                            {canEditStats && <button
-                              onClick={() => saveRow('batting', b.playerId)}
-                              disabled={busy || Object.keys(statsEdits[`batting:${b.playerId}`] || {}).length === 0}
-                              className="px-2 py-1 bg-green-700 hover:bg-green-600 disabled:opacity-30 text-white text-[9px] font-bold rounded uppercase"
-                            >
-                              Save
-                            </button>}
-                          </div>
-                          <div className="grid grid-cols-4 gap-2 mt-2 text-[10px]">
-                            {[
-                              ['atBats','AB'],
-                              ['hits','H'],
-                              ['runs','R'],
-                              ['rbi','RBI'],
-                              ['walks','BB'],
-                              ['strikeouts','SO'],
-                            ].map(([k, label]) => (
-                              <label key={k} className="text-white/40">
-                                {label}
-                                <input
-                                  value={(statsEdits[`batting:${b.playerId}`]?.[k] ?? b[k] ?? '')}
-                                  onChange={(e) => setRowEdit('batting', b.playerId, { [k]: e.target.value })}
-                                  className="mt-0.5 w-full bg-scoring-input border border-white/10 rounded px-1 py-0.5 text-white"
-                                />
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-
-                  {/* Fielding */}
-                  <section>
-                    <div className="text-white font-bold text-[10px] uppercase tracking-wider mb-2">Fielding</div>
-                    <div className="space-y-2">
-                      {gameStats.fielding.length === 0 && <div className="text-white/20 text-xs">No fielding rows</div>}
-                      {gameStats.fielding.map((f: any) => (
-                        <div key={`f:${f.playerId}`} className="bg-white/5 border border-white/10 rounded p-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="text-white text-xs font-bold truncate">{playerName(f.playerId)}</div>
-                            {canEditStats && <button
-                              onClick={() => saveRow('fielding', f.playerId)}
-                              disabled={busy || Object.keys(statsEdits[`fielding:${f.playerId}`] || {}).length === 0}
-                              className="px-2 py-1 bg-green-700 hover:bg-green-600 disabled:opacity-30 text-white text-[9px] font-bold rounded uppercase"
-                            >
-                              Save
-                            </button>}
-                          </div>
-                          <div className="grid grid-cols-4 gap-2 mt-2 text-[10px]">
-                            {[
-                              ['putouts','PO'],
-                              ['assists','A'],
-                              ['errors','E'],
-                              ['passedBalls','PB'],
-                            ].map(([k, label]) => (
-                              <label key={k} className="text-white/40">
-                                {label}
-                                <input
-                                  value={(statsEdits[`fielding:${f.playerId}`]?.[k] ?? f[k] ?? '')}
-                                  onChange={(e) => setRowEdit('fielding', f.playerId, { [k]: e.target.value })}
-                                  className="mt-0.5 w-full bg-scoring-input border border-white/10 rounded px-1 py-0.5 text-white"
-                                />
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                </fieldset>
-              )}
-            </div>
-          )}
+          {mode === 'stats' && <ManualStatsPanel gameId={gameId} playerName={playerName} canEdit={canEditStats && canCorrect && !leaveStats}
+            teams={[{ id: game.awayTeamId, name: game.awayTeamName }, { id: game.homeTeamId, name: game.homeTeamName }]}
+            onStatus={onStatsStatus} onRefresh={onRefresh} />}
         </div>
 
         {/* Footer */}
         <div className="shrink-0 border-t border-white/10 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs text-white/60">
           {mode === 'log'
             ? `${visibleLogGroups.filter((group) => group.kind === 'pa').length} plate appearances · ${events.length} events`
-            : `Manual edits: ${Object.keys(statsEdits).length}`}
+            : statsStatus.dirty ? `${statsStatus.dirty} unsaved ${statsStatus.dirty === 1 ? 'stat line' : 'stat lines'}` : 'No unsaved stat edits'}
         </div>
         </div>
       </div>

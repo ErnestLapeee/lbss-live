@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { parseManualStatValue } from '@lbss/shared';
 import { db } from '../../db/index.js';
 import {
   games,
@@ -545,117 +546,61 @@ export async function adminGamesRoutes(app: FastifyInstance) {
   // PUT /:id/stats/:kind/:playerId - manual edit of a per-game stat line, then recompute season + standings
   app.put<{
     Params: { id: string; kind: 'batting' | 'pitching' | 'fielding'; playerId: string };
-    Body: Record<string, any>;
+    Body: Record<string, unknown>;
   }>('/:id/stats/:kind/:playerId', async (request, reply) => {
     try {
       if (isStatistician(request)) {
         return reply.status(403).send({ message: 'Scorers cannot edit official stat lines from the games admin.' });
       }
-      const id = parseInt(request.params.id, 10);
-      const playerId = parseInt(request.params.playerId, 10);
+      const id = Number(request.params.id);
+      const playerId = Number(request.params.playerId);
       const kind = request.params.kind;
-      if (isNaN(id) || isNaN(playerId)) return reply.status(400).send({ message: 'Invalid id' });
-
-      const body = request.body ?? {};
-      let updates: Record<string, any> = {};
-
-      if (kind === 'batting') {
-        const allowed: Record<string, (v: any) => any> = {
-          plateAppearances: (v) => Number(v) || 0,
-          atBats: (v) => Number(v) || 0,
-          hits: (v) => Number(v) || 0,
-          singles: (v) => Number(v) || 0,
-          doubles: (v) => Number(v) || 0,
-          triples: (v) => Number(v) || 0,
-          homeRuns: (v) => Number(v) || 0,
-          rbi: (v) => Number(v) || 0,
-          runs: (v) => Number(v) || 0,
-          walks: (v) => Number(v) || 0,
-          strikeouts: (v) => Number(v) || 0,
-          hitByPitch: (v) => Number(v) || 0,
-          sacrificeFlies: (v) => Number(v) || 0,
-          sacrificeBunts: (v) => Number(v) || 0,
-          stolenBases: (v) => Number(v) || 0,
-          caughtStealing: (v) => Number(v) || 0,
-          groundOuts: (v) => Number(v) || 0,
-          flyOuts: (v) => Number(v) || 0,
-          groundedIntoDoublePlays: (v) => Number(v) || 0,
-          intentionalWalks: (v) => Number(v) || 0,
-          reachedOnError: (v) => Number(v) || 0,
-          totalBases: (v) => Number(v) || 0,
-          buntSingles: (v) => Number(v) || 0,
-          strikeoutsLooking: (v) => Number(v) || 0,
-          strikeoutsSwinging: (v) => Number(v) || 0,
-          pickedOff: (v) => Number(v) || 0,
-          fieldersChoice: (v) => Number(v) || 0,
-          catcherInterference: (v) => Number(v) || 0,
-          groundedIntoTriplePlay: (v) => Number(v) || 0,
-        };
-        for (const [k, fn] of Object.entries(allowed)) if (k in body) updates[k] = fn(body[k]);
-        if (Object.keys(updates).length === 0) return reply.status(400).send({ message: 'No valid fields' });
-      } else if (kind === 'pitching') {
-        const allowed: Record<string, (v: any) => any> = {
-          inningsPitched: (v) => String(v ?? '0'),
-          hitsAllowed: (v) => Number(v) || 0,
-          runsAllowed: (v) => Number(v) || 0,
-          earnedRuns: (v) => Number(v) || 0,
-          walksAllowed: (v) => Number(v) || 0,
-          strikeouts: (v) => Number(v) || 0,
-          homeRunsAllowed: (v) => Number(v) || 0,
-          hitBatters: (v) => Number(v) || 0,
-          wildPitches: (v) => Number(v) || 0,
-          pitchesThrown: (v) => (v == null || v === '' ? null : Number(v)),
-          isStarter: (v) => !!v,
-          decision: (v) => (v ? String(v) : null),
-          battersFaced: (v) => Number(v) || 0,
-          balks: (v) => Number(v) || 0,
-          intentionalWalks: (v) => Number(v) || 0,
-          groundOuts: (v) => Number(v) || 0,
-          flyOuts: (v) => Number(v) || 0,
-          holds: (v) => Number(v) || 0,
-          saveOpportunities: (v) => Number(v) || 0,
-          blownSaves: (v) => Number(v) || 0,
-          completeGames: (v) => Number(v) || 0,
-          gameScore: (v) => (v == null || v === '' ? null : Number(v)),
-          qualityStarts: (v) => Number(v) || 0,
-          shutouts: (v) => Number(v) || 0,
-          inheritedRunners: (v) => Number(v) || 0,
-          inheritedRunnersScored: (v) => Number(v) || 0,
-          strikeoutsLooking: (v) => Number(v) || 0,
-          strikeoutsSwinging: (v) => Number(v) || 0,
-        };
-        for (const [k, fn] of Object.entries(allowed)) if (k in body) updates[k] = fn(body[k]);
-        if (Object.keys(updates).length === 0) return reply.status(400).send({ message: 'No valid fields' });
-      } else {
-        const allowed: Record<string, (v: any) => any> = {
-          position: (v) => (v == null || v === '' ? null : Number(v)),
-          innings: (v) => String(v ?? '0'),
-          putouts: (v) => Number(v) || 0,
-          assists: (v) => Number(v) || 0,
-          errors: (v) => Number(v) || 0,
-          doublePlays: (v) => Number(v) || 0,
-          triplePlays: (v) => Number(v) || 0,
-          passedBalls: (v) => Number(v) || 0,
-          catcherStolenBases: (v) => Number(v) || 0,
-          catcherCaughtStealing: (v) => Number(v) || 0,
-          pickoffs: (v) => Number(v) || 0,
-        };
-        for (const [k, fn] of Object.entries(allowed)) if (k in body) updates[k] = fn(body[k]);
-        if (Object.keys(updates).length === 0) return reply.status(400).send({ message: 'No valid fields' });
+      if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(playerId) || playerId < 1) {
+        return reply.status(400).send({ message: 'Invalid id' });
       }
 
-      await db.transaction(async (tx) => {
+      const body = request.body ?? {};
+      const table = kind === 'batting' ? playerGameBatting
+        : kind === 'pitching' ? playerGamePitching
+        : kind === 'fielding' ? playerGameFielding : null;
+      if (!table) return reply.status(400).send({ message: 'Invalid stat category' });
+      const fields = {
+        batting: [
+          'plateAppearances', 'atBats', 'hits', 'singles', 'doubles', 'triples', 'homeRuns', 'rbi',
+          'runs', 'walks', 'strikeouts', 'hitByPitch', 'sacrificeFlies', 'sacrificeBunts', 'stolenBases',
+          'caughtStealing', 'groundOuts', 'flyOuts', 'groundedIntoDoublePlays', 'intentionalWalks',
+          'reachedOnError', 'totalBases', 'buntSingles', 'strikeoutsLooking', 'strikeoutsSwinging',
+          'pickedOff', 'fieldersChoice', 'catcherInterference', 'groundedIntoTriplePlay',
+        ],
+        pitching: [
+          'inningsPitched', 'hitsAllowed', 'runsAllowed', 'earnedRuns', 'walksAllowed', 'strikeouts',
+          'homeRunsAllowed', 'hitBatters', 'wildPitches', 'pitchesThrown', 'isStarter', 'decision',
+          'battersFaced', 'balks', 'intentionalWalks', 'groundOuts', 'flyOuts', 'holds', 'saveOpportunities',
+          'blownSaves', 'completeGames', 'gameScore', 'qualityStarts', 'shutouts', 'inheritedRunners',
+          'inheritedRunnersScored', 'strikeoutsLooking', 'strikeoutsSwinging',
+        ],
+        fielding: [
+          'position', 'innings', 'putouts', 'assists', 'errors', 'doublePlays', 'triplePlays',
+          'passedBalls', 'catcherStolenBases', 'catcherCaughtStealing', 'pickoffs',
+        ],
+      };
+      const updates: Record<string, string | number | boolean | null> = {};
+      for (const field of fields[kind]) {
+        if (!Object.hasOwn(body, field)) continue;
+        const parsed = parseManualStatValue(field, body[field]);
+        if (!parsed.ok) return reply.status(400).send({ message: `${field}: ${parsed.message}` });
+        updates[field] = parsed.value;
+      }
+      if (!Object.keys(updates).length) return reply.status(400).send({ message: 'No valid fields' });
+
+      const row = await db.transaction(async (tx) => {
         await lockScoringGame(tx, id);
         const [game] = await tx.select(adminGameListSelect).from(games).where(eq(games.id, id)).limit(1);
         if (!game) throw new AdminGameAbortError(404, 'Game not found');
 
-        if (kind === 'batting') {
-          await tx.update(playerGameBatting).set(updates).where(and(eq(playerGameBatting.gameId, id), eq(playerGameBatting.playerId, playerId)));
-        } else if (kind === 'pitching') {
-          await tx.update(playerGamePitching).set(updates).where(and(eq(playerGamePitching.gameId, id), eq(playerGamePitching.playerId, playerId)));
-        } else {
-          await tx.update(playerGameFielding).set(updates).where(and(eq(playerGameFielding.gameId, id), eq(playerGameFielding.playerId, playerId)));
-        }
+        const [updated] = await tx.update(table).set(updates)
+          .where(and(eq(table.gameId, id), eq(table.playerId, playerId))).returning();
+        if (!updated) throw new AdminGameAbortError(404, 'This player no longer has a stat line in this category.');
 
         // Manual stat edits are explicit overrides until the next event-derived recompute.
         const seasonId = await getSeasonIdForLeague(game.leagueId, tx);
@@ -665,11 +610,13 @@ export async function adminGamesRoutes(app: FastifyInstance) {
           await recomputeSeasonFielding(seasonId, tx);
         }
         await recomputeStandings(game.leagueId, tx);
+        return updated;
       });
 
       return reply.send({
         success: true,
         manualOverride: true,
+        row,
         message: 'Manual stat line saved. Later event edits/finalization recomputes can overwrite this row.',
       });
     } catch (err) {

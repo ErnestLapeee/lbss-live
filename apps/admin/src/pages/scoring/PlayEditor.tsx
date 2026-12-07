@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { applyEvent, PLATE_APPEARANCE_EVENTS, RUNNER_ONLY_EVENTS, type GameEvent, type GameState } from '@lbss/shared';
+import { applyEvent, isPlateAppearanceEvent, PLATE_APPEARANCE_EVENTS, RUNNER_ONLY_EVENTS, type GameEvent, type GameState } from '@lbss/shared';
 import { apiGet, apiPut } from '@/lib/api';
 import {
   baseFields, creditFields, changePlayOutcome, changedPlayFields, displayEventType, makePlayDraft,
-  readScoreAdjustment, setPlayScorers, setScorerReason, validatePlayDraft, type EditablePlay, type PlayDraft,
+  readScoreAdjustment, setPlayScorers, setScorerReason, summarizePlayChanges, validatePlayDraft, type EditablePlay, type EditSection, type PlayDraft,
 } from '@/lib/scoring-play-edit';
 import { pitchLabel } from '@/lib/scoring-log';
 
 type Player = { id: number; name: string };
 export type PlayContext = { before: GameState; state: GameState };
-type Tab = 'Play' | 'Runners' | 'Fielding' | 'Details';
+type Tab = EditSection | 'Review';
 
 const fieldClass = 'mt-1 min-h-10 w-full rounded-lg border border-white/15 bg-scoring-input px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none';
 const buttonClass = 'min-h-10 rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/20 disabled:opacity-40';
@@ -44,12 +44,14 @@ export function PlayStateCards({ context, after, playerName }: {
   after?: GameState;
   playerName: (id: number) => string;
 }) {
+  const states: [string, GameState][] = [
+    ['Before play', context.before],
+    [after ? 'Recorded after' : 'After play', context.state],
+  ];
+  if (after) states.push(['Corrected after', after]);
   return (
-    <div className="grid gap-2 sm:grid-cols-2" aria-label="Game state around the play">
-      {([
-        ['Before', context.before],
-        [after ? 'After correction' : 'After', after ?? context.state],
-      ] as const).map(([label, state]) => (
+    <div className={`grid gap-2 ${after ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`} aria-label="Game state around the play">
+      {states.map(([label, state]) => (
         <div key={label} className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2">
           <div className="flex flex-wrap items-baseline justify-between gap-x-2">
             <span className="text-xs font-bold uppercase tracking-wide text-sky-200">{label}</span>
@@ -139,6 +141,8 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
   const [error, setError] = useState('');
   const [discard, setDiscard] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
   const { context, error: stateError } = usePlayContext(gameId, event.eventNumber);
   const patch = changedPlayFields(original, draft);
   const dirty = Object.keys(patch).length > 0;
@@ -147,22 +151,32 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
   const isAdjustment = original.eventType === 'adjust_score';
   const isPlacedRunner = original.eventType === 'place_runner_second';
   const isSystem = SYSTEM_PLAYS.has(original.eventType);
-  const tabs: Tab[] = isPlacedRunner ? ['Play', 'Runners', 'Details']
-    : isSystem ? ['Play', 'Details'] : ['Play', 'Runners', 'Fielding', 'Details'];
+  const tabs: Tab[] = isPlacedRunner ? ['Play', 'Runners', 'Details', 'Review']
+    : isSystem ? ['Play', 'Details', 'Review'] : ['Play', 'Runners', 'Fielding', 'Details', 'Review'];
   const offence = draft.half === 'top' ? away : home;
   const defence = draft.half === 'top' ? home : away;
+  const candidates = context && !isPlacedRunner && context.before.half === draft.half && context.before.inning === draft.inning
+    ? [...new Set([...Object.values(context.before.bases), isPlateAppearanceEvent(draft.eventType) ? draft.batterId : null,
+        ...baseFields.map(([key]) => original[key]), ...original.runnersScored])]
+        .flatMap((id) => id == null ? [] : [offence.find((player) => player.id === id) ?? { id, name: playerName(id) }])
+    : offence;
   const currentTitle = isPitch ? pitchLabel(original.eventDetail) : displayEventType(original.eventType);
   const recordedChange = Object.keys(changedPlayFields(original, makePlayDraft(event))).length > 0;
+  const changes = summarizePlayChanges(original, draft, playerName);
   const showImpact = dirty && !invalid && [
     'inning', 'half', 'eventType', 'eventDetail', 'outsRecorded', 'runsScored',
     'runnerFirstId', 'runnerSecondId', 'runnerThirdId',
   ].some((key) => key in patch);
-  const after = context && showImpact ? applyEvent(context.before, {
+  const after = tab === 'Review' && context && showImpact && draft.inning <= Math.max(context.before.inning + 1, original.inning) ? applyEvent(context.before, {
     ...draft, id: event.id, gameId, eventNumber: event.eventNumber, eventType: draft.eventType as GameEvent['eventType'],
     isDeleted: false, createdAt: '', createdBy: null,
   }) : undefined;
 
   useEffect(() => { titleRef.current?.focus(); }, []);
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    if (tab === 'Review') reviewHeadingRef.current?.focus({ preventScroll: true });
+  }, [tab]);
 
   function update<K extends keyof PlayDraft>(key: K, value: PlayDraft[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -201,29 +215,34 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
   }
 
   return (
-    <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}
+    <form noValidate onSubmit={(e) => {
+      e.preventDefault();
+      if (tab === 'Review') void save();
+      else if (dirty) setTab('Review');
+    }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') { e.stopPropagation(); if (discard) setDiscard(false); else cancel(); }
       }}
       className="flex min-h-0 flex-1 flex-col text-white">
-      <header className="shrink-0 border-b border-white/10 px-4 py-3">
+      <header className="shrink-0 border-b border-white/10 bg-sky-500/[0.05] px-4 py-3">
         <button type="button" onClick={cancel} disabled={busy} className="mb-1 min-h-9 text-sm font-semibold text-sky-200 hover:text-white">← Game log</button>
         <p className="text-xs font-semibold text-white/60">Play #{event.eventNumber} · {original.half === 'top' ? 'Top' : 'Bottom'} {original.inning}</p>
         <h3 ref={titleRef} tabIndex={-1} className="text-xl font-bold outline-none">Edit {currentTitle}{original.batterId != null ? ` · ${playerName(original.batterId)}` : ''}</h3>
-        <nav aria-label="Play edit sections" className="mt-3 flex flex-wrap gap-1 rounded-lg bg-white/[0.04] p-1">
+        <nav aria-label="Play edit sections" className="mt-3 flex gap-1 overflow-x-auto rounded-lg bg-black/15 p-1">
           {tabs.map((name) => (
             <button type="button" key={name} aria-pressed={tab === name} onClick={() => setTab(name)}
-              className={`min-h-10 flex-1 rounded-md px-2 text-sm font-semibold ${tab === name ? 'bg-sky-500/20 text-sky-100' : 'text-white/65 hover:bg-white/10'}`}>
-              {name}
+              className={`min-h-10 flex-1 whitespace-nowrap rounded-md px-2 text-sm font-semibold ${tab === name ? 'bg-sky-500/20 text-sky-100' : 'text-white/65 hover:bg-white/10'}`}>
+              {name}{name !== 'Review' && changes.some((change) => change.section === name) && <span aria-label="Edited" className="ml-1 text-amber-300">•</span>}
             </button>
           ))}
         </nav>
       </header>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto">
+      <fieldset disabled={busy || blocked || recordedChange || discard} className="min-w-0 space-y-4 p-4">
         {tab === 'Play' && (
           <>
-            {context ? <PlayStateCards context={context} after={after} playerName={playerName} /> :
+            {context ? <PlayStateCards context={context} playerName={playerName} /> :
               <p className="text-xs text-white/55">{stateError ? 'Game state preview unavailable.' : 'Loading game state…'}</p>}
             {isAdjustment ? (
               <div className="grid grid-cols-2 gap-3">
@@ -287,9 +306,12 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
           <>
             <section aria-label="Runners after the play" className="space-y-2">
               <h4 className="font-bold">Bases after this play</h4>
+              {context && <p className="text-sm text-white/65">Before the play: {([
+                ['1B', context.before.bases.first], ['2B', context.before.bases.second], ['3B', context.before.bases.third],
+              ] as const).flatMap(([base, id]) => id == null ? [] : [`${base} ${playerName(id)}`]).join(' · ') || 'Bases empty'}.</p>}
               <div className="grid gap-3 sm:grid-cols-3">
                 {baseFields.map(([key, label]) => (
-                  <Field key={key} label={label}><PlayerSelect value={draft[key]} options={offence} empty="Empty" onChange={(id) => update(key, id)} /></Field>
+                  <Field key={key} label={label}><PlayerSelect value={draft[key]} options={candidates} empty="Empty" onChange={(id) => update(key, id)} /></Field>
                 ))}
               </div>
             </section>
@@ -301,7 +323,7 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
                 </div>
                 <p className="text-xs text-white/65">Adding or removing a scorer updates the run total. Set the RBI separately.</p>
                 {draft.runsScored !== draft.runnersScored.length && <p className="text-xs text-amber-200">This play has runs without player credits. Add every runner who scored to correct the attribution.</p>}
-                <Credits label="Runners who scored" values={draft.runnersScored} options={offence} playerName={playerName}
+                <Credits label="Runners who scored" values={draft.runnersScored} options={candidates} playerName={playerName}
                   onChange={(ids) => { setDraft((prev) => setPlayScorers(prev, ids)); setError(''); }} />
                 {draft.runnersScored.map((id, i) => {
                   const reason = draft.runnerScoredReasons[i] || 'on_play';
@@ -387,6 +409,35 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
             )}
           </>
         )}
+        {tab === 'Review' && (
+          <>
+            <section aria-label="Correction preview" className="space-y-2">
+              <h4 ref={reviewHeadingRef} tabIndex={-1} className="font-bold outline-none">Game state</h4>
+              {context ? <PlayStateCards context={context} after={after} playerName={playerName} /> :
+                <p className="text-sm text-white/65">{stateError ? 'Game state preview unavailable.' : 'Loading game state…'}</p>}
+              <p className="text-xs text-white/65">{showImpact && context && !after
+                ? 'A preview is unavailable for this inning change. The correction will still be checked when you save.'
+                : `This preview stops at play #${event.eventNumber}. Later plays are checked when you save.`}</p>
+            </section>
+            <section aria-label="Changed play fields" className="space-y-2">
+              <h4 className="font-bold">Changes to this play</h4>
+              {changes.length ? <ul className="divide-y divide-white/10 overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
+                {changes.map(({ key, section, label, before, after: value }) => <li key={key} className="space-y-2 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold">{label}</span>
+                    <button type="button" className="min-h-8 rounded px-2 text-xs font-semibold text-sky-200 hover:bg-white/10"
+                      onClick={() => setTab(section)} aria-label={`Edit ${label.toLowerCase()}`}>{section} ↗</button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 break-words text-sm">
+                    <div className="min-w-0 text-white/65"><span className="block text-xs">Recorded</span>{before}</div>
+                    <div className="min-w-0 text-emerald-100"><span className="block text-xs">Correction</span>{value}</div>
+                  </div>
+                </li>)}
+              </ul> : <p className="rounded-lg border border-dashed border-white/15 p-3 text-sm text-white/65">No changes yet.</p>}
+            </section>
+          </>
+        )}
+      </fieldset>
       </div>
 
       <footer className="shrink-0 space-y-2 border-t border-white/10 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
@@ -409,8 +460,10 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className={buttonClass} disabled={busy} onClick={cancel}>Cancel</button>
-              <button type="submit" className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+              {tab === 'Review' ? <button key="save" type="submit" className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
                 disabled={!dirty || Boolean(invalid) || busy || blocked || recordedChange}>{busy ? 'Saving…' : 'Save correction'}</button>
+                : <button key="review" type="button" className="min-h-11 rounded-lg bg-sky-700 px-4 text-sm font-bold text-white hover:bg-sky-600 disabled:opacity-40"
+                  disabled={!dirty || busy} onClick={(e) => { e.preventDefault(); setTab('Review'); }}>Review changes ({changes.length})</button>}
             </div>
           </>
         )}

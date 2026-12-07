@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, pitchLabel, pitchMark, type LogEvent } from './src/lib/scoring-log.ts';
-import { changePlayOutcome, changedPlayFields, makePlayDraft, setPlayScorers, setScorerReason, validatePlayDraft } from './src/lib/scoring-play-edit.ts';
+import { changePlayOutcome, changedPlayFields, makePlayDraft, setPlayScorers, setScorerReason, summarizePlayChanges, validatePlayDraft } from './src/lib/scoring-play-edit.ts';
 
 function evt(partial: Partial<LogEvent> & Pick<LogEvent, 'id' | 'eventNumber' | 'eventType'>): LogEvent {
   return {
@@ -136,4 +136,14 @@ test('changing an automatic play description preserves runner notes', () => {
   assert.deepEqual(changedPlayFields(original, corrected), {
     eventType: 'double', eventDetail: 'Jānis Bērziņš: Double. Aīna Ozola scores',
   });
+  assert.equal(changePlayOutcome({ ...original, eventDetail: 'single: runner held' }, 'double', '').eventDetail, 'Double: runner held');
+});
+
+test('correction review describes only changed values, with names and section links', () => {
+  const original = makePlayDraft(evt({ id: 1, eventNumber: 1, eventType: 'single', runnerFirstId: 7 }));
+  const draft = { ...original, runnerFirstId: null, runnerSecondId: 7 };
+  assert.deepEqual(summarizePlayChanges(original, draft, () => 'Aīna Ozola'), [
+    { key: 'runnerFirstId', section: 'Runners', label: 'First base', before: 'Aīna Ozola', after: '—' },
+    { key: 'runnerSecondId', section: 'Runners', label: 'Second base', before: '—', after: 'Aīna Ozola' },
+  ]);
 });
