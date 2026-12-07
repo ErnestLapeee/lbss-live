@@ -376,6 +376,34 @@ if (!TEST_DB_URL) {
       ));
       assert.equal(corrected.singles, 0);
       assert.equal(corrected.doubles, 1);
+
+      const manual = (kind: string, playerId: number, payload: Record<string, unknown>) => app.inject({
+        method: 'PUT', url: `/api/admin/games/${fx.game.id}/stats/${kind}/${playerId}`,
+        headers: { cookie: fx.cookie }, payload,
+      });
+      for (const value of ['', -1, 1.5, 'not a number', false]) {
+        const invalid = await manual('batting', fx.awayPlayers[0], { doubles: 2, runs: value });
+        assert.equal(invalid.statusCode, 400, invalid.body);
+      }
+      assert.equal((await manual('unknown', fx.awayPlayers[0], { errors: 1 })).statusCode, 400);
+      assert.equal((await manual('batting', fx.homePlayers[9], { doubles: 3 })).statusCode, 404);
+      assert.equal((await manual('pitching', fx.homePlayers[0], { inningsPitched: '4.3' })).statusCode, 400);
+      const pitcherLine = await manual('pitching', fx.homePlayers[0], { inningsPitched: '4.2', decision: null });
+      assert.equal(pitcherLine.statusCode, 200, pitcherLine.body);
+      assert.equal(pitcherLine.json().row.inningsPitched, '4.2');
+      assert.equal(pitcherLine.json().row.decision, null);
+      const [unchanged] = await db.select().from(playerGameBatting).where(eq(playerGameBatting.id, corrected.id));
+      assert.equal(unchanged.doubles, 1);
+      const editedLine = await manual('batting', fx.awayPlayers[0], { rbi: '2' });
+      assert.equal(editedLine.statusCode, 200, editedLine.body);
+      assert.equal(editedLine.json().row.rbi, 2);
+      assert.equal(editedLine.json().row.doubles, 1);
+      const [seasonLine] = await db.select().from(playerSeasonBatting).where(and(
+        eq(playerSeasonBatting.seasonId, fx.season.id), eq(playerSeasonBatting.playerId, fx.awayPlayers[0]),
+      ));
+      assert.equal(seasonLine.rbi, 2);
+      const [eventAfterManual] = await db.select().from(gameEvents).where(eq(gameEvents.id, eventsAfterDup[0].id));
+      assert.equal(eventAfterManual.rbi, eventsAfterDup[0].rbi);
     } finally {
       try {
         await fx.cleanup();
