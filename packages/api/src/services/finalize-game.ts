@@ -13,7 +13,7 @@ import {
   teams,
   leagues,
 } from '../db/schema/index.js';
-import { eq, and, sql, desc } from 'drizzle-orm';
+import { eq, and, sql, desc, inArray, notInArray } from 'drizzle-orm';
 import {
   aggregatePitchingStatsByPitcher,
   computePlayerGameBattingLinesFromEvents,
@@ -1554,5 +1554,19 @@ export async function recomputeStandings(leagueId: number, conn: ScoringDbConnec
           lastComputedAt: new Date(),
         },
       });
+  }
+
+  // A club removed from the age group must leave the table. Upserts alone keep the old row.
+  const keepIds = [...teamStats.keys()];
+  if (keepIds.length === 0) {
+    await conn.delete(standings).where(eq(standings.leagueId, leagueId));
+    return;
+  }
+  const stale: Array<{ id: number }> = await conn
+    .select({ id: standings.id })
+    .from(standings)
+    .where(and(eq(standings.leagueId, leagueId), notInArray(standings.teamId, keepIds)));
+  if (stale.length > 0) {
+    await conn.delete(standings).where(inArray(standings.id, stale.map((row) => row.id)));
   }
 }

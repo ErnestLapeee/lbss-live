@@ -3,6 +3,7 @@ import { db } from '../../db/index.js';
 import {
   teams,
   leagueTeams,
+  standings,
   players,
   playerSeasons,
   licenses,
@@ -67,9 +68,13 @@ async function setTeamLeagueForSeason(
     .from(leagueTeams)
     .innerJoin(leagues, eq(leagueTeams.leagueId, leagues.id))
     .where(and(eq(leagueTeams.teamId, teamId), eq(leagues.seasonId, seasonId)));
-  const removeIds = current.filter((row) => row.leagueId !== leagueId).map((row) => row.rowId);
-  if (removeIds.length > 0) {
-    await tx.delete(leagueTeams).where(inArray(leagueTeams.id, removeIds));
+  const removed = current.filter((row) => row.leagueId !== leagueId);
+  if (removed.length > 0) {
+    await tx.delete(leagueTeams).where(inArray(leagueTeams.id, removed.map((row) => row.rowId)));
+    await tx.delete(standings).where(and(
+      eq(standings.teamId, teamId),
+      inArray(standings.leagueId, removed.map((row) => row.leagueId)),
+    ));
   }
   if (leagueId != null && !current.some((row) => row.leagueId === leagueId)) {
     await tx.insert(leagueTeams).values({ leagueId, teamId });

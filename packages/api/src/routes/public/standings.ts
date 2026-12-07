@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { db } from '../../db/index.js';
-import { standings, teams, leagues } from '../../db/schema/index.js';
+import { standings, teams, leagues, seasons } from '../../db/schema/index.js';
 import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm';
 import { annotateFinish } from '../../lib/finish-places.js';
 import { leagueTablesComplete } from '../../lib/season-honors.js';
+import { omitIdleYouthRowsFromOtherGroups } from '../../lib/standings-age-group.js';
 
 type StandingsRowDto = {
   id: number;
@@ -55,6 +56,52 @@ async function fetchStandingsRows(leagueIds: number[], includeZero: boolean): Pr
       ...(includeZero ? [] : [gt(standings.gamesPlayed, 0)]),
     ))
     .orderBy(asc(standings.leagueId), desc(standings.winPct));
+}
+
+/** Drop a 0-game youth row when that club already has results in another age group. */
+async function withoutIdleCrossGroupRows(rows: StandingsRowDto[]): Promise<StandingsRowDto[]> {
+  const idle = rows.filter((row) => (row.gamesPlayed ?? 0) === 0);
+  if (idle.length === 0) return rows;
+
+  const leagueIds = [...new Set(rows.map((row) => row.leagueId))];
+  const leagueMeta = await db
+    .select({
+      id: leagues.id,
+      seasonId: leagues.seasonId,
+      leagueLevel: seasons.leagueLevel,
+    })
+    .from(leagues)
+    .innerJoin(seasons, eq(leagues.seasonId, seasons.id))
+    .where(inArray(leagues.id, leagueIds));
+  const youthSeasonIds = [...new Set(
+    leagueMeta.filter((league) => league.leagueLevel === 'youth').map((league) => league.seasonId),
+  )];
+  if (youthSeasonIds.length === 0) return rows;
+
+  const played = await db
+    .select({
+      leagueId: standings.leagueId,
+      teamId: standings.teamId,
+      gamesPlayed: standings.gamesPlayed,
+      seasonId: leagues.seasonId,
+      leagueLevel: seasons.leagueLevel,
+    })
+    .from(standings)
+    .innerJoin(leagues, eq(standings.leagueId, leagues.id))
+    .innerJoin(seasons, eq(leagues.seasonId, seasons.id))
+    .where(and(
+      inArray(standings.teamId, [...new Set(idle.map((row) => row.teamId))]),
+      inArray(leagues.seasonId, youthSeasonIds),
+      gt(standings.gamesPlayed, 0),
+    ));
+
+  const known = new Map(leagueMeta.map((league) => [league.id, league]));
+  for (const row of played) {
+    if (!known.has(row.leagueId)) {
+      known.set(row.leagueId, { id: row.leagueId, seasonId: row.seasonId, leagueLevel: row.leagueLevel });
+    }
+  }
+  return omitIdleYouthRowsFromOtherGroups(rows, [...known.values()], [...rows, ...played]);
 }
 
 async function withFinishPlaces<T extends StandingsRowDto>(rows: T[]): Promise<(T & { rank: number; place: 1 | 2 | 3 | null })[]> {
@@ -124,7 +171,9 @@ export async function standingsRoutes(app: FastifyInstance) {
       }
 
       const leagueIds = seasonLeagues.map((l) => l.id);
-      const rows = await withFinishPlaces(await fetchStandingsRows(leagueIds, includeZero));
+      const rows = await withFinishPlaces(
+        await withoutIdleCrossGroupRows(await fetchStandingsRows(leagueIds, includeZero)),
+      );
 
       return reply.send({
         seasonId,
@@ -148,7 +197,9 @@ export async function standingsRoutes(app: FastifyInstance) {
         const includeZero =
           request.query?.includeZeroGames === '1' || request.query?.includeZeroGames === 'true';
 
-        const result = await withFinishPlaces(await fetchStandingsRows([leagueId], includeZero));
+        const result = await withFinishPlaces(
+          await withoutIdleCrossGroupRows(await fetchStandingsRows([leagueId], includeZero)),
+        );
         return reply.send(result);
       } catch (err) {
         request.log.error(err);

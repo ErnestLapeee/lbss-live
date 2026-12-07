@@ -143,6 +143,9 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
           await tx
             .delete(leagueTeams)
             .where(and(eq(leagueTeams.leagueId, leagueId), inArray(leagueTeams.teamId, toRemove)));
+          await tx
+            .delete(standings)
+            .where(and(eq(standings.leagueId, leagueId), inArray(standings.teamId, toRemove)));
         }
         if (toAdd.length > 0) {
           await tx.insert(leagueTeams).values(toAdd.map((teamId) => ({ leagueId, teamId })));
