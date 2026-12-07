@@ -142,6 +142,7 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
   const [discard, setDiscard] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
   const { context, error: stateError } = usePlayContext(gameId, event.eventNumber);
   const patch = changedPlayFields(original, draft);
   const dirty = Object.keys(patch).length > 0;
@@ -172,7 +173,10 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
   }) : undefined;
 
   useEffect(() => { titleRef.current?.focus(); }, []);
-  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [tab]);
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    if (tab === 'Review') reviewHeadingRef.current?.focus({ preventScroll: true });
+  }, [tab]);
 
   function update<K extends keyof PlayDraft>(key: K, value: PlayDraft[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -408,7 +412,7 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
         {tab === 'Review' && (
           <>
             <section aria-label="Correction preview" className="space-y-2">
-              <h4 className="font-bold">Game state</h4>
+              <h4 ref={reviewHeadingRef} tabIndex={-1} className="font-bold outline-none">Game state</h4>
               {context ? <PlayStateCards context={context} after={after} playerName={playerName} /> :
                 <p className="text-sm text-white/65">{stateError ? 'Game state preview unavailable.' : 'Loading game state…'}</p>}
               <p className="text-xs text-white/65">{showImpact && context && !after
@@ -456,10 +460,10 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className={buttonClass} disabled={busy} onClick={cancel}>Cancel</button>
-              {tab === 'Review' ? <button type="submit" className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+              {tab === 'Review' ? <button key="save" type="submit" className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
                 disabled={!dirty || Boolean(invalid) || busy || blocked || recordedChange}>{busy ? 'Saving…' : 'Save correction'}</button>
-                : <button type="button" className="min-h-11 rounded-lg bg-sky-700 px-4 text-sm font-bold text-white hover:bg-sky-600 disabled:opacity-40"
-                  disabled={!dirty || busy} onClick={() => setTab('Review')}>Review changes ({changes.length})</button>}
+                : <button key="review" type="button" className="min-h-11 rounded-lg bg-sky-700 px-4 text-sm font-bold text-white hover:bg-sky-600 disabled:opacity-40"
+                  disabled={!dirty || busy} onClick={(e) => { e.preventDefault(); setTab('Review'); }}>Review changes ({changes.length})</button>}
             </div>
           </>
         )}

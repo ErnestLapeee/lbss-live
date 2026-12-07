@@ -1264,11 +1264,12 @@ export function LiveScoringPage() {
     finally { setSubmitting(false); }
   };
 
-  /** Temporary pitch hotkeys (B/S/F) — only on main pitch step, not while typing in inputs. */
+  /** Pitch hotkeys are active only on the pitch step, outside the corrections drawer and inputs. */
   const pitchHotkeyRef = useRef({
     phase,
     step,
     submitting,
+    showEventTimeline,
     currentBatter,
     gameState,
     switchBatSide,
@@ -1280,6 +1281,7 @@ export function LiveScoringPage() {
     phase,
     step,
     submitting,
+    showEventTimeline,
     currentBatter,
     gameState,
     switchBatSide,
@@ -1291,7 +1293,7 @@ export function LiveScoringPage() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const s = pitchHotkeyRef.current;
-      if (s.phase !== 'scoring' || s.step !== 'pitch' || s.submitting) return;
+      if (s.phase !== 'scoring' || s.step !== 'pitch' || s.submitting || s.showEventTimeline) return;
       if (!s.currentBatter || s.currentBatter.playerId == null || !s.gameState) return;
       if ((s.currentBatter.bats || '').trim().toUpperCase() === 'S' && !s.switchBatSide) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
