@@ -237,7 +237,6 @@ const MOBILE_TOOLBAR_ACTIONS = [
   { key: 'exit', label: 'Exit', onClick: 'exit' as const },
   { key: 'undo', label: 'Undo', onClick: 'undo' as const },
   { key: 'redo', label: 'Redo', onClick: 'redo' as const },
-  { key: 'log', label: 'Log', onClick: 'log' as const },
   { key: 'reset', label: 'Reset', onClick: 'reset' as const },
   { key: 'misc', label: 'Misc', onClick: 'misc' as const },
 ] as const;
@@ -2727,7 +2726,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     if (action === 'exit') navigate('/games');
     else if (action === 'undo') void handleUndo();
     else if (action === 'redo') void handleRedo();
-    else if (action === 'log') setShowEventTimeline((v) => !v);
     else if (action === 'reset') cancelWizard();
     else if (action === 'misc') setStep('misc');
   };
@@ -2804,11 +2802,15 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                 : <span className="italic text-white/40">(empty)</span>}
             </span>
             {currentPitcher && (
-              <span className="flex min-w-0 max-w-[46%] items-center justify-end gap-1.5 text-[11px] text-white/70">
+              <span className="flex min-w-0 max-w-[33%] items-center justify-end gap-1.5 text-[11px] text-white/70">
                 <JerseyBadge value={jerseyFor(currentPitcher.playerId)} />
                 <span className="truncate">{currentPitcher.lastName}</span>
               </span>
             )}
+            <button type="button" aria-label="Game Log" onClick={() => setShowEventTimeline(true)}
+              className="min-h-11 shrink-0 rounded-lg bg-white/[0.08] px-3 text-xs font-bold uppercase text-sky-100 active:bg-white/20">
+              Log
+            </button>
           </div>
         </div>
       </div>
@@ -4613,6 +4615,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           events={events.filter((evt) => !evt.isDeleted)}
           homeLineup={homeLineup}
           awayLineup={awayLineup}
+          homeRoster={homeRoster}
+          awayRoster={awayRoster}
+          canEditStats={!isScorer}
           uploadsPending={pendingPlays > 0}
           readOnly={isScorer && (game.isFinalized || game.status === 'final')}
           onClose={() => setShowEventTimeline(false)}
@@ -4808,6 +4813,9 @@ interface TimelinePanelProps {
   events: GameEvent[];
   homeLineup: LineupEntry[];
   awayLineup: LineupEntry[];
+  homeRoster: Player[];
+  awayRoster: Player[];
+  canEditStats: boolean;
   uploadsPending?: boolean;
   readOnly?: boolean;
   onClose: () => void;
@@ -4822,7 +4830,9 @@ function InlinePlayState({ gameId, eventNumber, playerName }: { gameId: number; 
     <p className="text-sm text-white/70">{error ? 'Could not load play state. Close and reopen this preview to retry.' : 'Loading play state…'}</p>;
 }
 
-function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uploadsPending, readOnly, onClose, onRefresh }: TimelinePanelProps) {
+function EventTimelinePanel({
+  gameId, game, events, homeLineup, awayLineup, homeRoster, awayRoster, canEditStats, uploadsPending, readOnly, onClose, onRefresh,
+}: TimelinePanelProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [previewNumber, setPreviewNumber] = useState<number | null>(null);
   const [removeEvent, setRemoveEvent] = useState<GameEvent | null>(null);
@@ -4844,11 +4854,11 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
 
   const allPlayers = useMemo(() => {
     const map = new Map<number, string>();
-    for (const p of [...homeLineup, ...awayLineup]) {
+    for (const p of [...homeRoster, ...awayRoster, ...homeLineup, ...awayLineup]) {
       if (p.playerId != null) map.set(p.playerId, `${p.firstName} ${p.lastName}`);
     }
     return map;
-  }, [homeLineup, awayLineup]);
+  }, [homeRoster, awayRoster, homeLineup, awayLineup]);
 
   const playerName = useCallback((id?: number | null) => id ? (allPlayers.get(id) || `#${id}`) : '', [allPlayers]);
   const editorPlayers = (lineup: LineupEntry[]) => [...new Map(lineup.flatMap((p) => p.playerId == null ? [] : [[p.playerId, {
@@ -4943,12 +4953,13 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
   };
 
   const setRowEdit = (kind: 'batting' | 'pitching' | 'fielding', playerId: number, patch: Record<string, any>) => {
+    if (!canEditStats) return;
     const key = `${kind}:${playerId}`;
     setStatsEdits(prev => ({ ...prev, [key]: { ...(prev[key] || {}), ...patch } }));
   };
 
   const saveRow = async (kind: 'batting' | 'pitching' | 'fielding', playerId: number) => {
-    if (!canCorrect) return;
+    if (!canEditStats || !canCorrect) return;
     const key = `${kind}:${playerId}`;
     const patch = statsEdits[key] || {};
     if (Object.keys(patch).length === 0) return;
@@ -4987,6 +4998,7 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
   };
 
   const startEdit = (evt: GameEvent, trigger: HTMLButtonElement, groupId: string) => {
+    followLatest.current = false;
     editTrigger.current = trigger;
     setEditingId(evt.id);
     setOpenLogId(groupId);
@@ -5029,7 +5041,9 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 ref={logHeadingRef} tabIndex={-1} className="text-lg font-bold text-white outline-none">{mode === 'log' ? 'Game Log' : 'Manual Stats'}</h2>
+            <h2 ref={logHeadingRef} tabIndex={-1} className="text-lg font-bold text-white outline-none">
+              {mode === 'log' ? 'Game Log' : canEditStats ? 'Manual Stats' : 'Game Stats'}
+            </h2>
             <div className="flex gap-1">
               <button
                 type="button"
@@ -5080,7 +5094,10 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
                   onClick={() => {
                     const list = logListRef.current;
                     const target = document.getElementById(half.id);
-                    if (list && target) { followLatest.current = false; list.scrollTop = target.offsetTop; }
+                    if (list && target) {
+                      followLatest.current = false;
+                      list.scrollTop += target.getBoundingClientRect().top - list.getBoundingClientRect().top;
+                    }
                   }}
                   className={`${logButton} shrink-0`}
                 >
@@ -5216,10 +5233,12 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
               {!statsLoading && !gameStats && <div className="text-white/30 text-xs">No stats loaded.</div>}
 
               {!statsLoading && gameStats && (
-                <fieldset disabled={!canCorrect} className="space-y-6">
-                  <div className="text-white/30 text-[10px]">
-                    Edit per-game lines here (post-game corrections). Saving will recompute season totals + standings.
-                  </div>
+                <fieldset disabled={!canEditStats || !canCorrect} className="space-y-6">
+                  <p className="text-xs text-white/60">
+                    {canEditStats
+                      ? 'Edit per-game stat lines here. Saving also recalculates season totals and standings.'
+                      : 'Game stats are read-only. Use Plays to correct the scoring record while the game is live.'}
+                  </p>
 
                   {/* Pitching */}
                   <section>
@@ -5230,13 +5249,13 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
                         <div key={`p:${p.playerId}`} className="bg-white/5 border border-white/10 rounded p-2">
                           <div className="flex items-center justify-between gap-2">
                             <div className="text-white text-xs font-bold truncate">{playerName(p.playerId)}</div>
-                            <button
+                            {canEditStats && <button
                               onClick={() => saveRow('pitching', p.playerId)}
                               disabled={busy || Object.keys(statsEdits[`pitching:${p.playerId}`] || {}).length === 0}
                               className="px-2 py-1 bg-green-700 hover:bg-green-600 disabled:opacity-30 text-white text-[9px] font-bold rounded uppercase"
                             >
                               Save
-                            </button>
+                            </button>}
                           </div>
                           <div className="grid grid-cols-4 gap-2 mt-2 text-[10px]">
                             {[
@@ -5287,13 +5306,13 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
                         <div key={`b:${b.playerId}`} className="bg-white/5 border border-white/10 rounded p-2">
                           <div className="flex items-center justify-between gap-2">
                             <div className="text-white text-xs font-bold truncate">{playerName(b.playerId)}</div>
-                            <button
+                            {canEditStats && <button
                               onClick={() => saveRow('batting', b.playerId)}
                               disabled={busy || Object.keys(statsEdits[`batting:${b.playerId}`] || {}).length === 0}
                               className="px-2 py-1 bg-green-700 hover:bg-green-600 disabled:opacity-30 text-white text-[9px] font-bold rounded uppercase"
                             >
                               Save
-                            </button>
+                            </button>}
                           </div>
                           <div className="grid grid-cols-4 gap-2 mt-2 text-[10px]">
                             {[
@@ -5328,13 +5347,13 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
                         <div key={`f:${f.playerId}`} className="bg-white/5 border border-white/10 rounded p-2">
                           <div className="flex items-center justify-between gap-2">
                             <div className="text-white text-xs font-bold truncate">{playerName(f.playerId)}</div>
-                            <button
+                            {canEditStats && <button
                               onClick={() => saveRow('fielding', f.playerId)}
                               disabled={busy || Object.keys(statsEdits[`fielding:${f.playerId}`] || {}).length === 0}
                               className="px-2 py-1 bg-green-700 hover:bg-green-600 disabled:opacity-30 text-white text-[9px] font-bold rounded uppercase"
                             >
                               Save
-                            </button>
+                            </button>}
                           </div>
                           <div className="grid grid-cols-4 gap-2 mt-2 text-[10px]">
                             {[
