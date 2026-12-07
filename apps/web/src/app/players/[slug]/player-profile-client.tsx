@@ -33,12 +33,10 @@ interface Season {
 }
 
 function JauniesiLabel({ cols }: { cols: number }) {
-  const { messages: m } = useI18n();
   return (
     <tr className="border-y border-border bg-surface-alt">
       <td colSpan={cols} className="px-2 py-2 text-xs font-semibold">
         Jaunieši
-        <span className="ml-2 font-normal text-text-muted">{m.players.youthNote}</span>
       </td>
     </tr>
   );
