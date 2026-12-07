@@ -23,6 +23,9 @@ import { slugify } from '../../utils/slugify.js';
 import { lockScoringGame } from '../../lib/scoring-game-lock.js';
 import { gameTransitionError } from '../../lib/game-lifecycle.js';
 import {
+  applyEvent,
+  inferBattingRunnerActors,
+  initialGameState,
   isNumberedFielder,
   isKnownEventType,
   isPlateAppearanceEvent,
@@ -239,23 +242,68 @@ export function computeGameState(events: any[]): GameState {
   return reduceGameState(events.map(toSharedGameEvent));
 }
 
-function validateScoringEventTimeline(events: any[]): { ok: true } | { ok: false; message: string } {
-  const sorted = events
-    .filter((e: any) => !e.isDeleted)
-    .sort((a: any, b: any) => a.eventNumber - b.eventNumber);
-  let state = computeGameState([]);
+type StoredGameEvent = typeof gameEvents.$inferSelect;
 
-  for (const event of sorted) {
-    if (event.eventType !== 'substitution') {
-      const validation = validateScoringEventPayload(event, { expectedState: state, strictState: true });
-      if (!validation.ok) {
-        return { ok: false, message: `Event #${event.eventNumber}: ${validation.message}` };
+/** Snapshot-based runner fields can otherwise silently reintroduce a removed runner. */
+function unavailableRunners(event: GameEvent, state: GameState): number[] {
+  if (['pitch', 'substitution', 'adjust_score', 'end_half_inning', 'place_runner_second'].includes(event.eventType)) return [];
+  const eligible = new Set([state.bases.first, state.bases.second, state.bases.third]);
+  if (isPlateAppearanceEvent(event.eventType)) eligible.add(event.batterId);
+  return [...new Set([event.runnerFirstId, event.runnerSecondId, event.runnerThirdId, ...event.runnersScored])]
+    .filter((id): id is number => id != null && !eligible.has(id)).sort((a, b) => a - b);
+}
+
+function scoringTimelineIssues(events: StoredGameEvent[], from: number) {
+  const issues = new Map<number, string[]>();
+  let state = initialGameState();
+  for (const row of events) {
+    const event = toSharedGameEvent(row);
+    const reasons: string[] = [];
+    if (event.eventNumber >= from && event.eventType !== 'substitution') {
+      const validation = validateScoringEventPayload({
+        ...event,
+        runnerScoredReasons: jsonbStringArray(row.runnerScoredReasons),
+        errorFielderIds: uniqueNumberArray(row.errorFielderIds),
+      }, { expectedState: state, strictState: true });
+      if (!validation.ok) reasons.push(validation.message);
+      for (const id of unavailableRunners(event, state)) {
+        reasons.push(`A runner recorded on this play (player ID ${id}) is no longer available on the bases`);
+      }
+      if (event.runnersScored.some((id) => [event.runnerFirstId, event.runnerSecondId, event.runnerThirdId].includes(id))) {
+        reasons.push('A runner who scored is still on base after the play');
       }
     }
-    state = computeGameState([...sorted.filter((e: any) => e.eventNumber <= event.eventNumber)]);
+    const next = applyEvent(state, event);
+    if (event.eventNumber >= from && (next.homeScore < 0 || next.awayScore < 0)) {
+      reasons.push('A team’s score would be negative');
+    }
+    if (reasons.length > 0) issues.set(row.eventNumber, reasons);
+    state = next;
   }
+  return { issues, state };
+}
 
-  return { ok: true };
+/** Permit old irregular records to remain, but never make a later play newly invalid. */
+function validateCorrection(before: StoredGameEvent[], after: StoredGameEvent[], eventNumber: number) {
+  const replay = scoringTimelineIssues(after, eventNumber);
+  const oldIssues = replay.issues.size ? scoringTimelineIssues(before, eventNumber).issues : undefined;
+  const oldActors = inferBattingRunnerActors(before);
+  const newActors = inferBattingRunnerActors(after);
+  for (const row of after) {
+    const number = row.eventNumber;
+    if (number < eventNumber) continue;
+    const newIssue = replay.issues.get(number)?.find((reason) => !oldIssues?.get(number)?.includes(reason));
+    // A later CS or pickoff can have the same valid, empty base snapshot even when
+    // removing an earlier play changes which runner the stat line would credit.
+    const actorChanged = number > eventNumber && oldActors.get(row.id) !== newActors.get(row.id);
+    const message = newIssue ?? (actorChanged ? 'The runner credited for this baserunning play would change' : undefined);
+    if (message) {
+      throw new ScoringAbortReply(number === eventNumber ? 400 : 409, `Play #${number}: ${message}. ${number === eventNumber
+        ? 'Check the correction and try again.'
+        : 'This play conflicts with the correction. No changes were saved.'}`);
+    }
+  }
+  return replay.state;
 }
 
 async function clearRedoTail(gameId: number, conn: any = db) {
@@ -616,7 +664,9 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
     for (const event of substitutions.filter((event) => !event.isDeleted).sort((a, b) => a.eventNumber - b.eventNumber)) {
       const r = await redoSubstitutionLineupChanges(gameId, event, conn);
-      if (!r.ok) throw new Error(r.message || 'Cannot rebuild substitutions');
+      if (!r.ok) {
+        throw new ScoringAbortReply(409, `Substitution #${event.eventNumber} depends on this lineup: ${r.message}. No changes were saved.`);
+      }
     }
   }
 
@@ -1902,7 +1952,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const gameId = parseInt(request.params.gameId, 10);
       const eventId = parseInt(request.params.eventId, 10);
       const body = request.body;
-      if (Number.isNaN(gameId) || Number.isNaN(eventId)) {
+      if (Number.isNaN(gameId) || Number.isNaN(eventId) || !body || typeof body !== 'object' || Array.isArray(body)) {
         return reply.status(400).send({ message: 'Invalid game or event id' });
       }
 
@@ -1918,7 +1968,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         inning: (v) => Math.max(1, Math.floor(Number(v)) || 1),
         half: (v) => normalizeHalf(v),
         eventType: (v) => v,
-        eventDetail: (v) => v ?? null,
+        eventDetail: (v) => v == null ? null : String(v),
         rbi: (v) => v ?? 0,
         runsScored: (v) => v ?? 0,
         outsRecorded: (v) => v ?? 0,
@@ -1987,23 +2037,35 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           throw new ScoringAbortReply(400, 'Only Jaunieši games can end a half-inning without recording the remaining outs');
         }
       }
-      const previousEvents = await tx.select().from(gameEvents)
-        .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false), sql`${gameEvents.eventNumber} < ${existing.eventNumber}`))
-        .orderBy(gameEvents.eventNumber);
-      const eventValidation = validateScoringEventPayload(candidate, { expectedState: computeGameState(previousEvents), strictState: true, requirePickoffPutout: true });
-      if (!eventValidation.ok) throw new ScoringAbortReply(400, eventValidation.message);
-      if ('errorFielderIds' in updates || 'errorsOnPlay' in updates) {
-        updates.errorsOnPlay = eventValidation.normalizedErrorsOnPlay;
-      }
-
       const activeEventsBeforeUpdate = await tx.select().from(gameEvents)
         .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
         .orderBy(gameEvents.eventNumber);
-      const activeEventsAfterUpdate = activeEventsBeforeUpdate.map((event) =>
-        event.id === eventId ? { ...event, ...updates } : event,
-      );
-      const timelineValidation = validateScoringEventTimeline(activeEventsAfterUpdate);
-      if (!timelineValidation.ok) throw new ScoringAbortReply(400, timelineValidation.message);
+      const previous = computeGameState(activeEventsBeforeUpdate.filter((e) => e.eventNumber < existing.eventNumber));
+      const validationOptions = { expectedState: previous, strictState: true, requirePickoffPutout: true };
+      const eventValidation = validateScoringEventPayload(candidate, validationOptions);
+      if (!eventValidation.ok) {
+        const oldValidation = validateScoringEventPayload({
+          ...toSharedGameEvent(existing),
+          runnerScoredReasons: jsonbStringArray(existing.runnerScoredReasons),
+          errorFielderIds: uniqueNumberArray(existing.errorFielderIds),
+          putoutFielderIds: uniqueNumberArray(existing.putoutFielderIds),
+        }, validationOptions);
+        const replayFieldsChanged = Object.keys(candidate).some((key) => key in updates);
+        if (replayFieldsChanged || oldValidation.ok || oldValidation.message !== eventValidation.message) {
+          throw new ScoringAbortReply(400, eventValidation.message);
+        }
+      }
+      if ('errorFielderIds' in updates || 'errorsOnPlay' in updates) {
+        if (eventValidation.ok) updates.errorsOnPlay = eventValidation.normalizedErrorsOnPlay;
+      }
+
+      if (candidate.eventType === 'adjust_score' && ('eventDetail' in updates || 'eventType' in updates)) {
+        let detail: { homeDelta?: number; awayDelta?: number } | null = null;
+        try { detail = JSON.parse(String('eventDetail' in updates ? updates.eventDetail : existing.eventDetail)); } catch {}
+        if (!detail || !Number.isSafeInteger(detail.homeDelta) || !Number.isSafeInteger(detail.awayDelta)) {
+          throw new ScoringAbortReply(400, 'Score adjustments require a whole-number change for each team');
+        }
+      }
 
       // Basic validation / normalization for scorer attribution.
       if ('runnersScored' in updates || 'runnerScoredReasons' in updates || 'runsScored' in updates) {
@@ -2033,13 +2095,11 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         }
       }
 
+      const activeEventsAfterUpdate = activeEventsBeforeUpdate.map((event) =>
+        event.id === eventId ? { ...event, ...updates } : event,
+      );
+      const state = validateCorrection(activeEventsBeforeUpdate, activeEventsAfterUpdate, existing.eventNumber);
       await tx.update(gameEvents).set(updates).where(eq(gameEvents.id, eventId));
-
-      const allEvents = await tx.select().from(gameEvents)
-        .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
-        .orderBy(gameEvents.eventNumber);
-
-      const state = computeGameState(allEvents);
 
       await tx.update(games).set({
         homeScore: state.homeScore,
@@ -2085,6 +2145,11 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           .limit(1);
         if (!existing) throw new ScoringAbortReply(404, 'Event not found');
 
+        const before = await tx.select().from(gameEvents)
+          .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
+          .orderBy(gameEvents.eventNumber);
+        if (existing.isDeleted) return { state: computeGameState(before) };
+        const state = validateCorrection(before, before.filter((event) => event.id !== eventId), existing.eventNumber);
         await tx.update(gameEvents)
           .set({ isDeleted: true })
           .where(eq(gameEvents.id, eventId));
@@ -2092,10 +2157,6 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           await rebuildSubstitutionLineupState(gameId, existing.id, tx);
         }
 
-        const allEvents = await tx.select().from(gameEvents)
-          .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
-          .orderBy(gameEvents.eventNumber);
-        const state = computeGameState(allEvents);
         await tx.update(games).set({
           homeScore: state.homeScore,
           awayScore: state.awayScore,
@@ -2129,15 +2190,18 @@ export async function adminScoringRoutes(app: FastifyInstance) {
     try {
       const gameId = parseInt(request.params.gameId, 10);
       const upTo = parseInt(request.params.eventNumber, 10);
+      if (!Number.isInteger(gameId) || gameId <= 0 || !Number.isInteger(upTo) || upTo < 0) {
+        return reply.status(400).send({ message: 'Invalid game or event number' });
+      }
 
-      const allEvents = await db.select().from(gameEvents)
-        .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
+      const events = await db.select().from(gameEvents)
+        .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false), sql`${gameEvents.eventNumber} <= ${upTo}`))
         .orderBy(gameEvents.eventNumber);
 
-      const sliced = allEvents.filter(e => e.eventNumber <= upTo);
-      const state = computeGameState(sliced);
-
-      return reply.send({ state, eventCount: sliced.length });
+      const last = events.at(-1);
+      const before = computeGameState(last?.eventNumber === upTo ? events.slice(0, -1) : events);
+      const state = last?.eventNumber === upTo ? applyEvent(before, toSharedGameEvent(last)) : before;
+      return reply.send({ before, state, eventCount: events.length });
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to get state at event' });

@@ -85,7 +85,8 @@ function isAtBat(t: string): boolean {
   return isAtBatEvent(t);
 }
 
-function buildRunnerActorByEventId(events: BattingFromEventsRow[]): Map<number, number> {
+/** Infer the runner credited by the batting stats from events in scoring order. */
+export function inferBattingRunnerActors(events: readonly BattingFromEventsRow[]): Map<number, number> {
   const runnerActorByEventId = new Map<number, number>();
   let prev = { first: null as number | null, second: null as number | null, third: null as number | null };
   const getBaseState = (e: BattingFromEventsRow) => ({
@@ -135,7 +136,7 @@ export function computePlayerGameBattingLinesFromEvents(
 ): Map<number, PlayerGameBattingCounts> {
   const { events, homeTeamId, awayTeamId, playerTeamMap } = args;
   const clean = events.filter((e) => !e.isDeleted);
-  const runnerActorByEventId = buildRunnerActorByEventId(clean);
+  const runnerActorByEventId = inferBattingRunnerActors(clean);
 
   const batterIds = new Set<number>();
   for (const e of clean) {
