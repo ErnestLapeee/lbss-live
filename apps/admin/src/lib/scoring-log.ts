@@ -21,9 +21,18 @@ export type LogEvent = {
   inning: number;
   half: string;
   batterId?: number | null;
+  pitcherId?: number | null;
+  runnerFirstId?: number | null;
+  runnerSecondId?: number | null;
+  runnerThirdId?: number | null;
+  runnersScored?: number[] | null;
+  putoutFielderIds?: number[] | null;
+  assistFielderIds?: number[] | null;
+  errorFielderIds?: number[] | null;
   runsScored?: number | null;
   rbi?: number | null;
   outsRecorded?: number | null;
+  isDeleted?: boolean | null;
 };
 
 export type LogPlate = {
@@ -50,6 +59,49 @@ export type LogNote = {
 };
 
 export type LogGroup = LogPlate | LogNote;
+export type LogFilter = 'all' | 'results' | 'pitches' | 'runners' | 'changes';
+
+export function eventsInLogGroup<T extends LogEvent>(group: LogGroup): T[] {
+  const events = group.kind === 'note' ? [group.event] :
+    [...group.pitches, ...group.notes, ...(group.result ? [group.result] : [])];
+  return events.sort((a, b) => a.eventNumber - b.eventNumber) as T[];
+}
+
+function searchable(text: string): string {
+  return text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/_/g, ' ');
+}
+
+export function eventMatchesLogFilter(event: LogEvent, filter: LogFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'pitches') return event.eventType === 'pitch';
+  if (filter === 'results') return isResult(event.eventType);
+  if (filter === 'changes') return event.eventType === 'substitution' || HALF_BREAK_EVENTS.has(event.eventType);
+  return SCORER_NON_AB_EVENTS.has(event.eventType) &&
+    event.eventType !== 'pitch' && !eventMatchesLogFilter(event, 'changes');
+}
+
+export function matchesLogQuery(events: LogEvent[], query: string, playerName: (id: number) => string): boolean {
+  const normalized = searchable(query.trim());
+  if (!normalized) return true;
+  if (/^#?\d+$/.test(normalized)) {
+    const number = Number(normalized.replace('#', ''));
+    return events.some((event) => event.eventNumber === number);
+  }
+  const terms = normalized.split(/\s+/).filter(Boolean);
+  const contents = searchable(events.map((event) => {
+    const ids = [
+      event.batterId, event.pitcherId, event.runnerFirstId, event.runnerSecondId, event.runnerThirdId,
+      ...(event.runnersScored ?? []), ...(event.putoutFielderIds ?? []),
+      ...(event.assistFielderIds ?? []), ...(event.errorFielderIds ?? []),
+    ];
+    return [
+      event.eventType, event.eventDetail,
+      event.eventType === 'pitch' ? pitchLabel(event.eventDetail) : '',
+      ...ids.map((id) => id == null ? '' : playerName(id)),
+    ].join(' ');
+  }).join(' '));
+  return terms.every((term) => contents.includes(term));
+}
 
 export function normalizeLogHalf(half: string | null | undefined): 'top' | 'bot' {
   const h = String(half ?? '').toLowerCase();
@@ -65,6 +117,8 @@ export function pitchMark(detail: string | null | undefined): 'B' | 'S' | 'F' | 
 }
 
 export function pitchLabel(detail: string | null | undefined): string {
+  if (detail === 'called_strike') return 'Called strike';
+  if (detail === 'swinging_strike') return 'Swinging strike';
   const mark = pitchMark(detail);
   if (mark === 'B') return 'Ball';
   if (mark === 'S') return 'Strike';
@@ -131,13 +185,23 @@ export function groupScoringLog(events: LogEvent[]): LogGroup[] {
   };
 
   const applyRuns = (evt: LogEvent) => {
+    if (evt.eventType === 'adjust_score') {
+      try {
+        const adjustment = JSON.parse(evt.eventDetail || '{}');
+        away += Number(adjustment?.awayDelta) || 0;
+        home += Number(adjustment?.homeDelta) || 0;
+      } catch {
+        // Historical malformed score notes do not change the game score.
+      }
+      return;
+    }
     const runs = Number(evt.runsScored) || 0;
     if (!runs) return;
     if (normalizeLogHalf(evt.half) === 'top') away += runs;
     else home += runs;
   };
 
-  for (const evt of events) {
+  for (const evt of events.filter((event) => !event.isDeleted).sort((a, b) => a.eventNumber - b.eventNumber)) {
     if (open && (open.inning !== evt.inning || normalizeLogHalf(open.half) !== normalizeLogHalf(evt.half))) {
       flushOpen();
     }

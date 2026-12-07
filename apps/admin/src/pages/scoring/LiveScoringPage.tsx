@@ -3,7 +3,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { ObsOverlayLink } from '@/components/ObsOverlayLink';
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete, isUnreachableError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { groupScoringLog, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogGroup } from '@/lib/scoring-log';
+import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogFilter, type LogGroup } from '@/lib/scoring-log';
+import { displayEventType } from '@/lib/scoring-play-edit';
+import { PlayEditor, PlayStateCards, usePlayContext } from './PlayEditor';
 import {
   discardBook,
   dropLastPending,
@@ -27,7 +29,7 @@ interface Player { playerId: number; firstName: string; lastName: string; jersey
 interface LineupEntry { id: number; playerId: number | null; battingOrder: number; position: number | null; isActive: boolean; isStarter: boolean; firstName: string; lastName: string; teamId: number; bats?: string | null; jerseyNumber?: string | null }
 interface LineupAdjustRow { id: number; playerId: number | null; battingOrder: number; position: number | null; firstName: string; lastName: string }
 interface GameState { inning: number; half: 'top' | 'bot'; outs: number; homeScore: number; awayScore: number; bases: { first: number | null; second: number | null; third: number | null }; homeLineScore: number[]; awayLineScore: number[]; eventCount: number; balls: number; strikes: number }
-interface GameEvent { id: number; eventNumber: number; eventType: string; batterId?: number; batterSide?: string | null; pitcherId?: number; inning: number; half: string; balls?: number; strikes?: number; runsScored?: number; rbi?: number; outsRecorded?: number; errorsOnPlay?: number; eventDetail?: string; fieldingSequence?: string; putoutFielderIds?: number[]; assistFielderIds?: number[]; errorFielderIds?: number[]; pitchCount?: number | null; pitchSequence?: string | null; hitLocationX?: string | null; hitLocationY?: string | null; hitType?: string | null; hitHardness?: string | null; runnerFirstId?: number | null; runnerSecondId?: number | null; runnerThirdId?: number | null; runnersScored?: number[]; isDeleted?: boolean }
+interface GameEvent { id: number; eventNumber: number; eventType: string; batterId?: number; batterSide?: string | null; pitcherId?: number; inning: number; half: string; balls?: number; strikes?: number; runsScored?: number; rbi?: number; outsRecorded?: number; errorsOnPlay?: number; eventDetail?: string; fieldingSequence?: string; putoutFielderIds?: number[]; assistFielderIds?: number[]; errorFielderIds?: number[]; pitchCount?: number | null; pitchSequence?: string | null; hitLocationX?: string | null; hitLocationY?: string | null; hitType?: string | null; hitHardness?: string | null; runnerFirstId?: number | null; runnerSecondId?: number | null; runnerThirdId?: number | null; runnersScored?: number[]; runnerScoredReasons?: string[]; isDeleted?: boolean }
 interface GameData {
   id: number;
   status: string;
@@ -213,7 +215,6 @@ function shortPlayerName(firstName: string, lastName: string, jersey?: string): 
 const ADMIN_SELECT_BASE =
   'rounded border border-white/25 bg-scoring-input text-slate-100 [color-scheme:dark]';
 const ADMIN_SELECT_SM = `${ADMIN_SELECT_BASE} text-[10px] px-1.5 py-1`;
-const ADMIN_SELECT_SM_FLEX = `${ADMIN_SELECT_SM} flex-1 min-w-0`;
 const ADMIN_SELECT_ROW = `${ADMIN_SELECT_SM} mt-0.5 w-full`;
 const ADMIN_SELECT_MD = `${ADMIN_SELECT_BASE} text-sm px-3 py-2 w-full outline-none focus:border-white/35`;
 const ADMIN_SELECT_POS = `${ADMIN_SELECT_BASE} px-2 py-1 text-xs shrink-0`;
@@ -4613,6 +4614,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           homeLineup={homeLineup}
           awayLineup={awayLineup}
           uploadsPending={pendingPlays > 0}
+          readOnly={isScorer && (game.isFinalized || game.status === 'final')}
           onClose={() => setShowEventTimeline(false)}
           onRefresh={async () => { await loadState(); cancelWizard(); }}
         />
@@ -4767,19 +4769,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
    Event Timeline Panel – overlay for viewing/editing/deleting events
    ══════════════════════════════════════════════════════════════════════════ */
 
-function logGroupHaystack(group: LogGroup, nameOf: (id?: number | null) => string): string {
-  if (group.kind === 'note') {
-    return `${nameOf(group.event.batterId)} ${formatScoringMiniPbpLine(group.event as GameEvent)}`.toLowerCase();
-  }
-  const bits = [
-    nameOf(group.batterId),
-    group.result ? formatScoringMiniPbpLine(group.result as GameEvent) : '',
-    ...group.notes.map((note) => formatScoringMiniPbpLine(note as GameEvent)),
-    ...group.pitches.map((pitch) => pitchLabel(pitch.eventDetail)),
-  ];
-  return bits.join(' ').toLowerCase();
-}
-
 function shortenLogHeadline(headline: string, batterName: string): string {
   const name = batterName.trim();
   if (!name) return headline;
@@ -4820,23 +4809,38 @@ interface TimelinePanelProps {
   homeLineup: LineupEntry[];
   awayLineup: LineupEntry[];
   uploadsPending?: boolean;
+  readOnly?: boolean;
   onClose: () => void;
   onRefresh: () => Promise<void>;
 }
 
-function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uploadsPending, onClose, onRefresh }: TimelinePanelProps) {
+const logButton = 'min-h-10 rounded-lg bg-white/[0.08] px-3 py-1.5 text-xs font-semibold text-white/85 hover:bg-white/15 disabled:opacity-40';
+
+function InlinePlayState({ gameId, eventNumber, playerName }: { gameId: number; eventNumber: number; playerName: (id: number) => string }) {
+  const { context, error } = usePlayContext(gameId, eventNumber);
+  return context ? <PlayStateCards context={context} playerName={playerName} /> :
+    <p className="text-sm text-white/70">{error ? 'Could not load play state. Close and reopen this preview to retry.' : 'Loading play state…'}</p>;
+}
+
+function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uploadsPending, readOnly, onClose, onRefresh }: TimelinePanelProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [editForm, setEditForm] = useState<Record<string, any>>({});
-  const [previewState, setPreviewState] = useState<{ eventNumber: number; state: any } | null>(null);
+  const [previewNumber, setPreviewNumber] = useState<number | null>(null);
+  const [removeEvent, setRemoveEvent] = useState<GameEvent | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [scoreEditPlayerIds, setScoreEditPlayerIds] = useState<number[]>([]);
   const [mode, setMode] = useState<'log' | 'stats'>('log');
   const [statsLoading, setStatsLoading] = useState(false);
   const [gameStats, setGameStats] = useState<{ batting: any[]; pitching: any[]; fielding: any[] } | null>(null);
   const [statsEdits, setStatsEdits] = useState<Record<string, Record<string, any>>>({});
   const [logQuery, setLogQuery] = useState('');
+  const [logFilter, setLogFilter] = useState<LogFilter>('all');
   const [openLogId, setOpenLogId] = useState<string | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
+  const logHeadingRef = useRef<HTMLHeadingElement>(null);
+  const followLatest = useRef(true);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
+  const canCorrect = !readOnly && !uploadsPending;
+  const editingEvent = events.find((evt) => evt.id === editingId);
 
   const allPlayers = useMemo(() => {
     const map = new Map<number, string>();
@@ -4846,7 +4850,10 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
     return map;
   }, [homeLineup, awayLineup]);
 
-  const playerName = (id?: number | null) => id ? (allPlayers.get(id) || `#${id}`) : '';
+  const playerName = useCallback((id?: number | null) => id ? (allPlayers.get(id) || `#${id}`) : '', [allPlayers]);
+  const editorPlayers = (lineup: LineupEntry[]) => [...new Map(lineup.flatMap((p) => p.playerId == null ? [] : [[p.playerId, {
+    id: p.playerId, name: `${p.firstName} ${p.lastName}${p.jerseyNumber ? ` (#${p.jerseyNumber})` : ''}`,
+  }] as const])).values()].sort((a, b) => a.name.localeCompare(b.name));
   const playerJersey = (id?: number | null) => {
     if (id == null) return '';
     const row = [...homeLineup, ...awayLineup].find((p) => p.playerId === id);
@@ -4870,20 +4877,22 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
     }
     return halves;
   }, [logGroups]);
-  const logQueryText = logQuery.trim().toLowerCase();
-  const visibleLogGroups = useMemo(() => {
-    if (!logQueryText) return logGroups;
-    return logGroups.filter((group) => logGroupHaystack(group, playerName).includes(logQueryText));
-  }, [logGroups, logQueryText, playerName]);
+  const logQueryText = logQuery.trim();
+  const filtered = Boolean(logQueryText || logFilter !== 'all');
+  const exactPlayNumber = /^#?\d+$/.test(logQueryText) ? Number(logQueryText.replace('#', '')) : null;
+  const visibleLogGroups = useMemo(() => logGroups.filter((group) => {
+    const records = eventsInLogGroup(group).filter((event) => eventMatchesLogFilter(event, logFilter));
+    return records.length > 0 && matchesLogQuery(records, logQueryText, playerName);
+  }), [logGroups, logFilter, logQueryText, playerName]);
 
   const logSections = useMemo(() => {
-    const sections: Array<{ id: string; label: string; away: number; home: number; groups: LogGroup[] }> = [];
+    const sections = new Map<string, { id: string; label: string; away: number; home: number; groups: LogGroup[] }>();
     for (const group of visibleLogGroups) {
       const id = `log-half-${normalizeLogHalf(group.half)}-${group.inning}`;
       const known = logHalves.find((half) => half.id === id);
-      const last = sections[sections.length - 1];
-      if (!last || last.id !== id) {
-        sections.push({
+      const current = sections.get(id);
+      if (!current) {
+        sections.set(id, {
           id,
           label: known?.label ?? `${normalizeLogHalf(group.half) === 'top' ? '▲' : '▼'} ${group.inning}`,
           away: known?.away ?? group.awayBefore,
@@ -4891,59 +4900,24 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
           groups: [group],
         });
       } else {
-        last.groups.push(group);
+        current.groups.push(group);
       }
     }
-    return sections;
+    return [...sections.values()];
   }, [visibleLogGroups, logHalves]);
 
   useEffect(() => {
-    if (mode !== 'log') return;
+    if (mode !== 'log' || editingId != null) return;
     const el = logListRef.current;
-    if (!el || logQueryText) return;
-    el.scrollTop = el.scrollHeight;
-  }, [mode, events.length, logQueryText]);
-
-  const EVENT_TYPE_OPTIONS = [
-    'pitch', 'single', 'bunt_single', 'double', 'ground_rule_double', 'triple', 'home_run', 'inside_park_hr',
-    'walk', 'intentional_walk', 'hit_by_pitch', 'catcher_obstruction', 'catcher_interference',
-    'strikeout', 'strikeout_swinging', 'strikeout_looking', 'caught_foul_tip', 'bunt_foul', 'dropped_third_strike', 'dropped_third_strike_out', 'wild_pitch_third_strike',
-    'ground_out', 'fly_out', 'line_out', 'pop_out', 'foul_out', 'bunt_out', 'infield_fly', 'sacrifice_fly', 'sacrifice_bunt', 'fielders_choice',
-    'double_play', 'triple_play', 'error', 'sac_bunt_error', 'sac_fly_error',
-    'stolen_base', 'caught_stealing', 'picked_off', 'wild_pitch', 'passed_ball', 'balk', 'defensive_indifference',
-    'advance', 'advance_on_error', 'runner_interference', 'appeal_play', 'tagged_out', 'force_out', 'hit_by_ball',
-    'missed_base', 'left_base_early', 'left_base_path', 'offensive_interference', 'passed_runner', 'hesitation', 'illegal_pitch',
-    'end_half_inning', 'substitution', 'adjust_score', 'place_runner_second', 'interference', 'other',
-  ];
-
-  const playerOptions = [...allPlayers.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-
-  const setPlayerArray = (field: 'putoutFielderIds' | 'assistFielderIds' | 'errorFielderIds', id: number, checked: boolean) => {
-    setEditForm(f => {
-      const next = new Set<number>(Array.isArray(f[field]) ? f[field] : []);
-      if (checked) next.add(id); else next.delete(id);
-      const arr = [...next];
-      return {
-        ...f,
-        [field]: arr,
-        ...(field === 'errorFielderIds' ? { errorsOnPlay: arr.length } : {}),
-      };
-    });
-  };
-
-  const RUN_SCORE_REASON_OPTIONS: Array<{ value: string; label: string }> = [
-    { value: 'on_play', label: 'On play' },
-    { value: 'wild_pitch', label: 'Wild pitch' },
-    { value: 'passed_ball', label: 'Passed ball' },
-    { value: 'error', label: 'Error' },
-    { value: 'advance_on_error', label: 'Advance on error' },
-    { value: 'obstruction', label: 'Obstruction' },
-    { value: 'defensive_indifference', label: 'Def. indifference' },
-    { value: 'stolen_base', label: 'Stolen base' },
-    { value: 'on_throw', label: 'On throw' },
-    { value: 'held', label: 'Held up' },
-    { value: 'other', label: 'Other' },
-  ];
+    if (!el) return;
+    if (filtered) el.scrollTop = 0;
+    else if (followLatest.current) el.scrollTop = el.scrollHeight;
+  }, [mode, filtered, logQueryText, logFilter]);
+  useLayoutEffect(() => {
+    const el = logListRef.current;
+    if (el && mode === 'log' && !filtered && editingId == null && followLatest.current) el.scrollTop = el.scrollHeight;
+  }, [events.length, mode, filtered, editingId]);
+  useEffect(() => { logHeadingRef.current?.focus(); }, []);
 
   const eventColor = (type: string) => {
     if (type === 'pitch') return 'text-white/25';
@@ -4952,14 +4926,6 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
     if (['stolen_base', 'caught_stealing', 'picked_off', 'wild_pitch', 'passed_ball', 'balk', 'advance', 'advance_on_error', 'tagged_out', 'force_out'].includes(type)) return 'text-orange-400';
     if (['end_half_inning', 'substitution'].includes(type)) return 'text-blue-400';
     return 'text-white/40';
-  };
-
-  const handlePreview = async (eventNumber: number) => {
-    if (previewState?.eventNumber === eventNumber) { setPreviewState(null); return; }
-    try {
-      const res = await apiGet<{ state: any; eventCount: number }>(`/admin/scoring/${gameId}/state-at/${eventNumber}`);
-      setPreviewState({ eventNumber, state: res.state });
-    } catch { /* ignore */ }
   };
 
   const loadStats = async () => {
@@ -4982,10 +4948,7 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
   };
 
   const saveRow = async (kind: 'batting' | 'pitching' | 'fielding', playerId: number) => {
-    if (uploadsPending) {
-      alert('Upload the plays saved on this phone before editing stats.');
-      return;
-    }
+    if (!canCorrect) return;
     const key = `${kind}:${playerId}`;
     const patch = statsEdits[key] || {};
     if (Object.keys(patch).length === 0) return;
@@ -5001,166 +4964,165 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
     }
   };
 
-  const handleDelete = async (eventId: number) => {
-    if (uploadsPending) {
-      alert('Upload the plays saved on this phone before editing the log.');
-      return;
-    }
-    if (!confirm('Delete this event? Game state will be recomputed.')) return;
+  const afterCorrection = async (text: string) => {
+    setGameStats(null);
+    setPreviewNumber(null);
+    setNotice({ kind: 'success', text });
+    try { await onRefresh(); }
+    catch { setNotice({ kind: 'error', text: `${text} Could not reload the game log.` }); }
+  };
+
+  const handleDelete = async () => {
+    if (!canCorrect || !removeEvent || busy) return;
     setBusy(true);
+    setNotice(null);
     try {
-      await apiDelete(`/admin/scoring/${gameId}/event/${eventId}`);
-      await onRefresh();
-    } catch (err: any) { alert(err.message); }
+      await apiDelete(`/admin/scoring/${gameId}/event/${removeEvent.id}`);
+      setRemoveEvent(null);
+      await afterCorrection(`Play #${removeEvent.eventNumber} removed.`);
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Could not remove this play.' });
+    }
     finally { setBusy(false); }
   };
 
-  const startEdit = (evt: GameEvent) => {
+  const startEdit = (evt: GameEvent, trigger: HTMLButtonElement, groupId: string) => {
+    editTrigger.current = trigger;
     setEditingId(evt.id);
-    const scored = (evt.runnersScored as any as number[]) || [];
-    const reasons = (evt as any).runnerScoredReasons as string[] | undefined;
-    setScoreEditPlayerIds(scored);
-    setEditForm({
-      inning: evt.inning ?? 1,
-      half: evt.half ?? 'top',
-      eventType: evt.eventType,
-      eventDetail: evt.eventDetail || '',
-      rbi: evt.rbi ?? 0,
-      runsScored: evt.runsScored ?? 0,
-      outsRecorded: evt.outsRecorded ?? 0,
-      balls: evt.balls ?? 0,
-      strikes: evt.strikes ?? 0,
-      batterId: evt.batterId ?? null,
-      batterSide: evt.batterSide ?? null,
-      pitcherId: evt.pitcherId ?? null,
-      errorsOnPlay: (evt as any).errorsOnPlay ?? 0,
-      runnerFirstId: evt.runnerFirstId ?? null,
-      runnerSecondId: evt.runnerSecondId ?? null,
-      runnerThirdId: evt.runnerThirdId ?? null,
-      fieldingSequence: evt.fieldingSequence ?? '',
-      putoutFielderIds: Array.isArray(evt.putoutFielderIds) ? evt.putoutFielderIds : [],
-      assistFielderIds: Array.isArray(evt.assistFielderIds) ? evt.assistFielderIds : [],
-      errorFielderIds: Array.isArray(evt.errorFielderIds) ? evt.errorFielderIds : [],
-      pitchCount: evt.pitchCount ?? null,
-      pitchSequence: evt.pitchSequence ?? '',
-      runnersScored: scored,
-      runnerScoredReasons: Array.isArray(reasons) ? reasons : scored.map(() => 'on_play'),
-    });
+    setOpenLogId(groupId);
+    setNotice(null);
   };
 
-  const saveEdit = async () => {
-    if (uploadsPending) {
-      alert('Upload the plays saved on this phone before editing the log.');
-      return;
-    }
-    if (!editingId) return;
-    setBusy(true);
-    try {
-      // Normalize score arrays: ensure reasons aligns with runnersScored.
-      const scored: number[] = Array.isArray(editForm.runnersScored) ? editForm.runnersScored : [];
-      let reasons: string[] = Array.isArray(editForm.runnerScoredReasons) ? editForm.runnerScoredReasons : [];
-      if (reasons.length !== scored.length) {
-        reasons = scored.map((_, i) => reasons[i] || 'on_play');
-      }
-      const errorFielderIds: number[] = Array.isArray(editForm.errorFielderIds) ? editForm.errorFielderIds : [];
-      const payload = {
-        ...editForm,
-        runnersScored: scored,
-        runnerScoredReasons: reasons,
-        errorFielderIds,
-        errorsOnPlay: errorFielderIds.length > 0 ? errorFielderIds.length : (parseInt(String(editForm.errorsOnPlay ?? 0), 10) || 0),
-        // If user didn't set runsScored explicitly, keep it consistent with scorers.
-        runsScored: typeof editForm.runsScored === 'number' ? editForm.runsScored : scored.length,
-      };
-      await apiPut(`/admin/scoring/${gameId}/event/${editingId}`, payload);
-      setEditingId(null);
-      setScoreEditPlayerIds([]);
-      await onRefresh();
-    } catch (err: any) { alert(err.message); }
-    finally { setBusy(false); }
+  const closeEditor = () => {
+    setEditingId(null);
+    requestAnimationFrame(() => (editTrigger.current?.isConnected ? editTrigger.current : logHeadingRef.current)?.focus());
   };
-
-  const BASE_NAMES: Record<string, string> = { first: '1B', second: '2B', third: '3B' };
+  const jumpToLatest = () => {
+    followLatest.current = true;
+    setLogQuery('');
+    setLogFilter('all');
+    const list = logListRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex">
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
-      <div className="relative ml-auto flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-white/10 bg-scoring-timeline pt-[env(safe-area-inset-top)]">
+    <div className="fixed inset-0 z-50 flex" onKeyDown={(e) => {
+      if (e.key !== 'Escape' || busy || editingId != null) return;
+      if (removeEvent) { setRemoveEvent(null); setNotice(null); }
+      else if (previewNumber != null) setPreviewNumber(null);
+      else onClose();
+    }}>
+      <div className="absolute inset-0 bg-black/60" onClick={() => { if (!busy && editingId == null && !removeEvent) onClose(); }} />
+      <div role="dialog" aria-modal="true" aria-label="Game log and corrections" className="relative ml-auto flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-white/10 bg-scoring-timeline pt-[env(safe-area-inset-top)]">
+        {editingId != null && (editingEvent ? (
+          <PlayEditor key={editingId} gameId={gameId} event={editingEvent} finalized={game.isFinalized} blocked={!canCorrect}
+            laterEvents={events.filter((evt) => evt.eventNumber > editingEvent.eventNumber).length}
+            home={editorPlayers(homeLineup)} away={editorPlayers(awayLineup)} playerName={playerName} onBack={closeEditor}
+            onSaved={() => { closeEditor(); void afterCorrection(`Play #${editingEvent.eventNumber} updated.`); }} />
+        ) : (
+          <div className="space-y-3 p-4 text-white">
+            <p>This play is no longer in the game log.</p>
+            <button type="button" className={logButton} onClick={closeEditor}>Back to log</button>
+          </div>
+        ))}
+        <div className={editingId == null ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-          <div className="flex items-center gap-2">
-            <h2 className="text-white font-bold text-sm uppercase tracking-wider">{mode === 'log' ? 'Game Log' : 'Manual Stats'}</h2>
-            <div className="flex gap-1 ml-2">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h2 ref={logHeadingRef} tabIndex={-1} className="text-lg font-bold text-white outline-none">{mode === 'log' ? 'Game Log' : 'Manual Stats'}</h2>
+            <div className="flex gap-1">
               <button
-                onClick={() => { setMode('log'); setPreviewState(null); }}
-                className={`px-3 py-1.5 text-xs font-bold rounded uppercase ${mode === 'log' ? 'bg-white/15 text-white' : 'bg-white/5 text-white/40 hover:text-white/70'}`}
+                type="button"
+                onClick={() => { setMode('log'); setPreviewNumber(null); }}
+                aria-pressed={mode === 'log'} disabled={busy || removeEvent != null}
+                className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
               >
-                Log
+                Plays
               </button>
               <button
-                onClick={async () => { setMode('stats'); setPreviewState(null); if (!gameStats) await loadStats(); }}
-                className={`px-3 py-1.5 text-xs font-bold rounded uppercase ${mode === 'stats' ? 'bg-white/15 text-white' : 'bg-white/5 text-white/40 hover:text-white/70'}`}
+                type="button"
+                onClick={async () => { setMode('stats'); setPreviewNumber(null); if (!gameStats) await loadStats(); }}
+                aria-pressed={mode === 'stats'} disabled={busy || removeEvent != null}
+                className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
               >
                 Stats
               </button>
             </div>
           </div>
-          <button onClick={onClose} className="text-white/40 hover:text-white text-lg font-bold">&times;</button>
+          <button type="button" aria-label="Close game log" disabled={busy} onClick={onClose} className={`${logButton} text-lg`}>&times;</button>
         </div>
 
-        {/* State preview bar */}        {/* State preview bar */}
-        {mode === 'log' && previewState && (
-          <div className="px-4 py-2 bg-blue-900/30 border-b border-blue-500/20 text-[10px]">
-            <div className="flex items-center gap-3 text-white/70">
-              <span className="font-bold text-blue-400">State @ event #{previewState.eventNumber}</span>
-              <span>{previewState.state.half === 'top' ? '▲' : '▼'}{previewState.state.inning}</span>
-              <span>{previewState.state.outs} out{previewState.state.outs !== 1 ? 's' : ''}</span>
-              <span>Score: {previewState.state.awayScore}-{previewState.state.homeScore}</span>
-              <span>
-                {previewState.state.bases.first ? '1B' : ''}{' '}
-                {previewState.state.bases.second ? '2B' : ''}{' '}
-                {previewState.state.bases.third ? '3B' : ''}
-                {!previewState.state.bases.first && !previewState.state.bases.second && !previewState.state.bases.third ? 'Empty' : ''}
-              </span>
-            </div>
-            <button onClick={() => setPreviewState(null)} className="text-blue-400 hover:text-blue-300 mt-0.5">Close preview</button>
-          </div>
+        {!canCorrect && (
+          <p className="border-b border-amber-400/20 bg-amber-500/10 px-4 py-2 text-sm text-amber-100">
+            {uploadsPending ? 'Upload pending plays before making corrections. The log is still available to review.' : 'This finalized game is read-only for scorers.'}
+          </p>
         )}
 
         {mode === 'log' && (
           <div className="shrink-0 space-y-2 border-b border-white/10 px-4 py-3">
-            <input
-              value={logQuery}
-              onChange={(e) => setLogQuery(e.target.value)}
-              placeholder="Find a player or play"
-              className="w-full rounded-md border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none placeholder:text-white/30 focus:border-white/30"
-            />
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {logHalves.map((half) => (
+            <div className="flex flex-wrap gap-2">
+              <input type="search" aria-label="Search game log" value={logQuery} onChange={(e) => setLogQuery(e.target.value)}
+                placeholder="Player, play, or # number"
+                className="min-h-10 min-w-40 flex-1 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none placeholder:text-white/45 focus:border-sky-400" />
+              <select aria-label="Filter by play type" value={logFilter} onChange={(e) => setLogFilter(e.target.value as LogFilter)}
+                className="min-h-10 rounded-lg border border-white/15 bg-scoring-input px-2 text-sm text-white">
+                <option value="all">All plays</option><option value="results">Plate results</option><option value="pitches">Pitches</option>
+                <option value="runners">Runner plays</option><option value="changes">Game changes</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <nav className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto" aria-label="Jump to inning">
+              {logSections.map((half) => (
                 <button
                   key={half.id}
                   type="button"
+                  aria-label={`Jump to ${half.label.startsWith('▲') ? 'top' : 'bottom'} ${half.label.slice(2)}`}
                   onClick={() => {
                     const list = logListRef.current;
                     const target = document.getElementById(half.id);
-                    if (list && target) list.scrollTop = target.offsetTop;
+                    if (list && target) { followLatest.current = false; list.scrollTop = target.offsetTop; }
                   }}
-                  className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white/80 hover:bg-white/20"
+                  className={`${logButton} shrink-0`}
                 >
                   {half.label}
                 </button>
               ))}
+              </nav>
+              <button type="button" className={`${logButton} shrink-0`} onClick={jumpToLatest}>Latest ↓</button>
             </div>
+            {filtered && <p className="text-xs text-white/65">{visibleLogGroups.length} matching {visibleLogGroups.length === 1 ? 'entry' : 'entries'}</p>}
           </div>
         )}
 
+        {notice && !removeEvent && <p role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`shrink-0 border-b border-white/10 px-4 py-2 text-sm ${notice.kind === 'error' ? 'bg-red-500/15 text-red-100' : 'bg-emerald-500/15 text-emerald-100'}`}>
+          {notice.text}
+        </p>}
+        {removeEvent && (
+          <section aria-label="Confirm play removal" className="shrink-0 space-y-2 border-b border-red-500/30 bg-red-500/10 px-4 py-3 text-white">
+            <h3 className="font-bold">Remove play #{removeEvent.eventNumber}?</h3>
+            <p className="text-sm text-white/75">{formatScoringMiniPbpLine(removeEvent, game)}. {game.isFinalized ? 'Official stats will be recalculated.' : 'The game state will be recalculated.'}</p>
+            {events.some((evt) => evt.eventNumber > removeEvent.eventNumber) && <p className="text-xs text-white/65">Later plays will be checked before this is removed. An older removal can’t be redone from the live scorer.</p>}
+            {notice?.kind === 'error' && <p role="alert" className="text-sm text-red-200">{notice.text}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" className={logButton} disabled={busy} onClick={() => { setRemoveEvent(null); setNotice(null); }}>Keep play</button>
+              <button type="button" className={`${logButton} bg-red-700 hover:bg-red-600`} disabled={busy || !canCorrect}
+                onClick={() => void handleDelete()}>{busy ? 'Removing…' : 'Remove play'}</button>
+            </div>
+          </section>
+        )}
         {/* Event list */}
-        <div ref={logListRef} className="relative flex-1 overflow-y-auto">
+        <div ref={logListRef} className="relative flex-1 overflow-y-auto" onScroll={(e) => {
+          if (mode === 'log' && !filtered && editingId == null) {
+            const list = e.currentTarget;
+            if (list.clientHeight > 0) followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 72;
+          }
+        }}>
           {mode === 'log' && (
             <>
               {events.length === 0 && <p className="text-white/40 text-center mt-8 text-sm">No plays yet</p>}
-              {logQueryText && visibleLogGroups.length === 0 && (
-                <p className="text-white/40 text-center mt-8 text-sm">Nothing matches “{logQuery.trim()}”.</p>
+              {events.length > 0 && filtered && visibleLogGroups.length === 0 && (
+                <p className="text-white/60 text-center mt-8 text-sm">No plays match this search or filter.</p>
               )}
               {logSections.map((section) => (
                 <div key={section.id} id={section.id}>
@@ -5169,280 +5131,80 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
                     <span className="font-mono text-sm font-bold tabular-nums text-white">{section.away}–{section.home}</span>
                   </div>
                   {section.groups.map((group) => {
-                const open = openLogId === group.id;
-                const plate = group.kind === 'pa' ? group : null;
-                const note = group.kind === 'note' ? group : null;
-                const summaryEvents: GameEvent[] = (plate
-                  ? [...plate.pitches, ...plate.notes, ...(plate.result ? [plate.result] : [])]
-                  : note ? [note.event] : []
-                ).sort((a, b) => a.eventNumber - b.eventNumber) as GameEvent[];
-                const batterId = plate ? plate.batterId : note?.event.batterId;
-                const rawHeadline = plate
-                  ? (plate.result ? formatScoringMiniPbpLine(plate.result as unknown as GameEvent) : (plate.pitches.length ? 'Still at bat' : 'Plate appearance'))
-                  : formatScoringMiniPbpLine(note?.event as unknown as GameEvent);
-                const headline = shortenLogHeadline(rawHeadline, batterId ? playerName(batterId) : '');
-                const resultEvt = plate?.result;
-                return (
-                  <div key={group.id}>
-                    <button
-                      type="button"
-                      onClick={() => setOpenLogId(open ? null : group.id)}
-                      className={`flex w-full items-start gap-3 border-b border-white/[0.06] px-4 py-3 text-left hover:bg-white/[0.04] ${open ? 'bg-white/[0.04]' : ''}`}
-                    >
-                      <span className="mt-0.5 w-3 shrink-0 text-xs text-white/40">{open ? '▾' : '▸'}</span>
-                      <span className="min-w-0 flex-1">
-                        {batterId ? (
-                          <span className="flex items-center gap-2">
-                            <span className="inline-flex h-6 min-w-9 items-center justify-center rounded bg-amber-400 px-1.5 font-mono text-xs font-bold text-black">
-                              {playerJersey(batterId) || '—'}
+                    const records = eventsInLogGroup<GameEvent>(group);
+                    const shownRecords = records.filter((evt) => eventMatchesLogFilter(evt, logFilter) &&
+                      (exactPlayNumber == null || evt.eventNumber === exactPlayNumber));
+                    const open = openLogId === group.id || filtered;
+                    const plate = group.kind === 'pa' ? group : null;
+                    const result = (plate?.result ?? (group.kind === 'note' ? group.event : null)) as GameEvent | null;
+                    const quickEdit = result && !filtered && result.eventType !== 'substitution';
+                    const batterId = plate?.batterId ?? result?.batterId;
+                    const headline = result ? shortenLogHeadline(formatScoringMiniPbpLine(result, game), playerName(batterId)) :
+                      (records[records.length - 1]?.eventNumber === events[events.length - 1]?.eventNumber ? 'At bat in progress' : 'No recorded result');
+                    const firstNumber = records[0]?.eventNumber;
+                    const lastNumber = records[records.length - 1]?.eventNumber;
+                    return (
+                      <article key={group.id} className="border-b border-white/[0.08]">
+                        <div className={`flex items-center gap-2 px-3 py-1.5 ${open ? 'bg-white/[0.04]' : ''}`}>
+                          <button type="button" aria-expanded={open} aria-disabled={filtered} onClick={() => {
+                            if (!filtered) { followLatest.current = false; setOpenLogId(open ? null : group.id); }
+                          }} className="flex min-h-14 min-w-0 flex-1 items-start gap-2 rounded-lg px-1 py-2 text-left hover:bg-white/[0.05]">
+                            <span aria-hidden="true" className="mt-1 w-3 shrink-0 text-xs text-sky-200">{open ? '▾' : '▸'}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="font-mono text-xs font-semibold text-white/55">#{firstNumber}{lastNumber !== firstNumber && `–${lastNumber}`}</span>
+                                {batterId != null && <span className="text-sm font-bold text-white">
+                                  {playerJersey(batterId) ? `#${playerJersey(batterId)} ` : ''}{playerName(batterId)}
+                                </span>}
+                              </span>
+                              <span className={`mt-0.5 block break-words text-sm font-semibold ${result ? eventColor(result.eventType) : 'text-white/70'}`}>{headline}</span>
+                              {plate && (
+                                <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                                  <PitchMarks details={plate.pitches.map((pitch) => pitch.eventDetail)} />
+                                  {plate.notes.length > 0 && <span className="text-xs text-white/65">{plate.notes.length} other {plate.notes.length === 1 ? 'play' : 'plays'}</span>}
+                                </span>
+                              )}
                             </span>
-                            <span className="truncate text-sm font-bold text-white">{playerName(batterId)}</span>
-                          </span>
-                        ) : (
-                          <span className="block break-words text-sm font-bold leading-snug text-sky-300">{headline}</span>
-                        )}
-                        {batterId && (
-                          <span className="mt-1 flex flex-wrap items-center gap-2">
-                            <PitchMarks details={(plate?.pitches ?? []).map((pitch) => pitch.eventDetail)} />
-                            <span className={`min-w-0 break-words text-sm ${resultEvt ? eventColor(resultEvt.eventType) : 'text-white/50'}`}>{headline}</span>
-                          </span>
-                        )}
-                        {plate?.notes.map((item) => (
-                          <span key={item.id} className={`mt-1 block break-words text-xs ${item.eventType === 'substitution' ? 'text-sky-200' : 'text-orange-200'}`}>
-                            {formatScoringMiniPbpLine(item as unknown as GameEvent)}
-                          </span>
-                        ))}
-                        {resultEvt && ((resultEvt.runsScored ?? 0) > 0 || (resultEvt.outsRecorded ?? 0) > 0 || (resultEvt.rbi ?? 0) > 0) && (
-                          <span className="mt-1 flex gap-2 text-xs">
-                            {(resultEvt.runsScored ?? 0) > 0 && <span className="text-emerald-300">{resultEvt.runsScored} R</span>}
-                            {(resultEvt.rbi ?? 0) > 0 && <span className="text-emerald-300">{resultEvt.rbi} RBI</span>}
-                            {(resultEvt.outsRecorded ?? 0) > 0 && <span className="text-red-300">{resultEvt.outsRecorded} out{resultEvt.outsRecorded === 1 ? '' : 's'}</span>}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                    {open && summaryEvents.map((evt) => (
-              <div key={evt.id}>
-                <div className={`px-4 py-2 border-b border-white/[0.04] hover:bg-white/[0.03] ${previewState?.eventNumber === evt.eventNumber ? 'bg-blue-900/20' : ''}`}>
-                  {editingId === evt.id ? (
-                    <div className="space-y-1.5 py-1">
-                      <div className="rounded border border-amber-500/20 bg-amber-500/10 px-2 py-1 text-[9px] text-amber-100/80">
-                        Editing or deleting an earlier event replays downstream game state. If the game is finalized, official stats will be recomputed from the event log.
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">Inning:</label>
-                        <input type="number" min={1} value={editForm.inning ?? 1} onChange={e => setEditForm(f => ({ ...f, inning: parseInt(e.target.value, 10) || 1 }))} className="w-14 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
-                        <select value={editForm.half ?? 'top'} onChange={e => setEditForm(f => ({ ...f, half: e.target.value }))} className={ADMIN_SELECT_SM_FLEX}>
-                          <option value="top">Top</option>
-                          <option value="bot">Bottom</option>
-                        </select>
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">Type:</label>
-                        <select value={editForm.eventType || ''} onChange={e => setEditForm(f => ({ ...f, eventType: e.target.value }))} className={ADMIN_SELECT_SM_FLEX}>
-                          {EVENT_TYPE_OPTIONS.map(t => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}
-                        </select>
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">Detail:</label>
-                        <input value={editForm.eventDetail || ''} onChange={e => setEditForm(f => ({ ...f, eventDetail: e.target.value }))} className="flex-1 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">Batter:</label>
-                        <select value={editForm.batterId ?? ''} onChange={e => setEditForm(f => ({ ...f, batterId: e.target.value === '' ? null : parseInt(e.target.value, 10) }))} className={ADMIN_SELECT_SM_FLEX}>
-                          <option value="">—</option>
-                          {playerOptions.map(([id, name]) => (
-                            <option key={id} value={id}>{name}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">Bat side:</label>
-                        <select
-                          value={editForm.batterSide ?? ''}
-                          onChange={e => setEditForm(f => ({ ...f, batterSide: e.target.value === '' ? null : e.target.value }))}
-                          className={ADMIN_SELECT_SM_FLEX}
-                        >
-                          <option value="">—</option>
-                          <option value="L">LHB</option>
-                          <option value="R">RHB</option>
-                        </select>
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">Pitcher:</label>
-                        <select value={editForm.pitcherId ?? ''} onChange={e => setEditForm(f => ({ ...f, pitcherId: e.target.value === '' ? null : parseInt(e.target.value, 10) }))} className={ADMIN_SELECT_SM_FLEX}>
-                          <option value="">—</option>
-                          {playerOptions.map(([id, name]) => (
-                            <option key={id} value={id}>{name}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">Count:</label>
-                        <input type="number" min={0} max={3} value={editForm.balls ?? 0} onChange={e => setEditForm(f => ({ ...f, balls: parseInt(e.target.value, 10) || 0 }))} className="w-12 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
-                        <span className="text-white/25 pt-0.5">balls</span>
-                        <input type="number" min={0} max={2} value={editForm.strikes ?? 0} onChange={e => setEditForm(f => ({ ...f, strikes: parseInt(e.target.value, 10) || 0 }))} className="w-12 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
-                        <span className="text-white/25 pt-0.5">strikes</span>
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">RBI:</label>
-                        <input type="number" value={editForm.rbi ?? 0} onChange={e => setEditForm(f => ({ ...f, rbi: parseInt(e.target.value) || 0 }))} className="w-12 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
-                        <label className="text-white/40 w-10 shrink-0 ml-2">Runs:</label>
-                        <input type="number" value={editForm.runsScored ?? 0} onChange={e => setEditForm(f => ({ ...f, runsScored: parseInt(e.target.value) || 0 }))} className="w-12 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
-                        <label className="text-white/40 w-10 shrink-0 ml-2">Outs:</label>
-                        <input type="number" value={editForm.outsRecorded ?? 0} onChange={e => setEditForm(f => ({ ...f, outsRecorded: parseInt(e.target.value) || 0 }))} className="w-12 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
-                      </div>
-                      <div className="flex gap-2 text-[10px]">
-                        <label className="text-white/40 w-16 shrink-0">Errors:</label>
-                        <input type="number" value={editForm.errorsOnPlay ?? 0} onChange={e => setEditForm(f => ({ ...f, errorsOnPlay: parseInt(e.target.value) || 0 }))} className="w-12 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                        {[
-                          ['runnerFirstId', '1B'],
-                          ['runnerSecondId', '2B'],
-                          ['runnerThirdId', '3B'],
-                        ].map(([field, label]) => (
-                          <label key={field} className="text-white/40">
-                            {label}
-                            <select value={editForm[field] ?? ''} onChange={e => setEditForm(f => ({ ...f, [field]: e.target.value === '' ? null : parseInt(e.target.value, 10) }))} className={ADMIN_SELECT_ROW}>
-                              <option value="">Empty</option>
-                              {playerOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                            </select>
-                          </label>
-                        ))}
-                      </div>
-
-                      <div className="space-y-1 rounded bg-white/[0.03] border border-white/10 p-2">
-                        <div className="flex gap-2 text-[10px]">
-                          <label className="text-white/40 w-16 shrink-0">Seq:</label>
-                          <input value={editForm.fieldingSequence || ''} onChange={e => setEditForm(f => ({ ...f, fieldingSequence: e.target.value }))} className="flex-1 bg-white/5 border border-white/10 rounded px-1 py-0.5 text-white text-[10px]" />
+                          </button>
+                          {quickEdit && canCorrect && (
+                            <button type="button" disabled={busy || removeEvent != null} aria-label={`Edit play ${result.eventNumber}`} onClick={(e) => startEdit(result, e.currentTarget, group.id)}
+                              className={`${logButton} shrink-0 text-sky-200`}>Edit</button>
+                          )}
                         </div>
-                        {[
-                          ['putoutFielderIds', 'PO'],
-                          ['assistFielderIds', 'A'],
-                          ['errorFielderIds', 'E'],
-                        ].map(([field, label]) => (
-                          <div key={field}>
-                            <div className="text-white/40 text-[9px] font-bold">{label} fielders</div>
-                            <div className="grid grid-cols-2 gap-1 mt-1">
-                              {playerOptions.map(([id, name]) => (
-                                <label key={`${field}:${id}`} className="flex items-center gap-1 text-[9px] text-white/45">
-                                  <input
-                                    type="checkbox"
-                                    checked={Array.isArray(editForm[field]) && editForm[field].includes(id)}
-                                    onChange={e => setPlayerArray(field as 'putoutFielderIds' | 'assistFielderIds' | 'errorFielderIds', id, e.target.checked)}
-                                  />
-                                  <span className="truncate">{name}</span>
-                                </label>
-                              ))}
+                        {open && shownRecords.map((evt) => (
+                          <div key={evt.id} className="border-t border-white/[0.06] bg-black/10 px-4 py-2 sm:pl-8">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-semibold text-white">
+                                  <span className="mr-2 font-mono text-xs text-white/55">#{evt.eventNumber}</span>
+                                  {evt.eventType === 'pitch' ? pitchLabel(evt.eventDetail) : displayEventType(evt.eventType)}
+                                </p>
+                                {evt.eventType !== 'pitch' && <p className="break-words text-xs text-white/65">{formatScoringMiniPbpLine(evt, game)}</p>}
+                                <div className="flex flex-wrap gap-2 text-xs">
+                                  {(evt.runsScored ?? 0) > 0 && <span className="text-emerald-200">{evt.runsScored} runs</span>}
+                                  {(evt.rbi ?? 0) > 0 && <span className="text-emerald-200">{evt.rbi} RBI</span>}
+                                  {(evt.outsRecorded ?? 0) > 0 && <span className="text-red-200">{evt.outsRecorded} {evt.outsRecorded === 1 ? 'out' : 'outs'}</span>}
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                <button type="button" aria-expanded={previewNumber === evt.eventNumber} aria-label={`Review play ${evt.eventNumber}`} className={logButton}
+                                  onClick={() => setPreviewNumber(previewNumber === evt.eventNumber ? null : evt.eventNumber)}>State</button>
+                                {canCorrect && <>
+                                  {evt.eventType !== 'substitution' && <button type="button" aria-label={`Edit event ${evt.eventNumber}`} disabled={busy || removeEvent != null}
+                                    onClick={(e) => startEdit(evt, e.currentTarget, group.id)} className={logButton}>Edit</button>}
+                                  <button type="button" aria-label={`Remove play ${evt.eventNumber}`} disabled={busy || removeEvent != null} className={`${logButton} text-red-200`}
+                                    onClick={() => { setNotice(null); setRemoveEvent(evt); }}>Remove</button>
+                                </>}
+                              </div>
                             </div>
+                            {previewNumber === evt.eventNumber && <div className="mt-2">
+                              <InlinePlayState key={evt.eventNumber} gameId={gameId} eventNumber={evt.eventNumber} playerName={playerName} />
+                            </div>}
                           </div>
                         ))}
-                      </div>
-
-                      {/* Scorers */}
-                      <div className="mt-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-white/40 text-[10px] font-bold">Runners scored</span>
-                          <button
-                            onClick={() => {
-                              setEditForm(f => ({ ...f, runnersScored: [], runnerScoredReasons: [] }));
-                              setScoreEditPlayerIds([]);
-                            }}
-                            className="text-[9px] text-white/30 hover:text-white/60"
-                          >
-                            Clear
-                          </button>
-                        </div>
-                        <div className="mt-1 grid grid-cols-2 gap-1.5">
-                          {playerOptions.map(([id, name]) => {
-                            const checked = (editForm.runnersScored || []).includes(id);
-                            return (
-                              <label key={id} className={`flex items-center gap-2 px-2 py-1 rounded border text-[9px] ${checked ? 'bg-green-900/20 border-green-700/40 text-white' : 'bg-white/5 border-white/10 text-white/40'}`}>
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={(e) => {
-                                    const prevScored: number[] = Array.isArray(editForm.runnersScored) ? editForm.runnersScored : [];
-                                    const prevReasons: string[] = Array.isArray(editForm.runnerScoredReasons) ? editForm.runnerScoredReasons : [];
-                                    const reasonByPlayer = new Map(prevScored.map((pid, i) => [pid, prevReasons[i] || 'on_play']));
-                                    const next = new Set<number>(prevScored);
-                                    if (e.target.checked) next.add(id); else next.delete(id);
-                                    const arr = [...next];
-                                    setEditForm(f => ({
-                                      ...f,
-                                      runnersScored: arr,
-                                      runnerScoredReasons: arr.map(pid => reasonByPlayer.get(pid) || 'on_play'),
-                                    }));
-                                  }}
-                                />
-                                <span className="truncate">{name}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Reason per scorer (order matches runnersScored) */}
-                      {(editForm.runnersScored || []).length > 0 && (
-                        <div className="mt-2 space-y-1">
-                          {(editForm.runnersScored || []).map((pid: number, idx: number) => (
-                            <div key={`${pid}:${idx}`} className="flex items-center gap-2 text-[10px]">
-                              <div className="w-24 text-white/50 truncate">{playerName(pid)}</div>
-                              <select
-                                value={(editForm.runnerScoredReasons || [])[idx] || 'on_play'}
-                                onChange={(e) => {
-                                  const next = [...(editForm.runnerScoredReasons || [])];
-                                  next[idx] = e.target.value;
-                                  setEditForm(f => ({ ...f, runnerScoredReasons: next }));
-                                }}
-                                className={ADMIN_SELECT_SM_FLEX}
-                              >
-                                {RUN_SCORE_REASON_OPTIONS.map(o => (
-                                  <option key={o.value} value={o.value}>{o.label}</option>
-                                ))}
-                              </select>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="flex gap-1.5 mt-1">
-                        <button onClick={saveEdit} disabled={busy} className="px-2 py-0.5 bg-green-700 hover:bg-green-600 text-white text-[9px] font-bold rounded uppercase">Save</button>
-                        <button onClick={() => setEditingId(null)} className="px-2 py-0.5 bg-white/10 hover:bg-white/20 text-white/60 text-[9px] font-bold rounded uppercase">Cancel</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-start gap-2">
-                      <span className="text-white/15 text-[9px] w-5 shrink-0 text-right mt-0.5">#{evt.eventNumber}</span>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className={`text-xs font-bold ${eventColor(evt.eventType)}`}>
-                            {evt.eventType === 'pitch' ? pitchLabel(evt.eventDetail) : evt.eventType.replace(/_/g, ' ')}
-                          </span>
-                          {evt.batterId ? <span className="text-xs text-white/50">{playerName(evt.batterId)}</span> : null}
-                        </div>
-                        {evt.eventDetail && evt.eventType !== 'pitch' && <div className="text-xs text-white/45">{evt.eventDetail}</div>}
-                        <div className="mt-1 flex gap-2 text-xs text-white/40">
-                          {(evt.runsScored ?? 0) > 0 && <span className="text-emerald-300">{evt.runsScored} R</span>}
-                          {(evt.rbi ?? 0) > 0 && <span className="text-emerald-300">{evt.rbi} RBI</span>}
-                          {(evt.outsRecorded ?? 0) > 0 && <span className="text-red-300">{evt.outsRecorded} out</span>}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 gap-1">
-                        <button onClick={() => handlePreview(evt.eventNumber)} className={`rounded px-2 py-1 text-[11px] font-bold ${previewState?.eventNumber === evt.eventNumber ? 'bg-blue-600 text-white' : 'bg-white/10 text-white/70 hover:text-white'}`}>State</button>
-                        <button onClick={() => startEdit(evt)} className="rounded bg-white/10 px-2 py-1 text-[11px] font-bold text-white/80 hover:text-white">Edit</button>
-                        <button onClick={() => handleDelete(evt.id)} disabled={busy} className="rounded bg-white/10 px-2 py-1 text-[11px] font-bold text-red-300 hover:text-red-200">Delete</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-              ))}
-                    </div>
-                );
-              })}
+                      </article>
+                    );
+                  })}
                 </div>
               ))}
             </>
@@ -5454,7 +5216,7 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
               {!statsLoading && !gameStats && <div className="text-white/30 text-xs">No stats loaded.</div>}
 
               {!statsLoading && gameStats && (
-                <>
+                <fieldset disabled={!canCorrect} className="space-y-6">
                   <div className="text-white/30 text-[10px]">
                     Edit per-game lines here (post-game corrections). Saving will recompute season totals + standings.
                   </div>
@@ -5595,17 +5357,18 @@ function EventTimelinePanel({ gameId, game, events, homeLineup, awayLineup, uplo
                       ))}
                     </div>
                   </section>
-                </>
+                </fieldset>
               )}
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-2 border-t border-white/10 text-xs text-white/40">
+        <div className="shrink-0 border-t border-white/10 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs text-white/60">
           {mode === 'log'
             ? `${visibleLogGroups.filter((group) => group.kind === 'pa').length} plate appearances · ${events.length} events`
             : `Manual edits: ${Object.keys(statsEdits).length}`}
+        </div>
         </div>
       </div>
     </div>
