@@ -26,8 +26,9 @@ export function getIO(): SocketIOServer {
 
 /** Reject malformed client payloads (Socket.io often sends strings). */
 function parsePositiveIntId(raw: unknown): number | null {
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || !/^[1-9]\d*$/.test(raw))) return null;
   const n = typeof raw === 'number' ? raw : Number(raw);
-  if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) return null;
+  if (!Number.isInteger(n) || n <= 0 || n > 2147483647) return null;
   return n;
 }
 
@@ -67,42 +68,50 @@ export async function buildApp() {
 
   // After server is ready, attach Socket.io
   app.addHook('onReady', () => {
-    io = new SocketIOServer(app.server, {
+    const gameSocket = new SocketIOServer(app.server, {
       cors: {
         origin: corsOrigins,
         credentials: true,
       },
       path: '/ws',
+      // Clients send only game IDs. No public socket event needs a large body.
+      maxHttpBufferSize: 16 * 1024,
     });
+    io = gameSocket;
 
-    io.on('connection', (socket) => {
-      app.log.info(`Socket connected: ${socket.id}`);
+    const publishViewers = (gameId: number) => {
+      const room = `game:${gameId}`;
+      const count = gameSocket.sockets.adapter.rooms.get(room)?.size ?? 0;
+      if (count > 0) gameSocket.to(room).emit('game:viewers', { gameId, count });
+    };
 
-      socket.on('game:subscribe', async (gameId: unknown) => {
+    gameSocket.on('connection', (socket) => {
+      let subscribedGame: number | null = null;
+      let lastSubscribe = -Infinity;
+      socket.on('game:subscribe', (gameId: unknown) => {
         const id = parsePositiveIntId(gameId);
-        if (id == null) return;
+        const now = Date.now();
+        if (id == null || id === subscribedGame || now - lastSubscribe < 1000) return;
+        lastSubscribe = now;
+        if (subscribedGame != null) {
+          socket.leave(`game:${subscribedGame}`);
+          publishViewers(subscribedGame);
+        }
         socket.join(`game:${id}`);
-        app.log.info(`Socket ${socket.id} subscribed to game:${id}`);
-        // Broadcast updated viewer count to the room
-        const room = io!.sockets.adapter.rooms.get(`game:${id}`);
-        const count = room ? room.size : 1;
-        io!.to(`game:${id}`).emit('game:viewers', { gameId: id, count });
+        subscribedGame = id;
+        publishViewers(id);
       });
 
       socket.on('game:unsubscribe', (gameId: unknown) => {
         const id = parsePositiveIntId(gameId);
-        if (id == null) return;
+        if (id == null || id !== subscribedGame) return;
         socket.leave(`game:${id}`);
-        // Broadcast updated viewer count after leaving
-        setTimeout(() => {
-          const room = io!.sockets.adapter.rooms.get(`game:${id}`);
-          const count = room ? room.size : 0;
-          io!.to(`game:${id}`).emit('game:viewers', { gameId: id, count });
-        }, 100);
+        subscribedGame = null;
+        publishViewers(id);
       });
 
       socket.on('disconnect', () => {
-        app.log.info(`Socket disconnected: ${socket.id}`);
+        if (subscribedGame != null) publishViewers(subscribedGame);
       });
     });
 
