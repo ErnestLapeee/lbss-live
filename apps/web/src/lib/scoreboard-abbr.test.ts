@@ -3,7 +3,6 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 const source = readFileSync(new URL('../../public/obs/scoreboard.html', import.meta.url), 'utf8');
-const styles = readFileSync(new URL('../../public/obs/scorebug.css', import.meta.url), 'utf8');
 const start = source.indexOf('function broadcastAbbr');
 const end = source.indexOf('function paintSub');
 const api = runInNewContext(
@@ -44,21 +43,27 @@ describe('broadcast team labels', () => {
 
 describe('scorebug type', () => {
   it('keeps the full cap height of the condensed names and scores', () => {
-    expect(source).toContain('href="scorebug.css"');
-    expect(styles).not.toContain('fonts.googleapis.com');
-    expect(styles).not.toContain('fonts/anton-');
-    expect(styles).toContain('fonts/bebas-neue-latin-400-normal.woff2');
-    expect(styles).toContain('fonts/bebas-neue-latin-ext-400-normal.woff2');
-    expect(styles).toContain('fonts/montserrat-latin-700-normal.woff2');
-    expect(styles).toContain('fonts/montserrat-latin-ext-700-normal.woff2');
-    expect(styles).toContain('--bug-display: "Bebas Neue",');
-    expect(styles).toMatch(/\.scorebug__player\s*\{[^}]*font:[^;]+var\(--bug-body\)/);
-    for (const name of ['name', 'score', 'inning', 'count']) {
-      const block = styles.match(new RegExp(`\\.scorebug__${name}\\s*\\{[^}]+`))?.[0] ?? '';
+    const abbr = source.slice(source.indexOf('.abbr {'), source.indexOf('.score {'));
+    const score = source.slice(source.indexOf('.score {'), source.indexOf('.sub {'));
+    const sub = source.slice(source.indexOf('.sub {'), source.indexOf('.situation {'));
+    expect(source).not.toContain('fonts.googleapis.com');
+    expect(source).not.toContain('fonts/anton-');
+    expect(source).not.toContain('font-family: Anton');
+    expect(source).toContain('fonts/bebas-neue-latin-400-normal.woff2');
+    expect(source).toContain('fonts/bebas-neue-latin-ext-400-normal.woff2');
+    expect(source).toContain('fonts/montserrat-latin-700-normal.woff2');
+    expect(source).toContain('fonts/montserrat-latin-ext-700-normal.woff2');
+    expect(source).toContain('font-family: "Bebas Neue",');
+    expect(source).toMatch(/\.abbr,\s*\.score,\s*\.count,\s*\.inning\s*\{[^}]*font-family:\s*"Bebas Neue"/);
+    expect(sub).toContain('font-family: Montserrat,');
+    expect(abbr).toContain('font-size: 24px');
+    for (const block of [abbr, score]) {
       expect(block).not.toMatch(/overflow:\s*hidden/);
-      const line = block.match(/font:\s*400\s+[0-9]+px\/([0-9.]+)\s+var\(--bug-display\)/);
+      const line = block.match(/line-height:\s*([0-9.]+)/);
+      expect(line).toBeTruthy();
       expect(Number(line?.[1])).toBeGreaterThanOrEqual(1);
     }
+    expect(sub).not.toMatch(/overflow:\s*hidden/);
   });
 });
 

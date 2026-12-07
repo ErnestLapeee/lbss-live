@@ -3,8 +3,44 @@
 <head>
   <meta charset="utf-8" />
   <title>LBSS scoreboard</title>
-  <link rel="stylesheet" href="scorebug.css" />
   <style>
+    /* Self-hosted OFL faces. An OBS browser source often cannot load a remote
+       font host, and the overlay then falls back to Arial or Impact. Bebas Neue
+       is the tall condensed block for names, scores, the count, and the inning.
+       Montserrat Bold is the smaller pitcher and batter line. Latin-ext covers
+       Latvian letters. */
+    @font-face {
+      font-family: "Bebas Neue";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("fonts/bebas-neue-latin-ext-400-normal.woff2") format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+    @font-face {
+      font-family: "Bebas Neue";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("fonts/bebas-neue-latin-400-normal.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: Montserrat;
+      font-style: normal;
+      font-weight: 700;
+      font-display: swap;
+      src: url("fonts/montserrat-latin-ext-700-normal.woff2") format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+    @font-face {
+      font-family: Montserrat;
+      font-style: normal;
+      font-weight: 700;
+      font-display: swap;
+      src: url("fonts/montserrat-latin-700-normal.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
     html, body {
       margin: 0;
       background: transparent;
@@ -21,11 +57,274 @@
       color: #fff;
       -webkit-font-smoothing: antialiased;
     }
-    .scorebug:not(.on) { display: none; }
+    .board {
+      display: none;
+      position: relative;
+      top: 0;
+      left: 0;
+      box-sizing: border-box;
+      width: 552px;
+      height: 224px;
+      background: #202020;
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .board.on {
+      display: grid;
+      width: 552px;
+      height: 224px;
+      grid-template-columns: 136px minmax(0, 1fr) 155px;
+      grid-template-rows: 1fr 1fr;
+      column-gap: 0;
+    }
+    .logos { display: contents; }
+    .logo {
+      position: relative;
+      grid-column: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px;
+      box-sizing: border-box;
+      overflow: hidden;
+      background: #1a1a1a;
+    }
+    #away-logo {
+      grid-row: 1;
+      background: #1a1a1a;
+    }
+    #home-logo {
+      grid-row: 2;
+      background: #151515;
+    }
+    .logo img {
+      position: absolute;
+      left: 6px;
+      top: 6px;
+      display: block;
+      width: calc(100% - 12px);
+      height: calc(100% - 12px);
+      max-width: calc(100% - 12px);
+      max-height: calc(100% - 12px);
+      min-width: 0;
+      min-height: 0;
+      object-fit: contain;
+      object-position: center;
+      background: transparent;
+      transform: none;
+    }
+    .mono {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      min-height: 0;
+      padding: 0 2px;
+      box-sizing: border-box;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      color: #fff;
+      font-family: "Bebas Neue", "Arial Narrow", Impact, sans-serif;
+      font-weight: 400;
+      font-synthesis: none;
+      line-height: 1.2;
+      letter-spacing: 0.04em;
+      text-align: center;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .teams {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: stretch;
+      position: relative;
+      padding: 0;
+      box-sizing: border-box;
+      overflow: visible;
+      background: #202020;
+    }
+    .row {
+      position: relative;
+      flex: 1 1 50%;
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto auto;
+      column-gap: 18px;
+      align-content: center;
+      align-items: center;
+      row-gap: 2px;
+      padding: 4px 16px 4px 18px;
+      box-sizing: border-box;
+      overflow: visible;
+    }
+    #home-row { background: #191919; }
+    .abbr, .score, .count, .inning {
+      font-family: "Bebas Neue", "Arial Narrow", Impact, sans-serif;
+      font-weight: 400;
+      font-synthesis: none;
+    }
+    /* Bebas Neue caps sit inside the em box. A line-height below 1, or
+       overflow:hidden on that short line box, still slices the cap height. */
+    .abbr {
+      grid-column: 1;
+      grid-row: 1;
+      justify-self: start;
+      width: 100%;
+      min-width: 0;
+      overflow: visible;
+      color: #fff;
+      /* One size for both rows. 24px is the shared Bebas Neue size. A longer name
+         steps both rows down together in fitTeamNames. */
+      font-size: 24px;
+      letter-spacing: 0.04em;
+      line-height: 1.2;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .score {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+      justify-self: end;
+      align-self: center;
+      min-width: 0.72em;
+      overflow: visible;
+      color: #fff;
+      font-size: 58px;
+      letter-spacing: 0.02em;
+      line-height: 1.2;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }
+    .sub {
+      grid-column: 1;
+      grid-row: 2;
+      position: static;
+      justify-self: start;
+      min-width: 0;
+      height: auto;
+      min-height: 18px;
+      overflow: visible;
+      color: #fff;
+      font-family: Montserrat, "Liberation Sans", Arial, Helvetica, sans-serif;
+      font-size: 11px;
+      font-weight: 700;
+      font-synthesis: none;
+      letter-spacing: 0.03em;
+      line-height: 1.35;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .situation {
+      position: relative;
+      grid-column: 3;
+      grid-row: 1 / span 2;
+      width: 155px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 0;
+      padding: 46px 6px 10px;
+      box-sizing: border-box;
+      background: #222222;
+    }
+    .wedge {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 100%;
+      height: 46px;
+      background: #000;
+      clip-path: polygon(36.8% 0, 100% 0, 100% 100%, 66% 100%);
+      pointer-events: none;
+    }
+    .inning {
+      position: absolute;
+      top: 6px;
+      right: 11px;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      color: #fff;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: 0.02em;
+    }
+    .arrow {
+      width: 0;
+      height: 0;
+      border-left: 7px solid transparent;
+      border-right: 7px solid transparent;
+    }
+    .arrow.up { border-bottom: 9px solid #fff; }
+    .arrow.down { border-top: 9px solid #fff; }
+    .arrow.off { display: none; }
+    .inning-num.final {
+      font-size: 16px;
+      letter-spacing: 0.08em;
+    }
+    .diamond {
+      display: block;
+      width: 118px;
+      height: 72px;
+      margin-top: 2px;
+      flex: 0 0 auto;
+      overflow: visible;
+    }
+    .base {
+      fill: transparent;
+      stroke: #f2f2f2;
+      stroke-width: 1.35px;
+      stroke-linejoin: miter;
+    }
+    .base.on { fill: #f5a623; stroke: #000; }
+    .count {
+      margin-top: 2px;
+      color: #fff;
+      font-size: 40px;
+      letter-spacing: 0.02em;
+      line-height: 1.2;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+      flex: 0 0 auto;
+    }
+    .outs {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 11px;
+      margin-top: 7px;
+      height: 13px;
+      flex: 0 0 auto;
+    }
+    .outs i {
+      display: block;
+      width: 13px;
+      height: 13px;
+      box-sizing: border-box;
+      border-radius: 50%;
+      border: 1.5px solid #fff;
+      background: transparent;
+    }
+    .outs i.on { background: #e10600; border-color: #e10600; }
     .dot {
       position: absolute;
       top: 7px;
-      right: 8px;
+      left: 8px;
       width: 6px;
       height: 6px;
       border-radius: 50%;
@@ -35,7 +334,7 @@
     .dot.on { display: block; }
     .setup {
       display: none;
-      width: 552px;
+      width: 668px;
       box-sizing: border-box;
       padding: 18px 20px;
       background: #2f2f2f;
@@ -50,39 +349,36 @@
   </style>
 </head>
 <body>
-  <div class="scorebug" id="board">
-    <div class="scorebug__teams">
-      <div class="scorebug__row" id="away-row">
-        <div class="scorebug__logo" id="away-logo" aria-hidden="true"></div>
-        <div class="scorebug__identity">
-          <div class="scorebug__name" id="away-abbr">Away</div>
-          <div class="scorebug__player" id="away-sub"></div>
-        </div>
-        <div class="scorebug__score" id="away-score">0</div>
+  <div class="board" id="board">
+    <div class="logos">
+      <div class="logo" id="away-logo"></div>
+      <div class="logo" id="home-logo"></div>
+    </div>
+    <div class="teams">
+      <div class="row" id="away-row">
+        <span class="abbr" id="away-abbr">Away</span>
+        <span class="score" id="away-score">0</span>
+        <span class="sub" id="away-sub"></span>
       </div>
-      <div class="scorebug__row" id="home-row">
-        <div class="scorebug__logo" id="home-logo" aria-hidden="true"></div>
-        <div class="scorebug__identity">
-          <div class="scorebug__name" id="home-abbr">Home</div>
-          <div class="scorebug__player" id="home-sub"></div>
-        </div>
-        <div class="scorebug__score" id="home-score">0</div>
+      <div class="row" id="home-row">
+        <span class="abbr" id="home-abbr">Home</span>
+        <span class="score" id="home-score">0</span>
+        <span class="sub" id="home-sub"></span>
       </div>
     </div>
-    <div class="scorebug__situation">
-      <div class="scorebug__inning" id="inning-wrap">
-        <span class="scorebug__arrow" id="arrow" aria-hidden="true"></span>
-        <span id="inning">1</span>
+    <div class="situation">
+      <div class="wedge" aria-hidden="true"></div>
+      <div class="inning" id="inning-wrap">
+        <span class="arrow up" id="arrow"></span>
+        <span class="inning-num" id="inning">1</span>
       </div>
-      <svg class="scorebug__diamond" viewBox="0 0 100 62" role="img" aria-label="Bases empty">
-        <polygon id="base-second" class="scorebug__base" points="50,4 66,20 50,36 34,20" />
-        <polygon id="base-third" class="scorebug__base" points="24,26 40,42 24,58 8,42" />
-        <polygon id="base-first" class="scorebug__base" points="76,26 92,42 76,58 60,42" />
+      <svg class="diamond" viewBox="0 0 100 62" aria-hidden="true">
+        <polygon id="base-second" class="base" points="50,2 66,18 50,34 34,18" />
+        <polygon id="base-third" class="base" points="24,28 40,44 24,60 8,44" />
+        <polygon id="base-first" class="base" points="76,28 92,44 76,60 60,44" />
       </svg>
-      <div class="scorebug__metrics">
-        <div class="scorebug__metric"><span class="scorebug__label">Count</span><span class="scorebug__count" id="count">0–0</span></div>
-        <div class="scorebug__metric"><span class="scorebug__label">Outs</span><span class="scorebug__outs" id="outs" role="img" aria-label="0 outs"><i></i><i></i><i></i></span></div>
-      </div>
+      <div class="count" id="count">0-0</div>
+      <div class="outs" id="outs"><i></i><i></i><i></i></div>
     </div>
     <div class="dot" id="dot"></div>
   </div>
@@ -171,7 +467,8 @@
       for (const [el, text] of pair) {
         el.textContent = text;
         el.style.fontSize = '';
-        el.classList.remove('wrap-name');
+        el.style.letterSpacing = '';
+        el.removeAttribute('title');
       }
       const els = pair.filter(([, text]) => text).map(([el]) => el);
       if (!els.length || els.some((el) => !el.clientWidth)) return;
@@ -182,16 +479,15 @@
         size -= 1;
         for (const el of els) el.style.fontSize = size + 'px';
       }
-      if (!fits()) {
-        for (const el of els) el.classList.toggle('wrap-name', el.scrollWidth > el.clientWidth + 1);
-      }
     }
 
     function paintMark(slot, abbr) {
       const text = abbr || '';
+      const size = text.length <= 3 ? '26px' : text.length <= 6 ? '18px' : '14px';
       slot.textContent = '';
       const mono = document.createElement('span');
-      mono.className = 'scorebug__mono';
+      mono.className = 'mono';
+      mono.style.fontSize = size;
       mono.textContent = text;
       slot.appendChild(mono);
     }
@@ -409,20 +705,17 @@
 
       const finished = data.status === 'final';
       const battingHome = data.half === 'bot';
-      board.classList.toggle('is-final', finished);
-      document.getElementById('home-row').classList.toggle('is-batting', !finished && battingHome);
-      document.getElementById('away-row').classList.toggle('is-batting', !finished && !battingHome);
       paintSub('away-sub', battingHome ? pitcherLine(data) : batterLine(data));
       paintSub('home-sub', battingHome ? batterLine(data) : pitcherLine(data));
 
       const arrow = document.getElementById('arrow');
       const inning = document.getElementById('inning');
       if (finished) {
-        arrow.className = 'scorebug__arrow off';
+        arrow.className = 'arrow off';
         inning.textContent = 'FINAL';
         inning.classList.add('final');
       } else {
-        arrow.className = 'scorebug__arrow' + (battingHome ? ' down' : '');
+        arrow.className = 'arrow ' + (battingHome ? 'down' : 'up');
         inning.textContent = String(data.inning || 1);
         inning.classList.remove('final');
       }
@@ -431,15 +724,14 @@
       document.getElementById('base-first').classList.toggle('on', !!bases.first);
       document.getElementById('base-second').classList.toggle('on', !!bases.second);
       document.getElementById('base-third').classList.toggle('on', !!bases.third);
-      const occupied = ['first', 'second', 'third'].filter((base) => bases[base]);
-      board.querySelector('svg').setAttribute('aria-label', occupied.length ? 'Runners on ' + occupied.join(', ') : 'Bases empty');
 
       const outs = Math.max(0, Math.min(3, Number(data.outs) || 0));
       document.querySelectorAll('#outs i').forEach((mark, index) => {
         mark.classList.toggle('on', !finished && index < outs);
       });
-      document.getElementById('outs').setAttribute('aria-label', outs + ' outs');
-      document.getElementById('count').textContent = (data.balls ?? 0) + '–' + (data.strikes ?? 0);
+      const count = document.getElementById('count');
+      count.style.visibility = finished ? 'hidden' : 'visible';
+      count.textContent = (data.balls ?? 0) + '-' + (data.strikes ?? 0);
     }
 
     function previewLogo(fill, ink, label) {
