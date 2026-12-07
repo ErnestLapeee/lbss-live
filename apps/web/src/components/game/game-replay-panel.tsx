@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { GameReplay3D } from './game-replay-3d';
 import { type ReplayPlay } from './game-replay';
+import { advanceReplay, findReplayEvent, reconcileReplay, replayPosition, type ReplayFrame, type ReplayPosition } from './game-replay-clock';
 import { fill, halfFull } from '@/lib/i18n/format';
 import { useI18n } from '@/lib/i18n/locale-context';
 import { findReplayRow, scrollReplayRowIntoList } from './game-replay-scroll';
@@ -20,90 +21,94 @@ interface GameReplayPanelProps {
   listRef: RefObject<HTMLDivElement | null>;
 }
 
+const button = 'min-h-11 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-alt disabled:cursor-not-allowed disabled:opacity-40';
+
 export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange, listRef }: GameReplayPanelProps) {
   const { locale, messages: m } = useI18n();
-  const [index, setIndex] = useState(0);
-  const [beatIndex, setBeatIndex] = useState(0);
+  const [cursor, setCursor] = useState(() => replayPosition());
+  const { index, beat: beatIndex, finished } = cursor;
   const [playing, setPlaying] = useState(false);
-  const [startBeat, setStartBeat] = useState(0);
-  const [seekToken, setSeekToken] = useState(0);
-  const [finished, setFinished] = useState(false);
-  const playingRef = useRef(false);
-  const indexRef = useRef(0);
-  const runRef = useRef(0);
-  const timerRef = useRef<number | null>(null);
+  const [speed, setSpeed] = useState(1);
+  const [follow, setFollow] = useState(true);
   const playsRef = useRef(plays);
-  const onActiveRef = useRef(onActiveChange);
-  playsRef.current = plays;
-  onActiveRef.current = onActiveChange;
-  indexRef.current = index;
+  const clock = useRef(cursor);
+  const frame = useRef<ReplayFrame>({ beat: null, elapsed: 0 });
+  const invalidateField = useRef<(() => void) | null>(null);
+  const handledJump = useRef(0);
 
-  useEffect(() => () => {
-    if (timerRef.current != null) window.clearTimeout(timerRef.current);
+  const publish = useCallback((next: ReplayPosition) => {
+    const previous = clock.current;
+    clock.current = next;
+    frame.current = { beat: playsRef.current[next.index]?.beats[next.beat] ?? null, elapsed: next.elapsed };
+    invalidateField.current?.();
+    if (previous.index !== next.index || previous.beat !== next.beat || previous.finished !== next.finished) {
+      setCursor(next);
+    }
   }, []);
 
-  const restartAt = (nextIndex: number, beat: number, autoplay: boolean) => {
-    runRef.current += 1;
-    if (timerRef.current != null) window.clearTimeout(timerRef.current);
-    const safeIndex = Math.max(0, Math.min(playsRef.current.length - 1, nextIndex));
-    indexRef.current = safeIndex;
-    playingRef.current = autoplay;
-    setIndex(safeIndex);
-    setStartBeat(beat);
-    setBeatIndex(beat);
-    setPlaying(autoplay);
-    setFinished(false);
-    setSeekToken((token) => token + 1);
-  };
-
-  useEffect(() => {
-    if (!jumpNonce || jumpEventId == null) return;
-    const found = findBeat(playsRef.current, jumpEventId);
-    if (!found) return;
-    restartAt(found.index, found.beat, true);
-    // The nonce is the request. Reading the latest plays from the ref avoids replaying a jump when new events arrive.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jumpNonce]);
-
-  useEffect(() => {
-    if (plays.length === 0) {
-      onActiveRef.current(null);
-      return;
-    }
-    if (index > plays.length - 1) {
-      restartAt(plays.length - 1, 0, false);
-    }
-  }, [plays.length, index]);
-
   useLayoutEffect(() => {
-    const current = playsRef.current;
-    const play = current[index];
-    const beat = play?.beats[beatIndex] ?? play?.beats[0];
-    onActiveRef.current(play && beat ? { playId: play.id, eventId: beat.eventId } : null);
+    const previous = playsRef.current;
+    playsRef.current = plays;
+    publish(plays === previous ? clock.current : reconcileReplay(previous, plays, clock.current));
+    if (!plays.length) setPlaying(false);
+    if (jumpNonce && jumpNonce !== handledJump.current && jumpEventId != null) {
+      const target = findReplayEvent(plays, jumpEventId);
+      if (target) {
+        handledJump.current = jumpNonce;
+        publish(target);
+        setPlaying(true);
+      }
+    }
+  }, [plays, jumpNonce, jumpEventId, publish]);
 
-    const reveal = () => {
-      const active = playsRef.current[index];
-      const activeBeat = active?.beats[beatIndex] ?? active?.beats[0];
-      const list = listRef.current;
-      if (!active || !activeBeat || !list) return;
-      const row = findReplayRow(list, activeBeat.eventId, active.id);
-      // Move only the play list, so the page stays where the viewer left it.
-      if (row) scrollReplayRowIntoList(list, row);
+  useEffect(() => {
+    if (!playing) return;
+    let request = 0;
+    let last: number | null = null;
+    const resetTime = () => { last = null; };
+    const tick = (now: number) => {
+      const dt = last == null ? 0 : Math.min(0.1, (now - last) / 1000);
+      last = now;
+      if (!document.hidden && dt > 0) {
+        const next = advanceReplay(playsRef.current, clock.current, dt * speed);
+        publish(next);
+        if (next.finished) {
+          setPlaying(false);
+          return;
+        }
+      }
+      request = requestAnimationFrame(tick);
     };
-    reveal();
-    const list = listRef.current;
-    if (!list) return;
-    // Pitch-by-pitch expands the rows in place. Bring the current line back into the list after that reflow.
-    const observer = new MutationObserver(() => reveal());
-    observer.observe(list, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [index, beatIndex, listRef]);
+    document.addEventListener('visibilitychange', resetTime);
+    request = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(request);
+      document.removeEventListener('visibilitychange', resetTime);
+    };
+  }, [playing, speed, publish]);
 
   const play = plays[index] ?? null;
   const beat = play?.beats[beatIndex] ?? play?.beats[0] ?? null;
-  const caption = beat?.caption && beat.caption !== play?.title
-    ? `${play?.title} · ${beat.caption}`
-    : (beat?.caption || play?.title || '');
+  const playId = play?.id;
+  const eventId = beat?.eventId;
+  useLayoutEffect(() => {
+    onActiveChange(playId != null && eventId != null ? { playId, eventId } : null);
+  }, [playId, eventId, onActiveChange]);
+
+  useLayoutEffect(() => {
+    if (!follow || playId == null || eventId == null) return;
+    const list = listRef.current;
+    if (!list) return;
+    const reveal = () => {
+      const row = findReplayRow(list, eventId, playId);
+      if (row) scrollReplayRowIntoList(list, row);
+    };
+    reveal();
+    const observer = new MutationObserver(() => reveal());
+    observer.observe(list, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [follow, playId, eventId, listRef]);
+
   const textOnly = Boolean(
     beat
     && beat.ball.type === 'hidden'
@@ -113,40 +118,13 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange,
   );
 
   const go = (delta: number) => {
-    const next = Math.max(0, Math.min(plays.length - 1, indexRef.current + delta));
-    if (next === indexRef.current && delta !== 0) return;
-    restartAt(next, 0, playingRef.current);
+    const next = Math.max(0, Math.min(plays.length - 1, clock.current.index + delta));
+    if (next !== clock.current.index) publish(replayPosition(next));
   };
 
   const toggle = () => {
-    if (!playingRef.current && finished) {
-      restartAt(0, 0, true);
-      return;
-    }
-    const next = !playingRef.current;
-    playingRef.current = next;
-    setPlaying(next);
-    if (!next) runRef.current += 1;
-  };
-
-  const handleComplete = () => {
-    if (!playingRef.current) return;
-    if (indexRef.current >= playsRef.current.length - 1) {
-      playingRef.current = false;
-      setPlaying(false);
-      setFinished(true);
-      return;
-    }
-    const run = runRef.current;
-    timerRef.current = window.setTimeout(() => {
-      if (run !== runRef.current || !playingRef.current) return;
-      const next = Math.min(playsRef.current.length - 1, indexRef.current + 1);
-      indexRef.current = next;
-      setIndex(next);
-      setStartBeat(0);
-      setBeatIndex(0);
-      setSeekToken((token) => token + 1);
-    }, 420);
+    if (finished) publish(replayPosition());
+    setPlaying(!playing);
   };
 
   if (plays.length === 0) {
@@ -156,67 +134,49 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange,
   return (
     <div className="mb-4">
       <GameReplay3D
-        play={play}
-        playing={playing}
-        startBeat={startBeat}
-        seekToken={seekToken}
-        caption={caption}
+        frame={frame}
+        invalidateRef={invalidateField}
+        caption={beat?.caption || play?.title || ''}
         prominent={textOnly}
-        onBeatIndex={setBeatIndex}
-        onComplete={handleComplete}
       />
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={toggle}
-          aria-label={playing ? m.replay.pauseAria : m.replay.playAria}
-          className="min-h-8 rounded-full border border-border bg-surface px-3 py-1 text-sm font-semibold text-text hover:bg-surface-alt"
-        >
-          {playing ? m.replay.pause : m.replay.play}
-        </button>
-        <button
-          type="button"
-          onClick={() => go(-1)}
-          aria-label={m.replay.previousAria}
-          disabled={index === 0}
-          className="min-h-8 rounded-full border border-border bg-surface px-3 py-1 text-sm text-text hover:bg-surface-alt disabled:cursor-not-allowed disabled:text-text-faint"
-        >
-          {m.replay.previous}
-        </button>
-        <button
-          type="button"
-          onClick={() => go(1)}
-          aria-label={m.replay.nextAria}
-          disabled={index >= plays.length - 1}
-          className="min-h-8 rounded-full border border-border bg-surface px-3 py-1 text-sm text-text hover:bg-surface-alt disabled:cursor-not-allowed disabled:text-text-faint"
-        >
-          {m.replay.next}
-        </button>
-        <p className="min-w-0 flex-1 text-sm leading-snug text-text">
-          <span className="text-text-muted">{fill(m.replay.counter, { n: index + 1, total: plays.length })}</span>
-          {play ? (
-            <>
-              <span className="text-text-faint"> · </span>
-              <span className="text-text-muted">{halfFull(locale, play.half, play.inning)}</span>
-              <span className="text-text-faint"> · </span>
-              <span className="font-medium">{play.title}</span>
-            </>
-          ) : null}
+      <div className="mx-auto mt-3 max-w-4xl rounded-xl border border-border bg-surface-alt/60 p-3">
+        <p className="text-sm font-semibold tabular-nums text-text">
+          {fill(m.replay.counter, { n: Math.min(index + 1, plays.length), total: plays.length })}
+          {play && <span className="font-normal text-text-muted"> · {halfFull(locale, play.half, play.inning)}</span>}
         </p>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-text-muted">
-        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> {m.replay.hit}</span>
-        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> {m.replay.out}</span>
-        <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> {m.replay.error}</span>
+        <input type="range" min={1} max={plays.length} step={1} value={Math.min(index + 1, plays.length)}
+          aria-label={m.replay.seek} disabled={plays.length < 2}
+          aria-valuetext={fill(m.replay.counter, { n: index + 1, total: plays.length })}
+          onChange={(event) => {
+            setPlaying(false);
+            publish(replayPosition(Number(event.currentTarget.value) - 1));
+          }}
+          className="my-1 h-8 w-full cursor-pointer accent-current text-text disabled:cursor-default disabled:opacity-40" />
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={`${button} font-bold`} onClick={toggle}
+            aria-label={playing ? m.replay.pauseAria : finished ? m.replay.restartAria : m.replay.playAria}>
+            {playing ? m.replay.pause : finished ? m.replay.restart : m.replay.play}
+          </button>
+          <button type="button" className={button} onClick={() => go(-1)} aria-label={m.replay.previousAria} disabled={index === 0}>
+            {m.replay.previous}
+          </button>
+          <button type="button" className={button} onClick={() => go(1)} aria-label={m.replay.nextAria} disabled={index >= plays.length - 1}>
+            {m.replay.next}
+          </button>
+          <select aria-label={m.replay.speed} className={button} value={speed} onChange={(event) => setSpeed(Number(event.currentTarget.value))}>
+            {[0.75, 1, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate.toLocaleString(locale)}×</option>)}
+          </select>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">
+          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.currentTarget.checked)} />
+            {m.replay.follow}
+          </label>
+          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> {m.replay.hit}</span>
+          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> {m.replay.out}</span>
+          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> {m.replay.error}</span>
+        </div>
       </div>
     </div>
   );
-}
-
-function findBeat(plays: ReplayPlay[], eventId: number): { index: number; beat: number } | null {
-  for (let index = 0; index < plays.length; index++) {
-    const beat = plays[index]!.beats.findIndex((item) => item.eventId === eventId);
-    if (beat >= 0) return { index, beat };
-  }
-  return null;
 }

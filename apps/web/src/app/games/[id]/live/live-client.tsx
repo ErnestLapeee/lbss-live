@@ -592,7 +592,7 @@ export function LiveGameClient({
     return groups.reverse();
   }, [events, m]);
 
-  const replayScript = useMemo(() => buildReplayScript(events, game ? {
+  const replayScript = useMemo(() => replayOn ? buildReplayScript(events, game ? {
     homeTeamId: game.homeTeamId,
     awayTeamId: game.awayTeamId,
     lineups: lineups.flatMap((entry) => (
@@ -607,10 +607,13 @@ export function LiveGameClient({
           lastName: entry.lastName ?? '',
         }]
     )),
-  } : undefined), [events, game, lineups]);
+  } : undefined) : null, [events, game, lineups, replayOn]);
+  const replayStarts = useMemo(() => new Map(
+    replayScript?.plays.map((play) => [play.id, play.eventIds[0]]),
+  ), [replayScript]);
   const jumpToReplay = (eventId: number | null) => {
     if (!replayOn || eventId == null) return;
-    setReplayJump({ eventId, nonce: Date.now() + Math.random() });
+    setReplayJump((previous) => ({ eventId, nonce: (previous?.nonce ?? 0) + 1 }));
   };
 
   // Full batting lines from events (same rules as finalize-game / player_game_batting).
@@ -1604,10 +1607,11 @@ export function LiveGameClient({
                 type="button"
                 aria-pressed={replayOn}
                 onClick={() => {
-                  setReplayOn((open) => {
-                    if (open) setReplayJump(null);
-                    return !open;
-                  });
+                  if (replayOn) {
+                    setReplayJump(null);
+                    setReplayCursor(null);
+                  }
+                  setReplayOn(!replayOn);
                 }}
                 className={replayOn ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
               >
@@ -1622,7 +1626,7 @@ export function LiveGameClient({
           {/* PLAY-BY-PLAY */}
           {tab === 'plays' && (
             <div>
-              {replayOn && (
+              {replayScript && (
                 <GameReplayPanel
                   plays={replayScript.plays}
                   jumpEventId={replayJump?.eventId ?? null}
@@ -1713,10 +1717,8 @@ export function LiveGameClient({
                                   ? formatPlayByPlay(stateEvt, fmtPbpCtx).title
                                   : fill(m.game.play, { name: ab.batterName });
                             const anchorId = result?.id ?? ab.betweenEvents[0]?.id ?? ab.pitches[0]?.id ?? null;
-                            const replayPlayId = anchorId != null ? replayScript.playIdByEventId.get(anchorId) ?? null : null;
-                            const replayStartId = replayPlayId
-                              ? (replayScript.plays.find((play) => play.id === replayPlayId)?.eventIds[0] ?? anchorId)
-                              : anchorId;
+                            const replayPlayId = anchorId != null ? replayScript?.playIdByEventId.get(anchorId) : undefined;
+                            const replayStartId = replayPlayId == null ? null : replayStarts.get(replayPlayId) ?? anchorId;
                             const isCurrentPlay = Boolean(replayOn && replayPlayId && replayCursor?.playId === replayPlayId);
 
                             return (
@@ -1724,21 +1726,17 @@ export function LiveGameClient({
                                 key={`ab-${abIdx}`}
                                 data-replay-play={replayPlayId ?? undefined}
                                 data-replay-event={replayStartId ?? undefined}
-                                role={replayOn ? 'button' : undefined}
-                                tabIndex={replayOn ? 0 : undefined}
-                                aria-current={isCurrentPlay ? 'true' : undefined}
-                                onClick={replayOn ? () => jumpToReplay(replayStartId) : undefined}
-                                onKeyDown={replayOn ? (event) => {
-                                  if (event.key === 'Enter' || event.key === ' ') {
-                                    event.preventDefault();
-                                    jumpToReplay(replayStartId);
-                                  }
-                                } : undefined}
-                                className={`border-b border-border-light py-2 ${replayOn ? 'cursor-pointer hover:bg-surface-alt' : ''} ${isCurrentPlay ? 'border-l-2 border-l-text bg-surface-alt pl-2' : ''}`}
+                                onClick={replayOn && replayStartId != null ? () => jumpToReplay(replayStartId) : undefined}
+                                className={`border-b border-border-light py-2 ${replayOn && replayStartId != null ? 'cursor-pointer hover:bg-surface-alt' : ''} ${isCurrentPlay ? 'border-l-2 border-l-text bg-surface-alt pl-2' : ''}`}
                               >
                                 <div className="flex items-baseline justify-between gap-4">
                                   <div className={`min-w-0 text-sm leading-snug ${scoring ? 'font-semibold text-text' : isSystemRow ? 'italic text-text-muted' : 'text-text'}`}>
-                                    {title}
+                                    {replayOn && replayStartId != null ? (
+                                      <button type="button" className="text-left hover:underline" aria-current={isCurrentPlay || undefined}
+                                        onClick={(event) => { event.stopPropagation(); jumpToReplay(replayStartId); }}>
+                                        {title}
+                                      </button>
+                                    ) : title}
                                   </div>
                                   {!isSystemRow && (
                                     <div className="shrink-0 text-xs tabular-nums text-text-faint">
@@ -1759,27 +1757,28 @@ export function LiveGameClient({
                                       <div
                                         key={`${cardKey}-pitch-${ri}`}
                                         data-replay-event={row.eventId ?? undefined}
-                                        className={`text-xs ${rowCurrent ? 'font-medium text-text' : 'text-text-muted'} ${replayOn ? 'cursor-pointer' : ''}`}
-                                        onClick={replayOn && row.eventId != null ? (event) => {
-                                          event.stopPropagation();
-                                          jumpToReplay(row.eventId);
-                                        } : undefined}
+                                        className={`text-xs ${rowCurrent ? 'font-medium text-text' : 'text-text-muted'}`}
                                       >
-                                        <span className="tabular-nums text-text-faint">{row.pitchNo}.</span>{' '}
-                                        <span>{row.label}</span>
+                                        {replayOn && row.eventId != null ? (
+                                          <button type="button" className="text-left hover:underline" aria-current={rowCurrent || undefined}
+                                            onClick={(event) => { event.stopPropagation(); jumpToReplay(row.eventId); }}>
+                                            <span className="tabular-nums text-text-faint">{row.pitchNo}.</span> {row.label}
+                                          </button>
+                                        ) : <><span className="tabular-nums text-text-faint">{row.pitchNo}.</span> {row.label}</>}
                                         {row.runnerNotes.map((note, ni) => {
                                           const noteCurrent = Boolean(replayOn && replayCursor?.eventId === note.eventId);
                                           return (
                                           <div
                                             key={`${cardKey}-pitch-${ri}-runner-${ni}`}
                                             data-replay-event={note.eventId}
-                                            className={`ml-4 ${noteCurrent ? 'font-medium text-text' : 'text-text-faint'} ${replayOn ? 'cursor-pointer' : ''}`}
-                                            onClick={replayOn ? (event) => {
-                                              event.stopPropagation();
-                                              jumpToReplay(note.eventId);
-                                            } : undefined}
+                                            className={`ml-4 ${noteCurrent ? 'font-medium text-text' : 'text-text-faint'}`}
                                           >
-                                            {note.text}
+                                            {replayOn ? (
+                                              <button type="button" className="text-left hover:underline" aria-current={noteCurrent || undefined}
+                                                onClick={(event) => { event.stopPropagation(); jumpToReplay(note.eventId); }}>
+                                                {note.text}
+                                              </button>
+                                            ) : note.text}
                                           </div>
                                           );
                                         })}
@@ -1800,13 +1799,14 @@ export function LiveGameClient({
                                         <div
                                           key={`re-${rei}`}
                                           data-replay-event={re.id}
-                                          className={`text-xs ${noteCurrent ? 'font-medium text-text' : 'text-text-muted'} ${replayOn ? 'cursor-pointer' : ''}`}
-                                          onClick={replayOn ? (event) => {
-                                            event.stopPropagation();
-                                            jumpToReplay(re.id);
-                                          } : undefined}
+                                          className={`text-xs ${noteCurrent ? 'font-medium text-text' : 'text-text-muted'}`}
                                         >
-                                          {reFormatted.title}
+                                          {replayOn ? (
+                                            <button type="button" className="text-left hover:underline" aria-current={noteCurrent || undefined}
+                                              onClick={(event) => { event.stopPropagation(); jumpToReplay(re.id); }}>
+                                              {reFormatted.title}
+                                            </button>
+                                          ) : reFormatted.title}
                                           {re.runsScored > 0 && <span> ({plural(locale, re.runsScored, m.game.runOne, m.game.runMany)})</span>}
                                           {re.outsRecorded > 0 && <span> ({plural(locale, re.outsRecorded, m.game.outOne, m.game.outMany)})</span>}
                                         </div>

@@ -1,23 +1,21 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { addBattedBall } from '@/components/stats/batted-ball-3d';
 import { addBallpark, addBallparkLights, BALLPARK_SURFACE, batterBoxPoint, liftPoint } from '@/components/stats/ballpark-3d';
 import { fieldToWorld, type WorldPoint } from '@/components/stats/spray-chart-geometry';
+import { useI18n } from '@/lib/i18n/locale-context';
+import type { ReplayFrame } from './game-replay-clock';
 import { sampleThrow } from './game-replay-fielding';
-import { runnerPace, samplePath, standingPoint, type ReplayBeat, type ReplayPlay, type RunnerCue } from './game-replay';
+import { runnerPace, samplePath, standingPoint, type ReplayBeat, type RunnerCue } from './game-replay';
 
 interface GameReplay3DProps {
-  play: ReplayPlay | null;
-  playing: boolean;
-  startBeat: number;
-  seekToken: number;
+  frame: RefObject<ReplayFrame>;
+  invalidateRef: RefObject<(() => void) | null>;
   caption: string;
   prominent: boolean;
-  onBeatIndex: (index: number) => void;
-  onComplete: () => void;
 }
 
 interface RunnerView {
@@ -32,38 +30,28 @@ interface RunnerView {
 const RUNNER_POOL = 6;
 const FIELDER_POOL = 18;
 
-export function GameReplay3D({
-  play,
-  playing,
-  startBeat,
-  seekToken,
-  caption,
-  prominent,
-  onBeatIndex,
-  onComplete,
-}: GameReplay3DProps) {
+export function GameReplay3D({ frame, invalidateRef, caption, prominent }: GameReplay3DProps) {
+  const { messages: { replay } } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const resetRef = useRef<(() => void) | null>(null);
-  const playRef = useRef(play);
-  const playingRef = useRef(playing);
-  const startBeatRef = useRef(startBeat);
-  const seekRef = useRef(seekToken);
-  const onBeatRef = useRef(onBeatIndex);
-  const onCompleteRef = useRef(onComplete);
-  playRef.current = play;
-  playingRef.current = playing;
-  startBeatRef.current = startBeat;
-  seekRef.current = seekToken;
-  onBeatRef.current = onBeatIndex;
-  onCompleteRef.current = onComplete;
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
+    const canvas = canvasRef.current;
+    if (!el || !canvas) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+    } catch {
+      setUnavailable(true);
+      return;
+    }
 
     const geometries: THREE.BufferGeometry[] = [];
     const materials: THREE.Material[] = [];
-    const textures: THREE.Texture[] = [];
     const trackGeometry = (geometry: THREE.BufferGeometry) => {
       geometries.push(geometry);
       return geometry;
@@ -76,22 +64,14 @@ export function GameReplay3D({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xeef3f8);
     const camera = new THREE.PerspectiveCamera(40, 1, 0.08, 240);
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(0xeef3f8, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.touchAction = 'none';
-    renderer.domElement.style.outline = 'none';
-    renderer.domElement.tabIndex = 0;
-    renderer.domElement.setAttribute('role', 'img');
-    renderer.domElement.setAttribute(
-      'aria-label',
-      'Three-dimensional game replay on the baseball field. Drag to rotate. Scroll or pinch to zoom.',
-    );
-    el.appendChild(renderer.domElement);
+    // Let normal wheel gestures scroll the game page. A focused canvas or Ctrl+wheel still zooms.
+    const letPageScroll = (event: WheelEvent) => {
+      if (!event.ctrlKey && document.activeElement !== canvas) event.stopImmediatePropagation();
+    };
+    canvas.addEventListener('wheel', letPageScroll, { capture: true });
 
     addBallparkLights(scene);
     addBallpark(scene, trackGeometry, trackMaterial);
@@ -105,7 +85,7 @@ export function GameReplay3D({
     const trailGeometry = trackGeometry(new THREE.BufferGeometry());
     trailGeometry.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
     trailGeometry.setDrawRange(0, 0);
-    const trailMaterial = trackMaterial(new THREE.LineBasicMaterial({ color: 0xf7f4ee }));
+    const trailMaterial = trackMaterial(new THREE.LineBasicMaterial({ color: 0xf7f4ee, transparent: true, depthWrite: false }));
     const trail = new THREE.Line(trailGeometry, trailMaterial);
     trail.frustumCulled = false;
     trail.visible = false;
@@ -119,12 +99,14 @@ export function GameReplay3D({
 
     const hitBin: { geometries: THREE.BufferGeometry[]; materials: THREE.Material[] } = { geometries: [], materials: [] };
     let hitGroup: THREE.Group | null = null;
+    let hitMarker: THREE.Group | null = null;
     let hitKey = '';
     const dropHit = () => {
       if (hitGroup) {
         scene.remove(hitGroup);
         hitGroup = null;
       }
+      hitMarker = null;
       for (const geometry of hitBin.geometries) geometry.dispose();
       for (const material of hitBin.materials) material.dispose();
       hitBin.geometries = [];
@@ -159,22 +141,23 @@ export function GameReplay3D({
         side: THREE.DoubleSide,
       }));
       const outlineMaterial = trackHitMaterial(new THREE.MeshBasicMaterial({ color: 0x1e293b, side: THREE.BackSide }));
-      addBattedBall(
-        hitGroup,
-        {
-          trajectory: ball.kind === 'none' ? null : { kind: ball.kind, points: ball.points, ground: ball.ground },
-          landing: landing ?? { x: 0, y: 0, z: 0 },
-          color: ball.color,
-          hitType: ball.hitType,
-          hitHardness: ball.hitHardness,
-          showMarker: Boolean(ball.marker && landing),
-        },
-        trackHitGeometry,
-        ballMaterialFor,
-        dashMaterialFor,
-        outlineMaterial,
-        trackHitMaterial,
-      );
+      const style = {
+        landing: landing ?? { x: 0, y: 0, z: 0 },
+        color: ball.color,
+        hitType: ball.hitType,
+        hitHardness: ball.hitHardness,
+      };
+      if (ball.kind !== 'none') {
+        addBattedBall(hitGroup,
+          { ...style, trajectory: { kind: ball.kind, points: ball.points, ground: ball.ground }, showMarker: false },
+          trackHitGeometry, ballMaterialFor, dashMaterialFor, outlineMaterial, trackHitMaterial);
+      }
+      if (ball.marker && landing) {
+        hitMarker = new THREE.Group();
+        hitGroup.add(hitMarker);
+        addBattedBall(hitMarker, { ...style, trajectory: null, showMarker: true },
+          trackHitGeometry, ballMaterialFor, dashMaterialFor, outlineMaterial, trackHitMaterial);
+      }
       scene.add(hitGroup);
     };
 
@@ -276,10 +259,8 @@ export function GameReplay3D({
       }
       if (view.label !== shown) {
         view.label = shown;
-        const texture = labelTexture(shown);
-        textures.push(texture);
-        if (view.material.map) view.material.map.dispose();
-        view.material.map = texture;
+        view.material.map?.dispose();
+        view.material.map = labelTexture(shown);
         view.material.needsUpdate = true;
       }
       view.sprite.visible = true;
@@ -405,6 +386,7 @@ export function GameReplay3D({
       showHit(beat);
       const throws = beat.throws;
       const arrival = beat.ballArrival ?? 1;
+      if (hitMarker) hitMarker.visible = beat.ball.type === 'path' && (beat.ball.kind === 'none' || progress >= arrival);
       const throwing = throws.length > 0 && progress + 0.0001 >= (throws[0]?.start ?? 1);
       if (beat.ball.type === 'hidden' && !throwing) {
         ball.visible = false;
@@ -436,17 +418,18 @@ export function GameReplay3D({
 
       if (beat.ball.type === 'pitch') {
         const points = beat.ball.points;
-        trailMaterial.color.set('#f7f4ee');
-        const count = Math.max(2, Math.min(points.length, Math.round(progress * (points.length - 1)) + 1));
+        const tail = Math.max(0, progress - 0.26);
+        const count = 10;
         for (let index = 0; index < count; index++) {
-          const point = index === count - 1 ? spot : points[Math.min(index, points.length - 1)]!;
+          const point = samplePath(points, tail + (progress - tail) * index / (count - 1));
           trailPositions[index * 3] = point.x;
           trailPositions[index * 3 + 1] = point.y + BALLPARK_SURFACE + 0.08;
           trailPositions[index * 3 + 2] = point.z;
         }
         trailGeometry.setDrawRange(0, count);
         trailGeometry.attributes.position!.needsUpdate = true;
-        trail.visible = progress > 0.02;
+        trailMaterial.opacity = 0.9 * (1 - hold);
+        trail.visible = progress > 0.02 && hold < 1;
       } else {
         trail.visible = false;
       }
@@ -459,7 +442,36 @@ export function GameReplay3D({
       shadowMaterial.opacity = Math.max(0.08, 0.3 - height * 0.04);
     };
 
-    const anim = { seek: -1, playId: '', beatIndex: 0, beatTime: 0, completed: false };
+    let requestedFrame: number | null = null;
+    let lost = false;
+    let lastBeat: ReplayBeat | null | undefined;
+    let lastElapsed = -1;
+    const invalidate = () => {
+      if (!lost && requestedFrame == null) requestedFrame = requestAnimationFrame(draw);
+    };
+
+    function draw() {
+      requestedFrame = null;
+      const { beat, elapsed } = frame.current;
+      const shownTime = beat ? Math.min(elapsed, beat.duration) : 0;
+      if (lastBeat !== beat || lastElapsed !== shownTime) {
+        lastBeat = beat;
+        lastElapsed = shownTime;
+        if (beat) {
+          const progress = beat.motion <= 0 ? 1 : Math.min(1, shownTime / beat.motion);
+          const hold = progress < 1 ? 0 : progressWindow(shownTime, beat.motion, beat.duration);
+          paint(beat, progress, hold);
+        } else {
+          ball.visible = trail.visible = shadow.visible = false;
+          dropHit();
+          for (const view of [...runners, ...fielders]) view.group.visible = false;
+        }
+      }
+      // Damping schedules more frames through the controls' change event, then goes idle.
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
     const resize = () => {
       const nextWidth = el.clientWidth;
       const nextHeight = el.clientHeight;
@@ -467,98 +479,73 @@ export function GameReplay3D({
       camera.aspect = nextWidth / nextHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(nextWidth, nextHeight, false);
+      invalidate();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(el);
     resize();
 
-    let frame = 0;
-    let last = performance.now();
-    const loop = () => {
-      frame = requestAnimationFrame(loop);
-      const now = performance.now();
-      let dt = (now - last) / 1000;
-      last = now;
-      if (document.hidden) dt = 0;
-      else dt = Math.min(dt, 0.05);
-
-      const current = playRef.current;
-      if (!current || current.beats.length === 0) {
-        ball.visible = false;
-        trail.visible = false;
-        shadow.visible = false;
-        dropHit();
-        for (const view of runners) view.group.visible = false;
-        for (const view of fielders) view.group.visible = false;
-      } else {
-        if (anim.seek !== seekRef.current || anim.playId !== current.id) {
-          anim.seek = seekRef.current;
-          anim.playId = current.id;
-          anim.beatIndex = Math.max(0, Math.min(current.beats.length - 1, startBeatRef.current));
-          anim.beatTime = 0;
-          anim.completed = false;
-          onBeatRef.current(anim.beatIndex);
-        }
-        const beat = current.beats[anim.beatIndex]!;
-        if (playingRef.current && !anim.completed) {
-          anim.beatTime += dt;
-          if (anim.beatTime >= beat.duration) {
-            if (anim.beatIndex < current.beats.length - 1) {
-              anim.beatIndex += 1;
-              anim.beatTime = 0;
-              onBeatRef.current(anim.beatIndex);
-            } else {
-              anim.beatTime = beat.duration;
-              if (!anim.completed) {
-                anim.completed = true;
-                onCompleteRef.current();
-              }
-            }
-          }
-        }
-        const shown = current.beats[anim.beatIndex]!;
-        const progress = shown.motion <= 0 ? 1 : Math.min(1, anim.beatTime / shown.motion);
-        const holdSpan = Math.max(0.001, shown.duration - shown.motion);
-        const hold = progress < 1 ? 0 : Math.max(0, Math.min(1, (anim.beatTime - shown.motion) / holdSpan));
-        paint(shown, progress, hold);
-      }
-
-      controls.update();
-      renderer.render(scene, camera);
+    const contextLost = (event: Event) => {
+      event.preventDefault();
+      lost = true;
+      if (requestedFrame != null) cancelAnimationFrame(requestedFrame);
+      requestedFrame = null;
+      setUnavailable(true);
     };
-    loop();
+    const contextRestored = () => {
+      lost = false;
+      setUnavailable(false);
+      invalidate();
+    };
+    canvas.addEventListener('webglcontextlost', contextLost);
+    canvas.addEventListener('webglcontextrestored', contextRestored);
+    controls.addEventListener('change', invalidate);
+    invalidateRef.current = () => {
+      const { beat, elapsed } = frame.current;
+      if (lastBeat !== beat || lastElapsed !== (beat ? Math.min(elapsed, beat.duration) : 0)) invalidate();
+    };
+    invalidate();
 
     return () => {
-      cancelAnimationFrame(frame);
+      if (requestedFrame != null) cancelAnimationFrame(requestedFrame);
       observer.disconnect();
+      canvas.removeEventListener('wheel', letPageScroll, true);
+      canvas.removeEventListener('webglcontextlost', contextLost);
+      canvas.removeEventListener('webglcontextrestored', contextRestored);
+      controls.removeEventListener('change', invalidate);
       controls.dispose();
       dropHit();
+      for (const view of [...runners, ...fielders]) view.material.map?.dispose();
       for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();
-      for (const texture of textures) texture.dispose();
       renderer.dispose();
-      renderer.domElement.remove();
       resetRef.current = null;
+      invalidateRef.current = null;
     };
-  }, []);
+  }, [frame, invalidateRef]);
 
   return (
     <div className="relative mx-auto w-full max-w-4xl">
       <div
         ref={containerRef}
-        className="relative w-full cursor-grab overflow-hidden rounded-2xl border border-border/70 bg-[#eef3f8] touch-none active:cursor-grabbing"
+        className="relative w-full overflow-hidden rounded-2xl border border-border/70 bg-[#eef3f8]"
         style={{ aspectRatio: '720 / 480' }}
-      />
-      <button
+      >
+        <canvas ref={canvasRef} role="img" aria-label={replay.fieldAria}
+          aria-hidden={unavailable || undefined} tabIndex={unavailable ? -1 : 0}
+          className={`block size-full cursor-grab touch-none active:cursor-grabbing focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-sky-600 ${unavailable ? 'invisible' : ''}`} />
+        {unavailable && <p role="status" className="absolute inset-x-4 top-4 text-center text-sm text-slate-700">{replay.fieldUnavailable}</p>}
+      </div>
+      {!unavailable && <button
         type="button"
         onClick={() => resetRef.current?.()}
-        className="absolute right-2 top-2 z-10 min-h-8 rounded-full border border-[#ccc] bg-white/95 px-3 py-1 text-[11px] font-medium text-[#333] shadow-sm hover:bg-white"
+        className="absolute right-2 top-2 z-10 min-h-10 rounded-full border border-[#ccc] bg-white/95 px-3 py-1 text-xs font-medium text-[#333] shadow-sm hover:bg-white"
       >
-        Front view
-      </button>
+        {replay.resetView}
+      </button>}
       {caption ? (
         <div
-          className={`pointer-events-none absolute z-10 max-w-[92%] rounded-full border border-[#ccc] bg-white/95 px-3 py-1.5 text-center text-xs text-[#111] shadow-sm ${
+          className={`pointer-events-none absolute z-10 w-max max-w-[92%] rounded-full border border-[#ccc] bg-white/95 px-3 py-1.5 text-center text-xs text-[#111] shadow-sm ${
             prominent ? 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-sm' : 'bottom-3 left-1/2 -translate-x-1/2'
           }`}
         >
