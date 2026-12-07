@@ -15,10 +15,12 @@ test('youth stats total each player once across teams without mixing age groups'
   } = await import('../db/schema/index.js');
   const { statsRoutes } = await import('../routes/public/stats.js');
   const { playersRoutes } = await import('../routes/public/players.js');
+  const { gamesRoutes } = await import('../routes/public/games.js');
   const { adminScoringRoutes } = await import('../routes/admin/scoring.js');
   const app = Fastify();
   await app.register(statsRoutes, { prefix: '/api/public/stats' });
   await app.register(playersRoutes, { prefix: '/api/public/players' });
+  await app.register(gamesRoutes, { prefix: '/api/public/games' });
   await app.register(adminScoringRoutes, { prefix: '/api/admin/scoring' });
 
   const key = randomUUID();
@@ -38,7 +40,7 @@ test('youth stats total each player once across teams without mixing age groups'
   // Names are not identities. Two different players can have identical names.
   const [player, namesake, bench] = await db.insert(players).values(
     ['player', 'namesake', 'bench'].map((slug) => ({
-      firstName: 'Test', lastName: 'Player', slug: `${slug}-${key}`, bats: 'R', throws: 'R',
+      firstName: 'Test', lastName: 'Player', slug: `${slug}-${key}`, bats: 'R', throws: 'R', dateOfBirth: '2079-03-10',
     })),
   ).returning();
   const gameIds: number[] = [];
@@ -82,6 +84,27 @@ test('youth stats total each player once across teams without mixing age groups'
   const first = await addGame(younger.id, teamA.id);
   const otherGroup = await addGame(older.id, teamC.id);
   const live = await addGame(younger.id, teamC.id, false);
+  await t.test('public profiles and directory omit dates of birth', async () => {
+    const profile = await app.inject(`/api/public/players/${player.slug}`);
+    assert.equal(profile.statusCode, 200, profile.payload);
+    assert.equal(profile.json().slug, player.slug);
+    assert.equal(Object.hasOwn(profile.json(), 'dateOfBirth'), false);
+    const directory = await app.inject('/api/public/players?limit=100');
+    assert.equal(directory.statusCode, 200, directory.payload);
+    assert.ok(directory.json().data.length > 0);
+    assert.ok(directory.json().data.every((row: object) => !Object.hasOwn(row, 'dateOfBirth')));
+  });
+  await t.test('the final scorebug uses the official totals even without play records', async () => {
+    await db.update(games).set({ awayScore: 4, homeScore: 7 }).where(eq(games.id, first.gameId));
+    const board = await app.inject(`/api/public/games/${first.gameId}/situation`);
+    assert.equal(board.statusCode, 200, board.payload);
+    assert.equal(board.json().status, 'final');
+    assert.equal(board.json().awayScore, 4);
+    assert.equal(board.json().homeScore, 7);
+    assert.equal(board.json().homeName, teamA.name);
+    assert.equal(board.json().pitcherName, null);
+    assert.equal(board.json().batterName, null);
+  });
   await db.insert(playerGameBatting).values([
     { ...first, plateAppearances: 3, atBats: 2, hits: 1, totalBases: 1, walks: 1 },
     { ...first, playerId: namesake.id, plateAppearances: 1, atBats: 1, hits: 1, totalBases: 1 },
