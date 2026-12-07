@@ -174,6 +174,7 @@ interface LeaderEntry {
   teamName: string;
   teamShortName: string | null;
   teamLogoUrl: string | null;
+  multipleTeams?: boolean;
   value: string | number | null;
 }
 
@@ -445,37 +446,30 @@ export function StatsClient({
       isInitialLoad.current = false;
       return;
     }
+    const request = new AbortController();
     setLoading(true);
 
-    fetch(`/api/proxy/public/stats/overview?${seasonParam}`)
+    fetch(`/api/proxy/public/stats/overview?${seasonParam}`, { signal: request.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('overview failed'))))
       .then((data: {
         batting?: unknown[];
         battingLeaders?: LeadersData | null;
         pitching?: unknown[];
         pitchingLeaders?: LeadersData | null;
-        fielding?: unknown[];
       }) => {
+        if (request.signal.aborted) return;
         const batting = data?.batting;
         const bLeaders = data?.battingLeaders;
         const pitching = data?.pitching;
         const pLeaders = data?.pitchingLeaders;
-        const fielding = data?.fielding;
         setBattingStats(Array.isArray(batting) ? enrichBattingRates(batting as BattingStat[]) : []);
         setBattingLeaders(bLeaders && typeof bLeaders === 'object' && !Array.isArray(bLeaders) ? bLeaders : null);
         setPitchingStats(Array.isArray(pitching) ? (pitching as PitchingStat[]) : []);
         setPitchingLeaders(pLeaders && typeof pLeaders === 'object' && !Array.isArray(pLeaders) ? pLeaders : null);
-        setFieldingStats(
-          Array.isArray(fielding)
-            ? fielding.map((f: any) => ({
-                ...f,
-                sba: (f.catcherStolenBases || 0) + (f.catcherCaughtStealing || 0),
-              }))
-            : [],
-        );
       })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => { if (!request.signal.aborted) setLoading(false); });
+    return () => request.abort();
   }, [seasonParam]);
 
   // Fetch fielding stats by position/category when filter changes
@@ -485,30 +479,19 @@ export function StatsClient({
       ...f,
       sba: (f.catcherStolenBases || 0) + (f.catcherCaughtStealing || 0),
     })) : [];
-    if (fieldingCategory === 'infield' || fieldingCategory === 'outfield') {
-      setFieldingByPosLoading(true);
-      fetch(`/api/proxy/public/stats/fielding-by-position?${seasonParam}&category=${fieldingCategory}`)
-        .then(r => r.json())
-        .then(data => setFieldingStats(mapSba(data)))
-        .catch(() => setFieldingStats([]))
-        .finally(() => setFieldingByPosLoading(false));
-      return;
-    }
-    if (fieldingPosition === 'all') {
-      setFieldingByPosLoading(true);
-      fetch(`/api/proxy/public/stats/fielding?${seasonParam}`)
-        .then(r => r.json())
-        .then(data => setFieldingStats(mapSba(data)))
-        .catch(() => setFieldingStats([]))
-        .finally(() => setFieldingByPosLoading(false));
-      return;
-    }
+    const path = fieldingCategory !== 'all'
+      ? `fielding-by-position?${seasonParam}&category=${fieldingCategory}`
+      : fieldingPosition !== 'all'
+        ? `fielding-by-position?${seasonParam}&position=${fieldingPosition}`
+        : `fielding?${seasonParam}`;
+    const request = new AbortController();
     setFieldingByPosLoading(true);
-    fetch(`/api/proxy/public/stats/fielding-by-position?${seasonParam}&position=${fieldingPosition}`)
+    fetch(`/api/proxy/public/stats/${path}`, { signal: request.signal })
       .then(r => r.json())
-      .then(data => setFieldingStats(mapSba(data)))
-      .catch(() => setFieldingStats([]))
-      .finally(() => setFieldingByPosLoading(false));
+      .then(data => { if (!request.signal.aborted) setFieldingStats(mapSba(data)); })
+      .catch(() => { if (!request.signal.aborted) setFieldingStats([]); })
+      .finally(() => { if (!request.signal.aborted) setFieldingByPosLoading(false); });
+    return () => request.abort();
   }, [fieldingPosition, fieldingCategory, seasonParam, tab]);
 
   // Fetch batting/pitching contact when Hit type view is selected
@@ -839,7 +822,7 @@ export function StatsClient({
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
-                            {selectedSeasonId != null && (
+                            {selectedSeasonId != null && !leader.multipleTeams && (
                               <TeamMark
                                 variant="tableSm"
                                 name={leader.teamName}
@@ -852,7 +835,9 @@ export function StatsClient({
                             </span>
                           </div>
                           {selectedSeasonId != null && (
-                            <span className="text-[11px] text-text-faint">{leader.teamName}</span>
+                            <span className="text-[11px] text-text-faint">
+                              {leader.multipleTeams ? m.stats.multipleTeams : leader.teamName}
+                            </span>
                           )}
                         </div>
                         <span className="font-heading text-xl font-bold stat-value shrink-0">
@@ -867,7 +852,7 @@ export function StatsClient({
                               <span className="text-[11px] font-bold text-text-faint w-5 text-center shrink-0">
                                 {idx + 2}
                               </span>
-                              {selectedSeasonId != null && (
+                              {selectedSeasonId != null && !player.multipleTeams && (
                                 <TeamMark
                                   variant="tableSm"
                                   name={player.teamName}
@@ -996,7 +981,7 @@ export function StatsClient({
                           if (col.key === 'name') {
                             cellValue = (
                               <div className="flex items-center gap-2">
-                                {selectedSeasonId != null && (
+                                {selectedSeasonId != null && !stat.multipleTeams && (
                                   <TeamMark
                                     variant="tableSm"
                                     name={stat.teamName}
@@ -1014,7 +999,9 @@ export function StatsClient({
                             );
                           } else if (col.key === 'teamName') {
                             cellValue = (
-                              <span className="text-text-muted">{stat.teamShortName || stat.teamName}</span>
+                              <span className="text-text-muted">
+                                {stat.multipleTeams ? m.stats.multipleTeams : (stat.teamShortName || stat.teamName)}
+                              </span>
                             );
                           } else {
                             const raw = stat[col.key];

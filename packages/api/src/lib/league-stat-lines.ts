@@ -1,8 +1,61 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { rowsFromExecute } from './pg-result.js';
 import { formatOpponentBattingAvgPitch } from './opponent-batting-avg.js';
+import { getSeasonsColumnFlagsCached } from './seasons-playoff-columns-cache.js';
 import { MIN_OUTS_PER_TEAM_GAME, MIN_PA_PER_TEAM_GAME } from './stat-qualification.js';
+
+type GameStatsScope =
+  | { leagueId: number; combineTeams: boolean }
+  | { seasonId: number; combineTeams: true };
+
+export async function resolveGameStatsScope(
+  leagueId: number | null,
+  seasonId: number | null,
+): Promise<GameStatsScope | null> {
+  if (leagueId == null && seasonId == null) return null;
+  const { hasLeagueLevel } = await getSeasonsColumnFlagsCached();
+  const youth = hasLeagueLevel && rowsFromExecute<{ league_level: string }>(await db.execute(
+    leagueId != null
+      ? sql`SELECT s.league_level FROM leagues l JOIN seasons s ON s.id = l.season_id WHERE l.id = ${leagueId}`
+      : sql`SELECT league_level FROM seasons WHERE id = ${seasonId}`,
+  ))[0]?.league_level === 'youth';
+  if (leagueId != null) return { leagueId, combineTeams: youth };
+  return youth && seasonId != null ? { seasonId, combineTeams: true } : null;
+}
+
+// Use the team actually played for in each finalized game, never the current roster.
+function gamesInScope(scope: GameStatsScope) {
+  return 'leagueId' in scope
+    ? sql`g.league_id = ${scope.leagueId}`
+    : sql`g.league_id IN (SELECT id FROM leagues WHERE season_id = ${scope.seasonId})`;
+}
+
+/** Join display metadata only after aggregating; multi-team totals have no single team. */
+function withPlayerAndTeam(totals: SQL) {
+  return sql`
+    WITH totals AS (${totals})
+    SELECT totals.*, p.slug AS player_slug, p.first_name, p.last_name,
+      t.name AS team_name, t.short_name AS team_short_name, t.logo_url AS team_logo_url
+    FROM totals
+    INNER JOIN players p ON p.id = totals.player_id
+    LEFT JOIN teams t ON t.id = totals.team_id
+  `;
+}
+
+function teamIdForLine(teamId: SQL) {
+  return sql`CASE WHEN MIN(${teamId}) = MAX(${teamId}) THEN MIN(${teamId}) END AS team_id`;
+}
+
+function teamMetadata(raw: Record<string, unknown>) {
+  return {
+    teamName: String(raw.team_name ?? ''),
+    teamShortName: (raw.team_short_name as string | null) ?? null,
+    teamLogoUrl: (raw.team_logo_url as string | null) ?? null,
+    teamId: raw.team_id == null ? null : num(raw.team_id),
+    multipleTeams: raw.team_id == null,
+  };
+}
 
 /**
  * Innings are stored in baseball notation (7.1 = 7⅓), so they are summed as outs.
@@ -23,14 +76,14 @@ function num(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-async function qualification(leagueId: number): Promise<{ minPlateAppearances: number; minOuts: number }> {
+async function qualification(scope: GameStatsScope): Promise<{ minPlateAppearances: number; minOuts: number }> {
   const result = await db.execute(sql`
     SELECT COALESCE(MAX(g), 0)::int AS team_games
     FROM (
       SELECT tg.team_id, COUNT(*)::int AS g
-      FROM games gm
-      CROSS JOIN LATERAL (VALUES (gm.home_team_id), (gm.away_team_id)) AS tg(team_id)
-      WHERE gm.league_id = ${leagueId} AND gm.is_finalized = true
+      FROM games g
+      CROSS JOIN LATERAL (VALUES (g.home_team_id), (g.away_team_id)) AS tg(team_id)
+      WHERE ${gamesInScope(scope)} AND g.is_finalized = true
       GROUP BY tg.team_id
     ) counted
   `);
@@ -95,10 +148,7 @@ function mapBatting(raw: Record<string, unknown>) {
     playerSlug: String(raw.player_slug ?? ''),
     firstName: String(raw.first_name ?? ''),
     lastName: String(raw.last_name ?? ''),
-    teamName: String(raw.team_name ?? ''),
-    teamShortName: (raw.team_short_name as string | null) ?? null,
-    teamLogoUrl: (raw.team_logo_url as string | null) ?? null,
-    teamId: num(raw.team_id),
+    ...teamMetadata(raw),
     games: num(raw.games),
     plateAppearances: num(raw.plate_appearances),
     ...counted,
@@ -126,17 +176,11 @@ function mapBatting(raw: Record<string, unknown>) {
   };
 }
 
-export async function battingLinesForLeague(leagueId: number) {
-  const result = await db.execute(sql`
+export async function battingLinesForScope(scope: GameStatsScope) {
+  const result = await db.execute(withPlayerAndTeam(sql`
     SELECT
-      p.id AS player_id,
-      p.slug AS player_slug,
-      p.first_name,
-      p.last_name,
-      t.name AS team_name,
-      t.short_name AS team_short_name,
-      t.logo_url AS team_logo_url,
-      b.team_id,
+      b.player_id,
+      ${teamIdForLine(sql`b.team_id`)},
       COUNT(DISTINCT b.game_id)::int AS games,
       SUM(COALESCE(b.plate_appearances, 0))::int AS plate_appearances,
       SUM(COALESCE(b.at_bats, 0))::int AS at_bats,
@@ -169,11 +213,9 @@ export async function battingLinesForLeague(leagueId: number) {
       SUM(COALESCE(b.grounded_into_triple_play, 0))::int AS grounded_into_triple_play
     FROM player_game_batting b
     INNER JOIN games g ON g.id = b.game_id
-    INNER JOIN players p ON p.id = b.player_id
-    INNER JOIN teams t ON t.id = b.team_id
-    WHERE g.league_id = ${leagueId} AND g.is_finalized = true
-    GROUP BY p.id, p.slug, p.first_name, p.last_name, t.name, t.short_name, t.logo_url, b.team_id
-  `);
+    WHERE ${gamesInScope(scope)} AND g.is_finalized = true
+    GROUP BY b.player_id ${scope.combineTeams ? sql`` : sql`, b.team_id`}
+  `));
   return rowsFromExecute<Record<string, unknown>>(result)
     .map(mapBatting)
     .sort((a, b) => num(b.battingAvg) - num(a.battingAvg));
@@ -199,12 +241,13 @@ function leaderPlayers(
     teamName: row.teamName,
     teamShortName: row.teamShortName,
     teamLogoUrl: row.teamLogoUrl,
+    multipleTeams: row.multipleTeams,
     value: pick(row),
   }));
 }
 
-export async function battingLeadersForLeague(leagueId: number) {
-  const [rows, limits] = await Promise.all([battingLinesForLeague(leagueId), qualification(leagueId)]);
+export async function battingLeadersForScope(scope: GameStatsScope) {
+  const [rows, limits] = await Promise.all([battingLinesForScope(scope), qualification(scope)]);
   const rates = (row: BattingLine) => row.plateAppearances >= limits.minPlateAppearances;
   return {
     battingAvg: { label: 'Batting Average', players: leaderPlayers(rows, (r) => num(r.battingAvg), 'desc', rates) },
@@ -241,10 +284,7 @@ function mapPitching(raw: Record<string, unknown>) {
     playerSlug: String(raw.player_slug ?? ''),
     firstName: String(raw.first_name ?? ''),
     lastName: String(raw.last_name ?? ''),
-    teamName: String(raw.team_name ?? ''),
-    teamShortName: (raw.team_short_name as string | null) ?? null,
-    teamLogoUrl: (raw.team_logo_url as string | null) ?? null,
-    teamId: num(raw.team_id),
+    ...teamMetadata(raw),
     games: num(raw.games),
     gamesStarted: num(raw.games_started),
     wins: num(raw.wins),
@@ -298,18 +338,12 @@ function mapPitching(raw: Record<string, unknown>) {
   };
 }
 
-export async function pitchingLinesForLeague(leagueId: number) {
+export async function pitchingLinesForScope(scope: GameStatsScope) {
   const [result, limits] = await Promise.all([
-    db.execute(sql`
+    db.execute(withPlayerAndTeam(sql`
       SELECT
-        p.id AS player_id,
-        p.slug AS player_slug,
-        p.first_name,
-        p.last_name,
-        t.name AS team_name,
-        t.short_name AS team_short_name,
-        t.logo_url AS team_logo_url,
-        pg.team_id,
+        pg.player_id,
+        ${teamIdForLine(sql`pg.team_id`)},
         COUNT(DISTINCT pg.game_id)::int AS games,
         SUM(CASE WHEN pg.is_starter THEN 1 ELSE 0 END)::int AS games_started,
         SUM(CASE WHEN pg.decision = 'W' THEN 1 ELSE 0 END)::int AS wins,
@@ -345,12 +379,10 @@ export async function pitchingLinesForLeague(leagueId: number) {
         SUM(COALESCE(pg.first_pitch_total, 0))::int AS first_pitch_total
       FROM player_game_pitching pg
       INNER JOIN games g ON g.id = pg.game_id
-      INNER JOIN players p ON p.id = pg.player_id
-      INNER JOIN teams t ON t.id = pg.team_id
-      WHERE g.league_id = ${leagueId} AND g.is_finalized = true
-      GROUP BY p.id, p.slug, p.first_name, p.last_name, t.name, t.short_name, t.logo_url, pg.team_id
-    `),
-    qualification(leagueId),
+      WHERE ${gamesInScope(scope)} AND g.is_finalized = true
+      GROUP BY pg.player_id ${scope.combineTeams ? sql`` : sql`, pg.team_id`}
+    `)),
+    qualification(scope),
   ]);
   return rowsFromExecute<Record<string, unknown>>(result)
     .map((raw) => ({ ...mapPitching(raw), qualified: num(raw.outs) >= limits.minOuts }))
@@ -377,12 +409,13 @@ function pitchingLeaderPlayers(
     teamName: row.teamName,
     teamShortName: row.teamShortName,
     teamLogoUrl: row.teamLogoUrl,
+    multipleTeams: row.multipleTeams,
     value: pick(row),
   }));
 }
 
-export async function pitchingLeadersForLeague(leagueId: number) {
-  const rows = await pitchingLinesForLeague(leagueId);
+export async function pitchingLeadersForScope(scope: GameStatsScope) {
+  const rows = await pitchingLinesForScope(scope);
   return {
     era: { label: 'ERA', players: pitchingLeaderPlayers(rows, (r) => (r.era != null ? num(r.era) : null), 'asc', true) },
     whip: { label: 'WHIP', players: pitchingLeaderPlayers(rows, (r) => (r.whip != null ? num(r.whip) : null), 'asc', true) },
@@ -396,17 +429,17 @@ export async function pitchingLeadersForLeague(leagueId: number) {
   };
 }
 
-export async function fieldingLinesForLeague(leagueId: number) {
-  const result = await db.execute(sql`
+export async function fieldingLinesForScope(
+  scope: GameStatsScope,
+  filter: 'infield' | 'outfield' | number | null = null,
+) {
+  const positionConstraint = filter === 'infield' ? sql`AND f.position IN (1, 2, 3, 4, 5, 6)`
+    : filter === 'outfield' ? sql`AND f.position IN (7, 8, 9)`
+    : filter != null ? sql`AND f.position = ${filter}` : sql``;
+  const result = await db.execute(withPlayerAndTeam(sql`
     SELECT
-      p.id AS player_id,
-      p.slug AS player_slug,
-      p.first_name,
-      p.last_name,
-      t.name AS team_name,
-      t.short_name AS team_short_name,
-      t.logo_url AS team_logo_url,
-      f.team_id,
+      f.player_id,
+      ${teamIdForLine(sql`f.team_id`)},
       COUNT(DISTINCT f.game_id)::int AS games,
       SUM(${outsExpr('f.innings')})::int AS outs,
       SUM(COALESCE(f.putouts, 0))::int AS putouts,
@@ -420,11 +453,9 @@ export async function fieldingLinesForLeague(leagueId: number) {
       SUM(COALESCE(f.pickoffs, 0))::int AS pickoffs
     FROM player_game_fielding f
     INNER JOIN games g ON g.id = f.game_id
-    INNER JOIN players p ON p.id = f.player_id
-    INNER JOIN teams t ON t.id = f.team_id
-    WHERE g.league_id = ${leagueId} AND g.is_finalized = true
-    GROUP BY p.id, p.slug, p.first_name, p.last_name, t.name, t.short_name, t.logo_url, f.team_id
-  `);
+    WHERE ${gamesInScope(scope)} AND g.is_finalized = true ${positionConstraint}
+    GROUP BY f.player_id ${scope.combineTeams ? sql`` : sql`, f.team_id`}
+  `));
   return rowsFromExecute<Record<string, unknown>>(result)
     .map((raw) => {
       const po = num(raw.putouts);
@@ -436,10 +467,8 @@ export async function fieldingLinesForLeague(leagueId: number) {
         playerSlug: String(raw.player_slug ?? ''),
         firstName: String(raw.first_name ?? ''),
         lastName: String(raw.last_name ?? ''),
-        teamName: String(raw.team_name ?? ''),
-        teamShortName: (raw.team_short_name as string | null) ?? null,
-        teamLogoUrl: (raw.team_logo_url as string | null) ?? null,
-        teamId: num(raw.team_id),
+        ...teamMetadata(raw),
+        ...(typeof filter === 'number' ? { position: filter } : {}),
         games: num(raw.games),
         innings: inningsNotation(num(raw.outs)),
         putouts: po,

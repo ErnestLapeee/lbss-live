@@ -23,12 +23,13 @@ import { parseIncludePlayoffsAllTime, sqlAllTimeSeasonWhere } from '../../lib/al
 import { formatOpponentBattingAvgPitch } from '../../lib/opponent-batting-avg.js';
 import { getQualificationThresholds, outsFromInningsNotation } from '../../lib/stat-qualification.js';
 import {
-  battingLeadersForLeague,
-  battingLinesForLeague,
-  fieldingLinesForLeague,
-  pitchingLeadersForLeague,
-  pitchingLinesForLeague,
+  battingLeadersForScope,
+  battingLinesForScope,
+  fieldingLinesForScope,
+  pitchingLeadersForScope,
+  pitchingLinesForScope,
   requestedLeagueId,
+  resolveGameStatsScope,
 } from '../../lib/league-stat-lines.js';
 
 const ALL_TIME = 'all';
@@ -179,7 +180,8 @@ export async function statsRoutes(app: FastifyInstance) {
       }
       const leagueId = requestedLeagueId(request.query);
       if (Number.isNaN(leagueId)) return reply.status(400).send({ message: 'Invalid leagueId' });
-      if (leagueId != null) return reply.send(await battingLinesForLeague(leagueId));
+      const scope = await resolveGameStatsScope(leagueId, seasonIdNum);
+      if (scope) return reply.send(await battingLinesForScope(scope));
       const { minPlateAppearances } = await getQualificationThresholds(isAllTime ? null : seasonIdNum, includePlayoffs);
 
       if (!isAllTime && seasonIdNum) {
@@ -643,7 +645,8 @@ export async function statsRoutes(app: FastifyInstance) {
       }
       const leagueId = requestedLeagueId(request.query);
       if (Number.isNaN(leagueId)) return reply.status(400).send({ message: 'Invalid leagueId' });
-      if (leagueId != null) return reply.send(await battingLeadersForLeague(leagueId));
+      const scope = await resolveGameStatsScope(leagueId, seasonIdNum);
+      if (scope) return reply.send(await battingLeadersForScope(scope));
 
       const categories = [
         { key: 'battingAvg', label: 'Batting Average', desc: true, getVal: (r: Record<string, unknown>) => r.battingAvg != null ? parseFloat(String(r.battingAvg)) : 0 },
@@ -801,7 +804,8 @@ export async function statsRoutes(app: FastifyInstance) {
       }
       const leagueId = requestedLeagueId(request.query);
       if (Number.isNaN(leagueId)) return reply.status(400).send({ message: 'Invalid leagueId' });
-      if (leagueId != null) return reply.send(await pitchingLinesForLeague(leagueId));
+      const scope = await resolveGameStatsScope(leagueId, seasonIdNum);
+      if (scope) return reply.send(await pitchingLinesForScope(scope));
       const { minOuts } = await getQualificationThresholds(isAllTime ? null : seasonIdNum, includePlayoffs);
 
       if (!isAllTime && seasonIdNum) {
@@ -1111,7 +1115,8 @@ export async function statsRoutes(app: FastifyInstance) {
       }
       const leagueId = requestedLeagueId(request.query);
       if (Number.isNaN(leagueId)) return reply.status(400).send({ message: 'Invalid leagueId' });
-      if (leagueId != null) return reply.send(await pitchingLeadersForLeague(leagueId));
+      const scope = await resolveGameStatsScope(leagueId, seasonIdNum);
+      if (scope) return reply.send(await pitchingLeadersForScope(scope));
       const { minOuts } = await getQualificationThresholds(isAllTime ? null : seasonIdNum, includePlayoffs);
 
       if (!isAllTime && seasonIdNum) {
@@ -1267,7 +1272,8 @@ export async function statsRoutes(app: FastifyInstance) {
       }
       const leagueId = requestedLeagueId(request.query);
       if (Number.isNaN(leagueId)) return reply.status(400).send({ message: 'Invalid leagueId' });
-      if (leagueId != null) return reply.send(await fieldingLinesForLeague(leagueId));
+      const scope = await resolveGameStatsScope(leagueId, seasonIdNum);
+      if (scope) return reply.send(await fieldingLinesForScope(scope));
 
       if (!isAllTime && seasonIdNum) {
         const result = await db
@@ -1398,6 +1404,15 @@ export async function statsRoutes(app: FastifyInstance) {
       }
       const leagueId = requestedLeagueId(request.query);
       if (Number.isNaN(leagueId)) return reply.status(400).send({ message: 'Invalid leagueId' });
+
+      const scope = await resolveGameStatsScope(leagueId, seasonIdNum);
+      if (scope?.combineTeams) {
+        const position = positionStr ? parseInt(positionStr, 10) : NaN;
+        const filter = category === 'infield' || category === 'outfield'
+          ? category
+          : Number.isNaN(position) ? null : position;
+        return reply.send(await fieldingLinesForScope(scope, filter));
+      }
 
       const conditions: ReturnType<typeof sql>[] = [];
       if (leagueId != null) {
