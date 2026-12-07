@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { addBattedBall } from '@/components/stats/batted-ball-3d';
@@ -16,6 +17,7 @@ interface GameReplay3DProps {
   invalidateRef: RefObject<(() => void) | null>;
   caption: string;
   prominent: boolean;
+  scorebug: ReactNode;
 }
 
 interface RunnerView {
@@ -30,8 +32,8 @@ interface RunnerView {
 const RUNNER_POOL = 6;
 const FIELDER_POOL = 18;
 
-export function GameReplay3D({ frame, invalidateRef, caption, prominent }: GameReplay3DProps) {
-  const { messages: { replay } } = useI18n();
+export function GameReplay3D({ frame, invalidateRef, caption, prominent, scorebug }: GameReplay3DProps) {
+  const { messages: { game, replay } } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const resetRef = useRef<(() => void) | null>(null);
@@ -525,33 +527,36 @@ export function GameReplay3D({ frame, invalidateRef, caption, prominent }: GameR
   }, [frame, invalidateRef]);
 
   return (
-    <div className="relative mx-auto w-full max-w-4xl">
-      <div
-        ref={containerRef}
-        className="relative w-full overflow-hidden rounded-2xl border border-border/70 bg-[#eef3f8]"
-        style={{ aspectRatio: '720 / 480' }}
-      >
-        <canvas ref={canvasRef} role="img" aria-label={replay.fieldAria}
-          aria-hidden={unavailable || undefined} tabIndex={unavailable ? -1 : 0}
-          className={`block size-full cursor-grab touch-none active:cursor-grabbing focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-sky-600 ${unavailable ? 'invisible' : ''}`} />
-        {unavailable && <p role="status" className="absolute inset-x-4 top-4 text-center text-sm text-slate-700">{replay.fieldUnavailable}</p>}
+    <div className="relative w-full bg-[#eef3f8]">
+      <div className="relative flex items-center justify-between gap-2 bg-[#17212f] p-2 sm:absolute sm:inset-x-3 sm:top-3 sm:z-10 sm:items-start sm:bg-transparent sm:p-0 sm:pointer-events-none">
+        <div className="min-w-0 flex-1">{scorebug}</div>
+        {!unavailable && <button type="button" onClick={() => resetRef.current?.()} aria-label={replay.resetView} title={replay.resetView}
+          className="pointer-events-auto inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-white/25 bg-[#101721] text-white shadow-sm hover:bg-[#243347] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#ffd166]">
+          <RotateCcw className="size-4" aria-hidden="true" />
+        </button>}
       </div>
-      {!unavailable && <button
-        type="button"
-        onClick={() => resetRef.current?.()}
-        className="absolute right-2 top-2 z-10 min-h-10 rounded-full border border-[#ccc] bg-white/95 px-3 py-1 text-xs font-medium text-[#333] shadow-sm hover:bg-white"
-      >
-        {replay.resetView}
-      </button>}
-      {caption ? (
+      <div className="relative">
         <div
-          className={`pointer-events-none absolute z-10 w-max max-w-[92%] rounded-full border border-[#ccc] bg-white/95 px-3 py-1.5 text-center text-xs text-[#111] shadow-sm ${
-            prominent ? 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-sm' : 'bottom-3 left-1/2 -translate-x-1/2'
-          }`}
+          ref={containerRef}
+          className="relative w-full overflow-hidden"
+          style={{ aspectRatio: '720 / 480' }}
         >
-          {caption}
+          <canvas ref={canvasRef} role="img" aria-label={replay.fieldAria}
+            aria-hidden={unavailable || undefined} tabIndex={unavailable ? -1 : 0}
+            className={`block size-full cursor-grab touch-none active:cursor-grabbing focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-sky-600 ${unavailable ? 'invisible' : ''}`} />
+          {unavailable && <p role="status" className="absolute inset-x-4 top-1/2 -translate-y-1/2 text-center text-sm text-slate-700">{replay.fieldUnavailable}</p>}
         </div>
-      ) : null}
+        {caption && (
+          <div className={`pointer-events-none absolute z-10 w-max max-w-[92%] overflow-hidden rounded-md border border-white/25 bg-[#101721]/95 text-xs font-semibold text-white shadow-md ${
+            prominent && !unavailable ? 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2' : 'bottom-3 left-1/2 -translate-x-1/2'
+          }`}>
+            <div className="flex items-center gap-2 border-l-2 border-[#ffd166] px-3 py-2">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-[#ffd166]">{game.replay}</span>
+              <span className="min-w-0 break-words">{caption}</span>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
