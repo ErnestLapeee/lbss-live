@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { eq, and } from 'drizzle-orm';
 
@@ -42,6 +42,8 @@ if (!TEST_DB_URL) {
     sessions,
     users,
   } = schema;
+
+  after(() => db.$client.end());
 
   async function createFixture() {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 100000)}`;
@@ -361,13 +363,103 @@ if (!TEST_DB_URL) {
         headers: { cookie: fx.cookie },
       });
       assert.equal(finAgain.statusCode, 409);
+
+      const saved = await app.inject({
+        method: 'PUT',
+        url: `/api/admin/scoring/${fx.game.id}/event/${eventsAfterDup[0].id}`,
+        headers: { cookie: fx.cookie },
+        payload: { eventType: 'double', runnerFirstId: null, runnerSecondId: fx.awayPlayers[0] },
+      });
+      assert.equal(saved.statusCode, 200, saved.body);
+      const [corrected] = await db.select().from(playerGameBatting).where(and(
+        eq(playerGameBatting.gameId, fx.game.id), eq(playerGameBatting.playerId, fx.awayPlayers[0]),
+      ));
+      assert.equal(corrected.singles, 0);
+      assert.equal(corrected.doubles, 1);
     } finally {
       try {
         await fx.cleanup();
       } finally {
         await app.close();
-        await db.$client.end();
       }
+    }
+  });
+
+  test('historical corrections preserve unchanged fields and reject broken downstream plays', async () => {
+    const app = await buildApp();
+    const fx = await createFixture();
+    try {
+      const [first, second, third, fourth] = await db.insert(gameEvents).values([
+        {
+          gameId: fx.game.id, eventNumber: 1, inning: 1, half: 'top', eventType: 'single',
+          batterId: fx.awayPlayers[0], runnerFirstId: fx.awayPlayers[0],
+        },
+        {
+          gameId: fx.game.id, eventNumber: 2, inning: 1, half: 'top', eventType: 'stolen_base',
+          batterId: fx.awayPlayers[0], runnerSecondId: fx.awayPlayers[0],
+        },
+        {
+          gameId: fx.game.id, eventNumber: 3, inning: 1, half: 'top', eventType: 'end_half_inning',
+          outsRecorded: 3,
+        },
+        {
+          // A legacy score with no attribution should not block unrelated corrections.
+          gameId: fx.game.id, eventNumber: 4, inning: 1, half: 'bot', eventType: 'triple',
+          batterId: fx.homePlayers[0], runnerThirdId: fx.homePlayers[0], runsScored: 1,
+        },
+      ]).returning();
+      const base = `/api/admin/scoring/${fx.game.id}`;
+      const headers = { cookie: fx.cookie };
+
+      const context = await app.inject({ method: 'GET', url: `${base}/state-at/2`, headers });
+      assert.equal(context.statusCode, 200);
+      assert.equal(context.json().before.bases.first, fx.awayPlayers[0]);
+      assert.equal(context.json().state.bases.second, fx.awayPlayers[0]);
+
+      const edit = (id: number, payload: Record<string, unknown>) => app.inject({
+        method: 'PUT', url: `${base}/event/${id}`, headers, payload,
+      });
+      const remove = (id: number) => app.inject({ method: 'DELETE', url: `${base}/event/${id}`, headers });
+      const brokenEdit = await edit(first.id, { runnerFirstId: null });
+      assert.equal(brokenEdit.statusCode, 409, brokenEdit.body);
+      assert.match(brokenEdit.json().message, /Play #2.*runner/i);
+      const brokenRemove = await remove(first.id);
+      assert.equal(brokenRemove.statusCode, 409, brokenRemove.body);
+      assert.match(brokenRemove.json().message, /Play #2/);
+      const missingHalf = await remove(third.id);
+      assert.equal(missingHalf.statusCode, 409, missingHalf.body);
+      assert.match(missingHalf.json().message, /Play #4/);
+      const [persisted] = await db.select().from(gameEvents).where(eq(gameEvents.id, first.id));
+      assert.equal(persisted.isDeleted, false);
+      assert.equal(persisted.runnerFirstId, fx.awayPlayers[0]);
+
+      const ok = await edit(first.id, { eventDetail: 'Corrected description' });
+      assert.equal(ok.statusCode, 200, ok.body);
+      const historical = await edit(fourth.id, { eventDetail: 'Recorded run' });
+      assert.equal(historical.statusCode, 200, historical.body);
+      const [corrected] = await db.select().from(gameEvents).where(eq(gameEvents.id, fourth.id));
+      assert.equal(corrected.runsScored, 1);
+      assert.deepEqual(corrected.runnersScored, []);
+      assert.equal(corrected.eventDetail, 'Recorded run');
+
+      const attributed = await edit(fourth.id, {
+        eventType: 'home_run', runnerThirdId: null, rbi: 1,
+        runnersScored: [fx.homePlayers[0]], runnerScoredReasons: ['on_play'],
+      });
+      assert.equal(attributed.statusCode, 200, attributed.body);
+      assert.equal(attributed.json().state.homeScore, 1);
+      const [credited] = await db.select().from(gameEvents).where(eq(gameEvents.id, fourth.id));
+      assert.deepEqual(credited.runnersScored, [fx.homePlayers[0]]);
+      assert.equal(credited.runnerThirdId, null);
+
+      const removed = await remove(fourth.id);
+      assert.equal(removed.statusCode, 200, removed.body);
+      assert.equal(removed.json().state.homeScore, 0);
+      assert.equal((await remove(fourth.id)).statusCode, 200);
+      assert.equal((await remove(second.id)).statusCode, 200);
+    } finally {
+      try { await fx.cleanup(); }
+      finally { await app.close(); }
     }
   });
 }
