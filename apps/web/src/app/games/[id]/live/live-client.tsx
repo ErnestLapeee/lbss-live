@@ -18,9 +18,9 @@ import { usePollingWhenVisible } from '@/hooks/use-polling-when-visible';
 import { resolveTeamLogoUrl } from '@/lib/team-logo';
 
 /** Fetch a JSON array from the public proxy; returns null on non-OK or parse errors so callers do not replace state with []. */
-async function fetchPublicJsonArray(url: string): Promise<any[] | null> {
+async function fetchPublicJsonArray(url: string, signal?: AbortSignal): Promise<any[] | null> {
   try {
-    const r = await fetch(url, { cache: 'no-store' });
+    const r = await fetch(url, { cache: 'no-store', signal });
     if (!r.ok) return null;
     const data = await r.json();
     return Array.isArray(data) ? data : null;
@@ -31,9 +31,9 @@ async function fetchPublicJsonArray(url: string): Promise<any[] | null> {
 
 /** Game events: accept array or `{ events: [...] }`; null on malformed HTTP response. */
 
-async function fetchPublicGameEvents(gameId: number): Promise<any[] | null> {
+async function fetchPublicGameEvents(gameId: number, signal?: AbortSignal): Promise<any[] | null> {
   try {
-    const r = await fetch(`/api/proxy/public/games/${gameId}/events`, { cache: 'no-store' });
+    const r = await fetch(`/api/proxy/public/games/${gameId}/events`, { cache: 'no-store', signal });
     if (!r.ok) return null;
     const data = await r.json();
     return tryExtractEventArray(data);
@@ -225,20 +225,6 @@ interface PitchingBoxScore {
   strikeoutsSwinging?: number;
 }
 
-interface FieldingBoxScore {
-  playerId: number;
-  teamId: number;
-  position: number | null;
-  putouts: number;
-  assists: number;
-  errors: number;
-  doublePlays: number;
-  triplePlays: number;
-  passedBalls: number;
-  firstName: string;
-  lastName: string;
-}
-
 interface SeasonContext {
   batting: {
     playerId: number; atBats: number; hits: number; walks: number; homeRuns: number;
@@ -257,14 +243,12 @@ interface LiveGameClientProps {
   initialEvents: GameEvent[];
   initialLineups: LineupEntry[];
   initialBatting: BattingBoxScore[];
-  initialPitching: PitchingBoxScore[];
-  initialFielding: FieldingBoxScore[];
   initialSeasonCtx: SeasonContext;
 }
 
 export function LiveGameClient({
   gameId, initialData, initialEvents, initialLineups,
-  initialBatting, initialPitching, initialFielding, initialSeasonCtx,
+  initialBatting, initialSeasonCtx,
 }: LiveGameClientProps) {
   const apiBase = useApiBase();
   const { locale, messages: m } = useI18n();
@@ -272,11 +256,12 @@ export function LiveGameClient({
   const [events, setEvents] = useState<GameEvent[]>(() => normalizeGameEvents(initialEvents) as GameEvent[]);
   const [lineups, setLineups] = useState<LineupEntry[]>(initialLineups);
   const [battingBox, setBattingBox] = useState<BattingBoxScore[]>(initialBatting);
-  const [pitchingBox, setPitchingBox] = useState<PitchingBoxScore[]>(initialPitching);
-  const [fieldingBox, setFieldingBox] = useState<FieldingBoxScore[]>(initialFielding);
-  const [seasonCtx, setSeasonCtx] = useState<SeasonContext>(initialSeasonCtx);
-  const [loading, setLoading] = useState(false);
+  const [pitchingBox, setPitchingBox] = useState<PitchingBoxScore[]>([]);
+  const [pendingPitching, setPendingPitching] = useState(true);
+  const seasonCtx = initialSeasonCtx;
   const [tab, setTab] = useState<Tab>('plays');
+  const currentTab = useRef(tab);
+  currentTab.current = tab;
   const [playMode, setPlayMode] = useState<'compact' | 'expanded'>('compact');
   const [replayOn, setReplayOn] = useState(false);
   const playListRef = useRef<HTMLDivElement>(null);
@@ -285,92 +270,78 @@ export function LiveGameClient({
   const onReplayCursor = useCallback((cursor: ReplayCursor | null) => {
     setReplayCursor(cursor);
   }, []);
-  const { connected, gameState, gameStatus, updateSeq, isFinal, viewerCount } = useGameSocket(gameId, apiBase);
+  const socketGameId = !game || game.status === 'final' || game.status === 'cancelled' ? null : gameId;
+  const { connected, gameState: socketState, gameStatus, updateSeq, isFinal, viewerCount } = useGameSocket(socketGameId, apiBase);
+  const gameState = connected ? socketState : null;
+  const currentStatus = (connected ? gameStatus : null) ?? game?.status;
+  const coreRequest = useRef<AbortController | null>(null);
+  const boxRequests = useRef<Partial<Record<'boxscore' | 'pitching', AbortController>>>({});
 
-  /** Refetch only when SSR could not provide events; live updates still arrive via socket/polling below. */
+  const refreshBox = useCallback(async (section: Tab) => {
+    if (section === 'plays') return;
+    boxRequests.current[section]?.abort();
+    const request = new AbortController();
+    boxRequests.current[section] = request;
+    const endpoint = section === 'pitching' ? 'pitching-boxscore' : 'boxscore';
+    const rows = await fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/${endpoint}`, request.signal);
+    if (request.signal.aborted) return;
+    if (section === 'pitching') {
+      if (rows !== null) setPitchingBox(rows);
+      setPendingPitching(false);
+    } else if (rows !== null) setBattingBox(rows);
+  }, [gameId]);
+
+  const refreshCore = useCallback(async () => {
+    coreRequest.current?.abort();
+    const request = new AbortController();
+    coreRequest.current = request;
+    const path = `/api/proxy/public/games/${gameId}`;
+    const [gData, evts, lineupRows] = await Promise.all([
+      fetch(path, { cache: 'no-store', signal: request.signal })
+        .then(async (r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetchPublicGameEvents(gameId, request.signal),
+      fetchPublicJsonArray(`${path}/lineups`, request.signal),
+    ]);
+    if (request.signal.aborted) return;
+    if (gData?.id) setGame(gData);
+    if (evts !== null) setEvents(normalizeGameEvents(evts) as GameEvent[]);
+    if (lineupRows !== null) setLineups(lineupRows);
+  }, [gameId]);
+
+  useEffect(() => () => {
+    coreRequest.current?.abort();
+    boxRequests.current.boxscore?.abort();
+    boxRequests.current.pitching?.abort();
+  }, []);
+
+  // The plays tab never needs a box score, except official hit totals once a game ends.
+  useEffect(() => { void refreshBox(tab); }, [tab, refreshBox]);
   useEffect(() => {
-    if (initialEvents.length > 0) return;
-    let cancelled = false;
-    fetchPublicGameEvents(gameId).then((evts) => {
-      if (cancelled || evts === null) return;
-      setEvents(normalizeGameEvents(evts) as GameEvent[]);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [gameId, initialEvents.length]);
+    if (game?.status === 'final' && initialData?.status !== 'final') void refreshBox('boxscore');
+  }, [game?.status, initialData?.status, refreshBox]);
 
-  /** While WebSocket is connected we disable polling; refresh once on connect so PBP isn't stuck empty until the next live pitch. */
+  // Fill the gap between server render and socket subscription (also on reconnect).
   useEffect(() => {
     if (!connected) return;
-    Promise.all([
-      fetchPublicGameEvents(gameId),
-      fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/lineups`),
-      fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/boxscore`),
-      fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/pitching-boxscore`),
-      fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/fielding-boxscore`),
-    ]).then(([evts, lineupRows, box, pbox, fbox]) => {
-      if (evts !== null) setEvents(normalizeGameEvents(evts) as GameEvent[]);
-      if (lineupRows !== null) setLineups(lineupRows as LineupEntry[]);
-      if (box !== null) setBattingBox(box);
-      if (pbox !== null) setPitchingBox(pbox);
-      if (fbox !== null) setFieldingBox(fbox as FieldingBoxScore[]);
-    });
-  }, [connected, gameId]);
+    void refreshCore();
+    void refreshBox(currentTab.current);
+  }, [connected, refreshCore, refreshBox]);
 
-  // Re-fetch when the API broadcasts a game update (new event, lineup correction, score adjustment, status/final change).
-  // Debounced so a burst of updates (pitch + play + substitution) costs one refetch per viewer, not one each.
+  // Coalesce bursts of socket updates, and refresh only the box score currently on screen.
   useEffect(() => {
     if (updateSeq === 0) return;
     const timer = setTimeout(() => {
-      Promise.all([
-        fetch(`/api/proxy/public/games/${gameId}`)
-          .then(async (r) => (r.ok ? r.json() : null))
-          .catch(() => null),
-        fetchPublicGameEvents(gameId),
-        fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/lineups`),
-        fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/boxscore`),
-        fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/pitching-boxscore`),
-        fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/fielding-boxscore`),
-      ]).then(([gData, evts, lineupRows, box, pbox, fbox]) => {
-        if (gData && typeof gData === 'object' && gData.id) setGame(gData);
-        if (evts !== null) setEvents(normalizeGameEvents(evts) as GameEvent[]);
-        if (lineupRows !== null) setLineups(lineupRows as LineupEntry[]);
-        if (box !== null) setBattingBox(box);
-        if (pbox !== null) setPitchingBox(pbox);
-        if (fbox !== null) setFieldingBox(fbox as FieldingBoxScore[]);
-      });
+      void refreshCore();
+      void refreshBox(currentTab.current);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [updateSeq, gameId]);
+  }, [updateSeq, refreshCore, refreshBox]);
 
-  // Polling: live games when disconnected, OR still no events while connected (recover stuck empty PBP)
-  const needsLivePolling =
-    (gameStatus ?? game?.status) === 'live' && !isFinal && !(connected && events.length > 0);
-
-  const pollLiveGame = useCallback(async () => {
-    try {
-      const [gData, evts, lineupRows, box, pbox, fbox] = await Promise.all([
-        fetch(`/api/proxy/public/games/${gameId}`)
-          .then(async (r) => (r.ok ? r.json() : null))
-          .catch(() => null),
-        fetchPublicGameEvents(gameId),
-        fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/lineups`),
-        fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/boxscore`),
-        fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/pitching-boxscore`),
-        fetchPublicJsonArray(`/api/proxy/public/games/${gameId}/fielding-boxscore`),
-      ]);
-      if (gData && typeof gData === 'object' && gData.id) setGame(gData);
-      if (evts !== null) setEvents(normalizeGameEvents(evts) as GameEvent[]);
-      if (lineupRows !== null) setLineups(lineupRows as LineupEntry[]);
-      if (box !== null) setBattingBox(box);
-      if (pbox !== null) setPitchingBox(pbox);
-      if (fbox !== null) setFieldingBox(fbox as FieldingBoxScore[]);
-    } catch {}
-  }, [gameId]);
-
+  const needsLivePolling = currentStatus === 'live' && !isFinal && !connected;
   usePollingWhenVisible(() => {
-    void pollLiveGame();
+    void refreshCore();
+    void refreshBox(currentTab.current);
   }, 8000, needsLivePolling);
 
   const displayScore = {
@@ -446,7 +417,7 @@ export function LiveGameClient({
       awayScoring,
       homeScoring,
       bounds: lineBounds,
-      gameStatus: viewAsFinal ? 'final' : (gameStatus ?? game?.status ?? 'scheduled'),
+      gameStatus: viewAsFinal ? 'final' : (currentStatus ?? 'scheduled'),
       isFinalized: viewAsFinal && !!(game as { isFinalized?: boolean })?.isFinalized,
       awayRuns: displayScore.away,
       homeRuns: displayScore.home,
@@ -456,7 +427,7 @@ export function LiveGameClient({
       currentInning: viewAsFinal ? (game?.currentInning ?? null) : displayInning,
       currentHalf: viewAsFinal ? (game?.currentHalf ?? null) : displayHalf,
     });
-  }, [viewAsFinal, evtLineScore, lineBounds, game, gameState, gameStatus, displayScore.away, displayScore.home, displayInning, displayHalf]);
+  }, [viewAsFinal, evtLineScore, lineBounds, game, gameState, currentStatus, displayScore.away, displayScore.home, displayInning, displayHalf]);
 
   const awayLineScore = displayLineScores.awayLineScore;
   const homeLineScore = displayLineScores.homeLineScore;
@@ -498,7 +469,7 @@ export function LiveGameClient({
     [events, lineups],
   );
 
-  const status = isFinal ? 'final' : (gameStatus ?? game?.status ?? 'scheduled');
+  const status = isFinal ? 'final' : (currentStatus ?? 'scheduled');
 
   // Group events by at-bat for play-by-play
   const groupedAtBats = useMemo(() => {
@@ -1635,9 +1606,7 @@ export function LiveGameClient({
                   listRef={playListRef}
                 />
               )}
-              {loading ? (
-                <p className="text-sm text-text-muted">{m.game.loadingPlays}</p>
-              ) : groupedAtBats.length === 0 ? (
+              {groupedAtBats.length === 0 ? (
                 <p className="text-sm text-text-muted">{m.game.noPlays}</p>
               ) : (
                 <div
@@ -1840,7 +1809,7 @@ export function LiveGameClient({
               {renderPitchingTable(game.awayTeamName, awayPitching)}
               {renderPitchingTable(game.homeTeamName, homePitching)}
               {awayPitching.length === 0 && homePitching.length === 0 && (
-                <p className="text-sm text-text-muted">{m.game.noPitching}</p>
+                <p className="text-sm text-text-muted">{pendingPitching ? m.common.loading : m.game.noPitching}</p>
               )}
             </div>
           )}
