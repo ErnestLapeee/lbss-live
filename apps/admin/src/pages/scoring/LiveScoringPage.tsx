@@ -2673,6 +2673,13 @@ function needsRunnerAdvanceErrorFieldingPrompt(
   const activeOffensiveChangeIds = new Set(
     offensiveChangeLineup.map((l) => l.playerId).filter((id): id is number => id != null),
   );
+  const opposingLineupIds = (teamId: number | null | undefined) => new Set(
+    (teamId === game.homeTeamId ? awayLineup : homeLineup)
+      .filter((entry) => youthGame || entry.isActive)
+      .map((entry) => entry.playerId),
+  );
+  const defensiveOpposingIds = opposingLineupIds(defensiveChangeTeamId);
+  const offensiveOpposingIds = opposingLineupIds(offensiveChangeTeamId);
   const byJerseyThenName = (a: Player, b: Player) => {
     const ja = parseInt((a.jerseyNumber ?? '').replace(/\D/g, ''), 10);
     const jb = parseInt((b.jerseyNumber ?? '').replace(/\D/g, ''), 10);
@@ -2682,10 +2689,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`);
   };
   const availableFieldingSubs = defensiveChangeTeamRoster
-    .filter(p => !activeDefensiveChangeIds.has(p.playerId))
+    .filter(p => !activeDefensiveChangeIds.has(p.playerId) && !defensiveOpposingIds.has(p.playerId))
     .sort(byJerseyThenName);
   const availableBattingSubs = offensiveChangeTeamRoster
-    .filter(p => !activeOffensiveChangeIds.has(p.playerId))
+    .filter(p => !activeOffensiveChangeIds.has(p.playerId) && !offensiveOpposingIds.has(p.playerId))
     .sort(byJerseyThenName);
   const setSubEditTeam = (teamId: number) => {
     if (subTeamId === teamId) return;
@@ -4636,10 +4643,15 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                 const sideRows = lineupAdjustTeam === 'home' ? lineupAdjustHome : lineupAdjustAway;
                 const roster = lineupAdjustTeam === 'home' ? homeRoster : awayRoster;
                 const hintsMap = lineupAdjustTeam === 'home' ? lineupHintsHome : lineupHintsAway;
+                const otherDraft = lineupAdjustTeam === 'home' ? lineupAdjustAway : lineupAdjustHome;
                 const takenIds = new Set(
-                  sideRows.filter((r) => r.id !== row.id && r.playerId != null).map((r) => r.playerId as number),
+                  [...sideRows.filter((r) => r.id !== row.id), ...otherDraft].map((r) => r.playerId),
                 );
-                const pickable = roster.filter((p) => !takenIds.has(p.playerId) || p.playerId === row.playerId);
+                const assignedToOpponent = youthGame
+                  ? opposingLineupIds(lineupAdjustTeam === 'home' ? game.homeTeamId : game.awayTeamId)
+                  : null;
+                const pickable = roster.filter((p) => p.playerId === row.playerId ||
+                  (!takenIds.has(p.playerId) && !assignedToOpponent?.has(p.playerId)));
                 return (
                   <div key={row.id} className="flex flex-col gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-2 sm:flex-row sm:flex-wrap sm:items-center">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 font-mono text-sm font-bold tabular-nums text-white/80 sm:self-center" title="Batting order">

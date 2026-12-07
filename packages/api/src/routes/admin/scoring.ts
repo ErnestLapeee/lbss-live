@@ -13,7 +13,7 @@ import {
   playerSeasonBatting,
   playerGameFielding,
 } from '../../db/schema/index.js';
-import { eq, and, or, asc, desc, gt, max, sql, inArray } from 'drizzle-orm';
+import { eq, ne, and, or, asc, desc, gt, max, sql, inArray } from 'drizzle-orm';
 import type { InferSelectModel } from 'drizzle-orm';
 import { getIO } from '../../app.js';
 import { finalizeGame, finalizeGameInTransaction, FinalizeGameError } from '../../services/finalize-game.js';
@@ -1281,7 +1281,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         .where(eq(games.id, gameId))
         .limit(1);
       if (!game) throw new ScoringAbortReply(404, 'Game not found');
-      if (game.isFinalized || game.status === 'live') {
+      if (game.isFinalized || game.status === 'live' || game.status === 'suspended') {
         throw new ScoringAbortReply(400, 'Lineups cannot be rewritten after a game is live or finalized. Use substitutions or event edits so stats can replay correctly.');
       }
       if (teamId !== game.homeTeamId && teamId !== game.awayTeamId) {
@@ -2181,6 +2181,20 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           .limit(1);
         if (!gameForRules) throw new ScoringAbortReply(404, 'Game not found');
         const substitutionRules = await lineupRulesForLeague(gameForRules.leagueId, tx);
+        if (substitutionRules.youth) {
+          // A player can re-enter for their own team, but can't switch sides mid-game.
+          const [opponentEntry] = await tx.select({ id: gameLineups.id })
+            .from(gameLineups)
+            .where(and(
+              eq(gameLineups.gameId, gameId),
+              eq(gameLineups.playerId, inPlayerId),
+              ne(gameLineups.teamId, teamId),
+            ))
+            .limit(1);
+          if (opponentEntry) {
+            throw new ScoringAbortReply(400, 'Incoming player is already in the other team’s lineup for this game');
+          }
+        }
         const normalizedPosition = position == null ? null : Number(position);
         if (
           (normalizedPosition == null && !substitutionRules.youth) ||
@@ -2715,18 +2729,16 @@ function boundedScore(raw: unknown): number {
           }
         }
 
-        const [lockedHome, lockedAway] = await Promise.all([
-          tx.select({ id: gameLineups.id }).from(gameLineups).where(and(
-            eq(gameLineups.gameId, gameId),
-            eq(gameLineups.teamId, lockedGame.homeTeamId),
-            eq(gameLineups.isActive, true),
-          )),
-          tx.select({ id: gameLineups.id }).from(gameLineups).where(and(
-            eq(gameLineups.gameId, gameId),
-            eq(gameLineups.teamId, lockedGame.awayTeamId),
-            eq(gameLineups.isActive, true),
-          )),
-        ]);
+        const lineupEntries = await tx.select({
+          id: gameLineups.id,
+          teamId: gameLineups.teamId,
+          playerId: gameLineups.playerId,
+          isActive: gameLineups.isActive,
+        }).from(gameLineups).where(eq(gameLineups.gameId, gameId));
+        const homeEntries = lineupEntries.filter((row) => row.teamId === lockedGame.homeTeamId);
+        const awayEntries = lineupEntries.filter((row) => row.teamId === lockedGame.awayTeamId);
+        const lockedHome = homeEntries.filter((row) => row.isActive);
+        const lockedAway = awayEntries.filter((row) => row.isActive);
         const lockedHomeIds = new Set(lockedHome.map((row) => row.id));
         const lockedAwayIds = new Set(lockedAway.map((row) => row.id));
         if (lockedHomeIds.size !== bodyHomeIds.size || ![...lockedHomeIds].every((id) => bodyHomeIds.has(id))) {
@@ -2734,6 +2746,20 @@ function boundedScore(raw: unknown): number {
         }
         if (lockedAwayIds.size !== bodyAwayIds.size || ![...lockedAwayIds].every((id) => bodyAwayIds.has(id))) {
           throw new ScoringAbortReply(409, 'Away lineup changed while this form was open. Refresh and try again.');
+        }
+        if (rules.youth) {
+          const homeAssigned = new Set(homeEntries.map((row) => row.playerId));
+          const awayAssigned = new Set(awayEntries.map((row) => row.playerId));
+          // Don't introduce a new cross-team assignment when editing an existing lineup.
+          const addsOpposingPlayer = (
+            ids: number[],
+            own: typeof lockedHome,
+            opponent: Set<number | null>,
+          ) => ids.some((id) => opponent.has(id) && !own.some((row) => row.playerId === id));
+          if (addsOpposingPlayer(homePlayerIds, lockedHome, awayAssigned) ||
+              addsOpposingPlayer(awayPlayerIds, lockedAway, homeAssigned)) {
+            throw new ScoringAbortReply(400, 'A player cannot switch teams during the same game');
+          }
         }
         for (const row of homeRows) {
           await tx
