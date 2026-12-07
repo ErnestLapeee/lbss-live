@@ -176,22 +176,28 @@ if (!TEST_DB_URL) {
       assert.equal(bypassFinal.statusCode, 409);
 
       // Submit starting lineups
-      const lineupRes = await app.inject({
-        method: 'POST',
-        url: `/api/admin/scoring/${fx.game.id}/lineup`,
-        headers: { cookie: fx.cookie },
-        payload: {
-          home: fx.homePlayers.slice(0, 9).map((playerId, i) => ({ playerId, battingOrder: i + 1, position: i + 1 })),
-          away: fx.awayPlayers.slice(0, 9).map((playerId, i) => ({ playerId, battingOrder: i + 1, position: i + 1 })),
-        },
-      });
-      assert.equal(lineupRes.statusCode, 200);
+      for (const [teamId, playerIds] of [
+        [fx.homeTeam.id, fx.homePlayers],
+        [fx.awayTeam.id, fx.awayPlayers],
+      ] as const) {
+        const lineupRes = await app.inject({
+          method: 'POST',
+          url: `/api/admin/scoring/${fx.game.id}/lineup`,
+          headers: { cookie: fx.cookie },
+          payload: {
+            teamId,
+            lineup: playerIds.slice(0, 9).map((playerId, i) => ({ playerId, battingOrder: i + 1, position: i + 1 })),
+          },
+        });
+        assert.equal(lineupRes.statusCode, 200, lineupRes.payload);
+      }
 
       // Start -> pause -> resume transitions
       const startRes = await app.inject({
         method: 'POST',
         url: `/api/admin/scoring/${fx.game.id}/start`,
         headers: { cookie: fx.cookie },
+        payload: { umpire: 'Test umpire', officialScorer: 'Test scorer' },
       });
       assert.equal(startRes.statusCode, 200);
 
@@ -356,8 +362,12 @@ if (!TEST_DB_URL) {
       });
       assert.equal(finAgain.statusCode, 409);
     } finally {
-      await fx.cleanup();
-      await app.close();
+      try {
+        await fx.cleanup();
+      } finally {
+        await app.close();
+        await db.$client.end();
+      }
     }
   });
 }
