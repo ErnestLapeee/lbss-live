@@ -31,6 +31,23 @@ function adultUnlessSeason(seasonFilter: number | null) {
     : sql`AND EXISTS (SELECT 1 FROM seasons s WHERE s.id = l.season_id AND COALESCE(s.league_level, 'adult') <> 'youth')`;
 }
 
+// Birth dates are collected for league administration, not public profiles.
+const publicPlayerFields = {
+  id: players.id,
+  firstName: players.firstName,
+  lastName: players.lastName,
+  slug: players.slug,
+  nationality: players.nationality,
+  throws: players.throws,
+  bats: players.bats,
+  heightCm: players.heightCm,
+  weightKg: players.weightKg,
+  photoUrl: players.photoUrl,
+  bio: players.bio,
+  isActive: players.isActive,
+  createdAt: players.createdAt,
+};
+
 /** Same abbreviations as team roster / modal (1–10). */
 const FIELDING_POS_LABELS: Record<number, string> = {
   1: 'P', 2: 'C', 3: '1B', 4: '2B', 5: '3B', 6: 'SS', 7: 'LF', 8: 'CF', 9: 'RF', 10: 'DH',
@@ -176,7 +193,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const offset = (page - 1) * limit;
 
       const result = await db
-        .select()
+        .select(publicPlayerFields)
         .from(players)
         .where(eq(players.isActive, true))
         .orderBy(players.lastName, players.firstName)
@@ -202,7 +219,7 @@ export async function playersRoutes(app: FastifyInstance) {
   app.get<{ Params: { slug: string } }>('/:slug', async (request, reply) => {
     try {
       const [player] = await db
-        .select()
+        .select(publicPlayerFields)
         .from(players)
         .where(eq(players.slug, request.params.slug))
         .limit(1);

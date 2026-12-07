@@ -1,7 +1,9 @@
-import { gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { NextRequest, NextResponse } from 'next/server';
 
 const API_BASE = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002';
+const gzipAsync = promisify(gzip);
 
 function proxyPathKey(path: string[]): string {
   return path.join('/');
@@ -14,7 +16,7 @@ function upstreamFetchOptions(path: string[], searchParams: URLSearchParams): Re
   if (searchParams.get('status') === 'live') {
     return { cache: 'no-store' };
   }
-  if (/\/games\/\d+\/(events|situation|lineups|boxscore|pitching-boxscore|fielding-boxscore)/.test(p)) {
+  if (p.startsWith('public/games/')) {
     return { cache: 'no-store' };
   }
   if (p.startsWith('public/stats/') || p.startsWith('public/standings')) {
@@ -35,7 +37,7 @@ function upstreamFetchOptions(path: string[], searchParams: URLSearchParams): Re
 function responseCacheControl(path: string[], searchParams: URLSearchParams): string {
   const p = proxyPathKey(path);
   if (searchParams.get('status') === 'live') return 'no-store';
-  if (/\/games\/\d+\/(events|situation|lineups|boxscore|pitching-boxscore|fielding-boxscore)/.test(p)) {
+  if (p.startsWith('public/games/')) {
     return 'no-store';
   }
   if (p.startsWith('public/stats/') || p.startsWith('public/standings')) {
@@ -99,14 +101,20 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
     const headers: Record<string, string> = {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': responseCacheControl(path, url.searchParams),
+      'Cache-Control': res.ok ? responseCacheControl(path, url.searchParams) : 'no-store',
       'X-Robots-Tag': 'noindex, nofollow',
       Vary: 'Accept-Encoding',
     };
-    // Next.js does not compress route handler responses on Railway; stats JSON is ~10x smaller gzipped.
-    if (/\bgzip\b/.test(request.headers.get('accept-encoding') ?? '')) {
+    // Skip tiny responses (including OBS snapshots) and compress larger payloads off the event loop.
+    const encodings = request.headers.get('accept-encoding')?.split(',') ?? [];
+    const acceptsGzip = encodings.some((entry) => {
+      const [name, ...parameters] = entry.toLowerCase().split(';').map((part) => part.trim());
+      const quality = parameters.find((part) => part.startsWith('q='))?.slice(2);
+      return name === 'gzip' && (quality == null || Number(quality) > 0);
+    });
+    if (acceptsGzip && Buffer.byteLength(text) >= 2048) {
       headers['Content-Encoding'] = 'gzip';
-      return new NextResponse(gzipSync(text), { status: res.status, headers });
+      return new NextResponse(new Uint8Array(await gzipAsync(text)), { status: res.status, headers });
     }
     return new NextResponse(text, { status: res.status, headers });
   } catch {

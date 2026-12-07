@@ -18,14 +18,16 @@ import { eq, and, gte, lte, sql, desc, sum, inArray, or, gt, isNull } from 'driz
 import { rowsFromExecute } from '../../lib/pg-result.js';
 import { sqlIntArray } from '../../lib/sql-int-array.js';
 import { gamesTableHasOfficialColumns } from '../../lib/games-official-columns.js';
-import { buildPublicLineScores, reduceGameState, type GameEvent } from '@lbss/shared';
+import { buildPublicLineScores, initialGameState, reduceGameState, type GameEvent } from '@lbss/shared';
 import {
   broadcastMatchup,
   broadcastPlayerName,
   liveGameBattingCounts,
   resolveBatterAverage,
   scoreboardSituation,
+  type ScoreboardSituation,
 } from '../../lib/scoreboard-situation.js';
+import { createScoreboardSnapshotCache } from '../../lib/scoreboard-snapshot-cache.js';
 
 function toScoreboardEvent(row: {
   id: number;
@@ -92,6 +94,7 @@ async function leagueCoachPitch(leagueId: number | null | undefined): Promise<bo
 }
 
 export async function gamesRoutes(app: FastifyInstance) {
+  const cachedSituation = createScoreboardSnapshotCache<ScoreboardSituation>();
   // GET / - list games with optional filters: seasonId, leagueId, status, from/to dates
   app.get<{
     Querystring: {
@@ -638,15 +641,22 @@ export async function gamesRoutes(app: FastifyInstance) {
 
   // GET /:id/situation — live scorebug: score, count, bases, logos, and the current pitcher and batter.
   app.get<{ Params: { id: string } }>('/:id/situation', async (request, reply) => {
-    try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
+    const rawId = request.params.id;
+    const id = Number(rawId);
+    if (!/^[1-9]\d*$/.test(rawId) || !Number.isInteger(id) || id > 2147483647) {
+      return reply.status(400).send({ message: 'Invalid game id' });
+    }
 
+    const loadSituation = async (): Promise<ScoreboardSituation | null> => {
       const [game] = await db
         .select({
           id: games.id,
           status: games.status,
           isFinalized: games.isFinalized,
+          homeScore: games.homeScore,
+          awayScore: games.awayScore,
+          currentInning: games.currentInning,
+          currentHalf: games.currentHalf,
           homeTeamId: games.homeTeamId,
           awayTeamId: games.awayTeamId,
           seasonId: leagues.seasonId,
@@ -658,13 +668,34 @@ export async function gamesRoutes(app: FastifyInstance) {
         .leftJoin(seasons, eq(leagues.seasonId, seasons.id))
         .where(eq(games.id, id))
         .limit(1);
-      if (!game) return reply.status(404).send({ message: 'Game not found' });
+      if (!game) return null;
+
+      const teamQuery = db
+        .select({ id: teams.id, name: teams.name, shortName: teams.shortName, logoUrl: teams.logoUrl })
+        .from(teams)
+        .where(inArray(teams.id, [game.homeTeamId, game.awayTeamId]));
+      if (game.status === 'final' && game.isFinalized) {
+        const teamRows = await teamQuery;
+        const away = teamRows.find((team) => team.id === game.awayTeamId);
+        const home = teamRows.find((team) => team.id === game.homeTeamId);
+        // The finalized score is authoritative; a final overlay doesn't need
+        // to replay pitches, resolve lineups, or calculate batting averages.
+        return scoreboardSituation({
+          id, status: game.status,
+          state: {
+            ...initialGameState(),
+            homeScore: game.homeScore ?? 0,
+            awayScore: game.awayScore ?? 0,
+            inning: game.currentInning ?? 1,
+            half: game.currentHalf === 'bot' || game.currentHalf === 'bottom' ? 'bot' : 'top',
+          },
+          awayName: away?.name, awayShort: away?.shortName, awayLogoUrl: away?.logoUrl,
+          homeName: home?.name, homeShort: home?.shortName, homeLogoUrl: home?.logoUrl,
+        });
+      }
 
       const [teamRows, evts, lineupRows] = await Promise.all([
-        db
-          .select({ id: teams.id, name: teams.name, shortName: teams.shortName, logoUrl: teams.logoUrl })
-          .from(teams)
-          .where(inArray(teams.id, [game.homeTeamId, game.awayTeamId])),
+        teamQuery,
         db
           .select({
             id: gameEvents.id,
@@ -771,7 +802,7 @@ export async function gamesRoutes(app: FastifyInstance) {
       const liveCounts = game.isFinalized
         ? null
         : liveGameBattingCounts(evts, lineupRows, game.homeTeamId, game.awayTeamId, matchup.batterId);
-      return reply.send(scoreboardSituation({
+      return scoreboardSituation({
         id: game.id,
         status: game.status,
         state,
@@ -786,7 +817,11 @@ export async function gamesRoutes(app: FastifyInstance) {
         batterName: batter ? broadcastPlayerName(batter.firstName, batter.lastName) : null,
         batterOrder: matchup.batterOrder,
         batterAvg: resolveBatterAverage(avgRows, gameAvgRows, battingTeamId, liveCounts),
-      }));
+      });
+    };
+    try {
+      const situation = await cachedSituation(id, loadSituation);
+      return situation ? reply.send(situation) : reply.status(404).send({ message: 'Game not found' });
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch game situation' });

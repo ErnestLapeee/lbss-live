@@ -16,6 +16,7 @@ import {
 import { buildRecordByTeamIdFromStandings } from '@/lib/standings-records';
 import { seasonOptionLabel } from '@/lib/season-label';
 import { usePollingWhenVisible } from '@/hooks/use-polling-when-visible';
+import { mergeLiveSchedule } from '@/lib/live-schedule';
 import { fill, halfCompact } from '@/lib/i18n/format';
 import { useI18n } from '@/lib/i18n/locale-context';
 
@@ -78,6 +79,17 @@ interface ScheduleClientProps {
   showAgeGroup?: boolean;
 }
 
+async function fetchSchedule(url: string, signal?: AbortSignal): Promise<Game[] | null> {
+  try {
+    const res = await fetch(url, { cache: 'no-store', signal });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ScheduleClient({
   initialGames,
   seasons,
@@ -91,10 +103,18 @@ export function ScheduleClient({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { messages: m } = useI18n();
-  const [games, setGames] = useState<Game[]>(initialGames);
   const [selectedSeasonId, setSelectedSeasonId] = useState<number | null>(defaultSeasonId);
   const [recordByTeamId, setRecordByTeamId] = useState<Record<string, string>>(initialRecordByTeamId);
-  const isFirstRun = useRef(true);
+  const gamesUrl = leagueId != null
+    ? `/api/proxy/public/games?leagueId=${leagueId}`
+    : selectedSeasonId
+      ? `/api/proxy/public/games?seasonId=${selectedSeasonId}`
+      : '/api/proxy/public/games';
+  const [schedule, setSchedule] = useState(() => ({ url: gamesUrl, games: initialGames }));
+  const games = schedule.games;
+  const scheduleRef = useRef(schedule);
+  scheduleRef.current = schedule;
+  const activeRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const raw = searchParams?.get('season');
@@ -110,28 +130,36 @@ export function ScheduleClient({
     }
   }, [searchParams, seasons]);
 
-  const fetchData = useCallback(async () => {
-    try {
-      const url = leagueId != null
-        ? `/api/proxy/public/games?leagueId=${leagueId}`
-        : selectedSeasonId
-          ? `/api/proxy/public/games?seasonId=${selectedSeasonId}`
-          : '/api/proxy/public/games';
-      const res = await fetch(url, { cache: 'no-store' });
-      const data = await res.json();
-      if (res.ok && Array.isArray(data)) setGames(data);
-    } catch {
-      // keep existing games on transient errors
-    }
-  }, [selectedSeasonId, leagueId]);
-
   useEffect(() => {
-    if (isFirstRun.current) {
-      isFirstRun.current = false;
-      return;
+    if (scheduleRef.current.url !== gamesUrl) {
+      const request = new AbortController();
+      activeRequest.current = request;
+      void fetchSchedule(gamesUrl, request.signal).then((data) => {
+        if (data && !request.signal.aborted) setSchedule({ url: gamesUrl, games: data });
+      }).finally(() => {
+        if (activeRequest.current === request) activeRequest.current = null;
+      });
     }
-    fetchData();
-  }, [selectedSeasonId, fetchData]);
+    return () => {
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    };
+  }, [gamesUrl]);
+
+  const refreshLive = useCallback(async () => {
+    const current = scheduleRef.current;
+    if (activeRequest.current || current.url !== gamesUrl) return;
+    const request = new AbortController();
+    activeRequest.current = request;
+    try {
+      const updates = await fetchSchedule(`${gamesUrl}${gamesUrl.includes('?') ? '&' : '?'}status=live`, request.signal);
+      if (!updates || request.signal.aborted) return;
+      const rows = mergeLiveSchedule(current.games, updates) ?? await fetchSchedule(gamesUrl, request.signal);
+      if (rows && !request.signal.aborted) setSchedule({ url: gamesUrl, games: rows });
+    } finally {
+      if (activeRequest.current === request) activeRequest.current = null;
+    }
+  }, [gamesUrl]);
 
   useEffect(() => {
     if (leagueId == null && selectedSeasonId == null) {
@@ -164,8 +192,8 @@ export function ScheduleClient({
     };
   }, [selectedSeasonId, leagueId]);
 
-  const hasLiveGames = games.some((g) => g.status === 'live');
-  usePollingWhenVisible(fetchData, 12000, hasLiveGames);
+  const hasLiveGames = schedule.url === gamesUrl && games.some((g) => g.status === 'live');
+  usePollingWhenVisible(refreshLive, 12000, hasLiveGames);
 
   const liveGames = games.filter(g => g.status === 'live');
   const finishedGames = games.filter(g => g.status === 'final').reverse();

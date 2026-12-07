@@ -38,16 +38,26 @@ Admin sessions are random IDs stored in Postgres, so no session secret is needed
 
 ## Admin service
 
-The admin app (`apps/admin/start.mjs`) serves the dashboard and forwards `/api` to the API so login cookies stay first-party. Set **`API_URL`** on the admin service to the API's URL (e.g. `https://your-api-service.up.railway.app`).
+The admin app (`apps/admin/start.mjs`) serves the dashboard and forwards `/api` to the API so login cookies stay first-party. When both services are in the same Railway environment, set **`API_URL`** on the admin service to the API's **private** URL (for example `http://lbss-live.railway.internal:3002`). Browsers still use the admin's own `/api` URL; the private host is never sent to them. Use the public API URL only when the services cannot reach each other privately.
 
 The live scoring page shows an OBS overlay link for the current game. It uses **`WEB_URL`** or **`VITE_WEB_URL`** on the admin service when that value is a public http(s) origin. A missing value, or a localhost value such as the local CORS default, is not used when the admin page itself is opened on the public admin host. The link then uses `https://lbssweb-production.up.railway.app`. The link uses `http://localhost:3000` only when the admin page is opened on localhost.
+
+## OBS browser sources
+
+All game links load one static scoreboard page. No overlay is generated or kept running per game on Railway. An open source checks a live game about every 1.5 seconds by default, checks pregame or suspended games every 30 seconds, and stops after showing the final score. Existing links still work for archived games. Use **Refresh cache of current page** in the OBS Browser Source properties if a game is corrected or reopened after going final.
 
 ## Bot / scraper protection
 
 - **`/robots.txt`** tells well-behaved crawlers not to fetch `/api/` or duplicate `?from=` player URLs, and disallows AI/SEO crawlers entirely.
 - **`apps/web/src/middleware.ts`** returns an empty 403 to known AI crawlers, SEO bots, and scripted HTTP clients.
 - **Gzip + cache headers** on `/api/proxy` responses keep stats JSON small and avoid rebuilding it on repeat hits.
-- Set a **usage limit** in Railway (workspace → Usage) so a traffic spike can never produce a large bill.
+- Set a Railway **usage alert** and consider a hard limit (workspace → Usage). A hard limit can take the site offline, including during games.
+- User-Agent blocking is not rate limiting and does not cover the public API hostname. If traffic spikes are a recurring cost, apply rate limits to public HTTP and WebSocket handshakes at the edge, with separate rules for live endpoints and authenticated admin traffic. First check real game-day request rates so a whole venue on one connection is not blocked.
+
+## What to check in Railway
+
+- Compare public egress, CPU, and request volume by service across comparable game days after deployment. Confirm both the web and admin servers use private networking for their API requests.
+- Enable and test PostgreSQL backups or point-in-time recovery if available on the database plan. The admin JSON export is a manual, full-database download and is not a substitute for scheduled backups.
 
 ## Summary
 
@@ -58,6 +68,6 @@ The live scoring page shows an OBS overlay link for the current game. It uses **
 | API | `DATABASE_URL` | PostgreSQL connection. |
 | API | `WEB_URL` | CORS: allow requests from the web app. |
 | API | `ADMIN_URL` | CORS: allow requests from the admin app. |
-| **Admin** | `API_URL` | **Required.** API the admin server forwards `/api` to. |
+| **Admin** | `API_URL` | **Required.** Prefer the private API URL in the same Railway environment. |
 
 Without `NEXT_PUBLIC_API_URL` on the web service, you will see “No teams registered yet”, empty season dropdowns, and no statistics even if the API and database are working.

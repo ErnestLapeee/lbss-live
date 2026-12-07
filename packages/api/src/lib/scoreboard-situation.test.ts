@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initialGameState } from '@lbss/shared';
+import { createScoreboardSnapshotCache } from './scoreboard-snapshot-cache.js';
 import {
   battingAverageFromSeason,
   broadcastMatchup,
@@ -17,6 +18,28 @@ test('a team label prefers the short name', () => {
   assert.equal(teamLabel('RIG', 'Rigas Lauvas'), 'RIG');
   assert.equal(teamLabel('  ', 'Liepaja'), 'Liepaja');
   assert.equal(teamLabel(null, null), 'Team');
+});
+
+test('scoreboard snapshots share in-flight work and refresh after the short TTL', async () => {
+  let time = 0;
+  let loads = 0;
+  const cached = createScoreboardSnapshotCache<number>(1000, 2, () => time);
+  const load = async () => ++loads;
+  assert.deepEqual(await Promise.all([cached(1, load), cached(1, load), cached(1, load)]), [1, 1, 1]);
+  time = 999;
+  assert.equal(await cached(1, load), 1);
+  time = 1000;
+  assert.equal(await cached(1, load), 2);
+  assert.equal(await cached(2, load), 3);
+  assert.equal(await cached(3, load), 4);
+  assert.equal(await cached(1, load), 5, 'the cache is bounded across game IDs');
+});
+
+test('missing games and failed scoreboard reads are not retained', async () => {
+  const cached = createScoreboardSnapshotCache<number>();
+  assert.equal(await cached(1, async () => null), null);
+  await assert.rejects(cached(1, async () => { throw new Error('unavailable'); }), /unavailable/);
+  assert.equal(await cached(1, async () => 3), 3);
 });
 
 test('the scoreboard reports occupied bases without runner ids', () => {
