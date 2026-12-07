@@ -958,7 +958,9 @@ export async function playersRoutes(app: FastifyInstance) {
         FROM game_events ge
         JOIN games g ON ge.game_id = g.id
         JOIN leagues l ON g.league_id = l.id
-        LEFT JOIN players p ON ge.pitcher_id = p.id
+        -- Coach pitch can leave a recorded defensive pitcher ID. Keep the
+        -- plate appearance for batting-count splits without attributing it to a pitcher.
+        LEFT JOIN players p ON ge.pitcher_id = p.id AND NOT l.coach_pitch
         WHERE ge.batter_id = ${player.id}
           AND ge.is_deleted = false
           AND g.is_finalized = true
@@ -983,6 +985,7 @@ export async function playersRoutes(app: FastifyInstance) {
         JOIN leagues l ON g.league_id = l.id
         LEFT JOIN players b ON ge.batter_id = b.id
         WHERE ge.pitcher_id = ${player.id}
+          AND NOT l.coach_pitch
           AND ge.is_deleted = false
           AND g.is_finalized = true
           ${adultUnlessSeason(seasonFilter)}
@@ -996,6 +999,7 @@ export async function playersRoutes(app: FastifyInstance) {
         JOIN leagues l ON g.league_id = l.id
         LEFT JOIN players b ON ge.batter_id = b.id
         WHERE ge.pitcher_id = ${player.id}
+          AND NOT l.coach_pitch
           AND ge.is_deleted = false
           AND g.is_finalized = true
           ${adultUnlessSeason(seasonFilter)}
@@ -1095,6 +1099,7 @@ export async function playersRoutes(app: FastifyInstance) {
           JOIN leagues l ON g.league_id = l.id
           LEFT JOIN players p ON ge.pitcher_id = p.id
           WHERE ge.batter_id = ${player.id}
+            AND NOT l.coach_pitch
             AND ge.is_deleted = false
             AND g.is_finalized = true
             ${adultUnlessSeason(seasonFilter)}

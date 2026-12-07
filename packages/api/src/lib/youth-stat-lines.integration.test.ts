@@ -14,9 +14,11 @@ test('youth stats total each player once across teams without mixing age groups'
     playerGameBatting, playerGamePitching, playerGameFielding,
   } = await import('../db/schema/index.js');
   const { statsRoutes } = await import('../routes/public/stats.js');
+  const { playersRoutes } = await import('../routes/public/players.js');
   const { adminScoringRoutes } = await import('../routes/admin/scoring.js');
   const app = Fastify();
   await app.register(statsRoutes, { prefix: '/api/public/stats' });
+  await app.register(playersRoutes, { prefix: '/api/public/players' });
   await app.register(adminScoringRoutes, { prefix: '/api/admin/scoring' });
 
   const key = randomUUID();
@@ -24,17 +26,20 @@ test('youth stats total each player once across teams without mixing age groups'
     { year: 2090, name: `Youth ${key}`, leagueLevel: 'youth' },
     { year: 2090, name: `Adult ${key}`, leagueLevel: 'adult' },
   ]).returning();
-  const [younger, older, adultLeague] = await db.insert(leagues).values([
+  const [younger, older, adultLeague, coachLeague] = await db.insert(leagues).values([
     { seasonId: youth.id, name: 'U11', slug: `u11-${key}` },
     { seasonId: youth.id, name: 'U13', slug: `u13-${key}` },
     { seasonId: adult.id, name: 'Adult', slug: `adult-${key}` },
+    { seasonId: youth.id, name: 'U9', slug: `u9-${key}`, coachPitch: true },
   ]).returning();
   const [teamA, teamB, teamC] = await db.insert(teams).values(
     ['a', 'b', 'c'].map((team) => ({ name: `Team ${team}`, slug: `${team}-${key}` })),
   ).returning();
   // Names are not identities. Two different players can have identical names.
   const [player, namesake, bench] = await db.insert(players).values(
-    ['player', 'namesake', 'bench'].map((slug) => ({ firstName: 'Test', lastName: 'Player', slug: `${slug}-${key}` })),
+    ['player', 'namesake', 'bench'].map((slug) => ({
+      firstName: 'Test', lastName: 'Player', slug: `${slug}-${key}`, bats: 'R', throws: 'R',
+    })),
   ).returning();
   const gameIds: number[] = [];
 
@@ -51,7 +56,7 @@ test('youth stats total each player once across teams without mixing age groups'
       await db.delete(playerSeasons).where(eq(playerSeasons.seasonId, youth.id));
       await db.delete(players).where(inArray(players.id, [player.id, namesake.id, bench.id]));
       await db.delete(teams).where(inArray(teams.id, [teamA.id, teamB.id, teamC.id]));
-      await db.delete(leagues).where(inArray(leagues.id, [younger.id, older.id, adultLeague.id]));
+      await db.delete(leagues).where(inArray(leagues.id, [younger.id, older.id, adultLeague.id, coachLeague.id]));
       await db.delete(seasons).where(inArray(seasons.id, [youth.id, adult.id]));
     } finally {
       await app.close();
@@ -148,6 +153,44 @@ test('youth stats total each player once across teams without mixing age groups'
   ]);
   const adultBatting = await get(`batting?seasonId=${adult.id}&leagueId=${adultLeague.id}`);
   assert.deepEqual(adultBatting.map((row: { teamId: number }) => row.teamId).sort(), [teamA.id, teamB.id].sort());
+
+  await t.test('coach-pitch events count for batting but not for pitcher matchups or pitching splits', async () => {
+    const coachGame = await addGame(coachLeague.id, teamA.id);
+    // Historical coach-pitch events may still identify a player as the pitcher.
+    const recordedHit = { inning: 1, half: 'top', pitcherId: namesake.id, eventType: 'single' };
+    await db.insert(gameEvents).values([
+      { ...recordedHit, gameId: coachGame.gameId, eventNumber: 1, batterId: player.id },
+      { ...recordedHit, gameId: coachGame.gameId, eventNumber: 2, batterId: bench.id },
+      { ...recordedHit, gameId: otherGroup.gameId, eventNumber: 1, batterId: player.id },
+      { ...recordedHit, gameId: adultA.gameId, eventNumber: 1, batterId: player.id },
+    ]);
+
+    async function profile(slug: string, route: string, seasonId?: number) {
+      const query = seasonId === undefined ? '' : `?seasonId=${seasonId}`;
+      const response = await app.inject(`/api/public/players/${slug}/${route}${query}`);
+      assert.equal(response.statusCode, 200, response.payload);
+      return response.json();
+    }
+
+    const coachOnly = await profile(bench.slug, 'batting-by-pitcher', youth.id);
+    assert.deepEqual(coachOnly.rows, []);
+    for (const seasonId of [youth.id, undefined]) {
+      const { rows } = await profile(player.slug, 'batting-by-pitcher', seasonId);
+      assert.equal(rows.length, 1);
+      const [matchup] = rows;
+      assert.deepEqual([matchup.pitcherId, matchup.plateAppearances, matchup.hits], [namesake.id, 1, 1]);
+    }
+
+    const coachSplits = await profile(bench.slug, 'splits', youth.id);
+    assert.equal(coachSplits.batting.vsRhp.plateAppearances, 0);
+    assert.equal(coachSplits.battingCounts.counts.find((line: { count: string }) => line.count === '0-0').hits, 1);
+    const mixedSplits = await profile(player.slug, 'splits', youth.id);
+    assert.equal(mixedSplits.batting.vsRhp.plateAppearances, 1);
+    assert.equal(mixedSplits.battingCounts.counts.find((line: { count: string }) => line.count === '0-0').hits, 2);
+    const pitcherSplits = await profile(namesake.slug, 'splits', youth.id);
+    assert.equal(pitcherSplits.pitching.vsRhb.plateAppearances, 1);
+    assert.equal(pitcherSplits.pitchingCounts.counts.find((line: { count: string }) => line.count === '0-0').hits, 1);
+  });
 
   await t.test('dual roster membership is allowed, but a player cannot switch sides within a game', async () => {
     await db.insert(playerSeasons).values([

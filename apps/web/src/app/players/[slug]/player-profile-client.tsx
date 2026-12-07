@@ -505,16 +505,24 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
   const [fieldingByPos, setFieldingByPos] = useState<any[] | null>(null);
   const [gameLog, setGameLog] = useState<{ batting: any[]; pitching: any[] } | null>(null);
   const [sprayData, setSprayData] = useState<any[] | null>(null);
-  const [platoonSplits, setPlatoonSplits] = useState<{
-    batting: Record<string, any>;
-    pitching: Record<string, any>;
-    battingCounts?: { firstPitch?: any; counts?: any[]; reachedCounts?: any[] };
-    pitchingCounts?: { firstPitch?: any; counts?: any[]; reachedCounts?: any[] };
+  const [splitsResponse, setSplitsResponse] = useState<{
+    url: string;
+    data: {
+      batting: Record<string, any>;
+      pitching: Record<string, any>;
+      battingCounts?: { firstPitch?: any; counts?: any[]; reachedCounts?: any[] };
+      pitchingCounts?: { firstPitch?: any; counts?: any[]; reachedCounts?: any[] };
+    };
   } | null>(null);
-  const [battingByPitcher, setBattingByPitcher] = useState<any[] | null>(null);
+  const [matchupsResponse, setMatchupsResponse] = useState<{ url: string; rows: any[] } | null>(null);
 
   // Season filter: splits, game log, spray chart (career tables stay all-time)
   const filterParam = selectedSeasonId != null ? `seasonId=${selectedSeasonId}` : '';
+  const seasonQuery = filterParam ? `?${filterParam}` : '';
+  const splitsUrl = `/api/public/players/${slug}/splits${seasonQuery}`;
+  const matchupsUrl = `/api/public/players/${slug}/batting-by-pitcher${seasonQuery}`;
+  const platoonSplits = splitsResponse?.url === splitsUrl ? splitsResponse.data : null;
+  const battingByPitcher = matchupsResponse?.url === matchupsUrl ? matchupsResponse.rows : [];
 
   // Batting: use server-provided all-time only (no refetch on season change)
   // Pitching / fielding: fetch all-time once when tab is first viewed
@@ -553,26 +561,22 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
   // Event-derived splits from game_events (platoon, count, first-pitch)
   useEffect(() => {
     if (tab !== 'batting' && tab !== 'pitching') return;
-    const url = filterParam ? `/api/public/players/${slug}/splits?${filterParam}` : `/api/public/players/${slug}/splits`;
-    fetchJson(url).then(d =>
-      setPlatoonSplits(d && typeof d === 'object' && d.batting && d.pitching ? d : null)
-    );
-  }, [tab, slug, filterParam]);
+    let ignore = false;
+    fetchJson(splitsUrl).catch(() => null).then((data) => {
+      if (!ignore) setSplitsResponse(data?.batting && data?.pitching ? { url: splitsUrl, data } : null);
+    });
+    return () => { ignore = true; };
+  }, [tab, splitsUrl]);
 
   // Batting vs each opposing pitcher (same season filter as splits / game log)
   useEffect(() => {
     if (tab !== 'batting') return;
-    const url = filterParam
-      ? `/api/public/players/${slug}/batting-by-pitcher?${filterParam}`
-      : `/api/public/players/${slug}/batting-by-pitcher`;
-    fetchJson(url).then((d) => {
-      if (d && typeof d === 'object' && Array.isArray(d.rows)) {
-        setBattingByPitcher(d.rows);
-      } else {
-        setBattingByPitcher([]);
-      }
+    let ignore = false;
+    fetchJson(matchupsUrl).catch(() => null).then((data) => {
+      if (!ignore) setMatchupsResponse({ url: matchupsUrl, rows: Array.isArray(data?.rows) ? data.rows : [] });
     });
-  }, [tab, slug, filterParam]);
+    return () => { ignore = true; };
+  }, [tab, matchupsUrl]);
 
   const honorLines = groupedHonors(accolades);
   const tabs: { key: Tab; label: string }[] = [
@@ -713,7 +717,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
           )}
 
           {/* Batting vs opposing pitcher (event-derived, finalized games) */}
-          {battingByPitcher != null && battingByPitcher.length > 0 && (
+          {battingByPitcher.length > 0 && (
             <div>
               <h3 className="font-heading text-sm font-bold mb-3 flex items-center gap-2">
                 <div className="w-1 h-4 rounded-full bg-gold" />
@@ -780,7 +784,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
           )}
 
           {/* Platoon splits (batting): vs RHP / LHP from opposing pitcher&apos;s throwing hand */}
-          {platoonSplits && (
+          {platoonSplits && Object.values(platoonSplits.batting).some((line) => line.plateAppearances > 0) && (
             <div>
               <h3 className="font-heading text-sm font-bold mb-3 flex items-center gap-2">
                 <div className="w-1 h-4 rounded-full bg-accent" />
@@ -1013,7 +1017,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
             </div>
           )}
           {/* Opponent slash by batter hand (same PA rules as batting line, from the batter&apos;s perspective) */}
-          {platoonSplits && (
+          {platoonSplits && Object.values(platoonSplits.pitching).some((line) => line.plateAppearances > 0) && (
             <div className="mt-8">
               <h3 className="font-heading text-sm font-bold mb-3 flex items-center gap-2">
                 <div className="w-1 h-4 rounded-full bg-accent" />
