@@ -240,9 +240,9 @@ type Tab = 'plays' | 'boxscore' | 'pitching';
 interface LiveGameClientProps {
   gameId: number;
   initialData: any;
-  initialEvents: GameEvent[];
-  initialLineups: LineupEntry[];
-  initialBatting: BattingBoxScore[];
+  initialEvents: unknown[] | null;
+  initialLineups: LineupEntry[] | null;
+  initialBatting: BattingBoxScore[] | null;
   initialSeasonCtx: SeasonContext;
 }
 
@@ -254,8 +254,8 @@ export function LiveGameClient({
   const { locale, messages: m } = useI18n();
   const [game, setGame] = useState<GameData | null>(initialData);
   const [events, setEvents] = useState<GameEvent[]>(() => normalizeGameEvents(initialEvents) as GameEvent[]);
-  const [lineups, setLineups] = useState<LineupEntry[]>(initialLineups);
-  const [battingBox, setBattingBox] = useState<BattingBoxScore[]>(initialBatting);
+  const [lineups, setLineups] = useState<LineupEntry[]>(initialLineups ?? []);
+  const [battingBox, setBattingBox] = useState<BattingBoxScore[]>(initialBatting ?? []);
   const [pitchingBox, setPitchingBox] = useState<PitchingBoxScore[]>([]);
   const [pendingPitching, setPendingPitching] = useState(true);
   const seasonCtx = initialSeasonCtx;
@@ -318,8 +318,15 @@ export function LiveGameClient({
   // The plays tab never needs a box score, except official hit totals once a game ends.
   useEffect(() => { void refreshBox(tab); }, [tab, refreshBox]);
   useEffect(() => {
-    if (game?.status === 'final' && initialData?.status !== 'final') void refreshBox('boxscore');
-  }, [game?.status, initialData?.status, refreshBox]);
+    if (game?.status === 'final' && (initialData?.status !== 'final' || initialBatting === null)) {
+      void refreshBox('boxscore');
+    }
+  }, [game?.status, initialData?.status, initialBatting, refreshBox]);
+
+  // Recover once from a partial server response, without refetching a valid empty game.
+  useEffect(() => {
+    if (!initialData || initialEvents === null || initialLineups === null) void refreshCore();
+  }, [initialData, initialEvents, initialLineups, refreshCore]);
 
   // Fill the gap between server render and socket subscription (also on reconnect).
   useEffect(() => {

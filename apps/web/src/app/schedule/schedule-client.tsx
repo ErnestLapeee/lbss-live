@@ -81,7 +81,7 @@ interface ScheduleClientProps {
 
 async function fetchSchedule(url: string, signal?: AbortSignal): Promise<Game[] | null> {
   try {
-    const res = await fetch(url, { signal });
+    const res = await fetch(url, { cache: 'no-store', signal });
     if (!res.ok) return null;
     const data = await res.json();
     return Array.isArray(data) ? data : null;
