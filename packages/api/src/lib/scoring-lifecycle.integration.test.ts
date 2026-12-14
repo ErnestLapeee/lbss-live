@@ -605,6 +605,38 @@ if (!TEST_DB_URL) {
     }
   });
 
+  test('backup export is admin-only and incomplete restores preserve the game', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const download = () => app.inject({ method: 'GET', url: '/api/admin/backup/export', headers });
+    try {
+      const result = await download();
+      assert.equal(result.statusCode, 200);
+      assert.equal(result.headers['cache-control'], 'private, no-store');
+      const backup = result.json();
+      assert.ok(backup.data.users.length > 0);
+      assert.ok(backup.data.users.every((u: object) => !Object.hasOwn(u, 'passwordHash')));
+      assert.ok(Array.isArray(backup.data.statRecomputeAudits));
+      assert.ok(Array.isArray(backup.data.statRecomputeBackups));
+      delete backup.data.playerSeasonBatting;
+      const incomplete = await app.inject({
+        method: 'POST', url: '/api/admin/backup/import', headers,
+        payload: { confirm: 'LBSS_REPLACE_ALL_DATA', backup },
+      });
+      assert.equal(incomplete.statusCode, 400);
+      assert.equal((await db.select({ id: games.id }).from(games).where(eq(games.id, fx.game.id))).length, 1);
+      for (const role of ['league_official', 'statistician'] as const) {
+        await db.update(users).set({ role }).where(eq(users.id, fx.adminUser.id));
+        assert.equal((await download()).statusCode, 403);
+        const denied = await app.inject({ method: 'POST', url: '/api/admin/backup/import', headers, payload: {} });
+        assert.equal(denied.statusCode, 403);
+      }
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
   test('retired season preview and apply are unavailable even to administrators', async () => {
     const app = await buildApp();
     const fx = await createFixture();
