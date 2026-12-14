@@ -248,7 +248,7 @@ const MOBILE_TOOLBAR_ACTIONS = [
 ] as const;
 
 const PITCH_BUTTON =
-  'flex min-h-[3.25rem] touch-manipulation items-center justify-center gap-1.5 rounded-md border border-black/10 text-xs font-bold tracking-wide text-[#10151c] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:brightness-90 disabled:opacity-40 sm:text-sm lg:text-xs';
+  'flex min-h-[3.25rem] touch-manipulation items-center justify-center gap-1.5 rounded-md border border-black/20 text-xs font-bold tracking-wide text-[#10151c] shadow-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:brightness-95 disabled:opacity-40 sm:text-sm lg:text-xs';
 const OUT_EVENTS = ['ground_out','fly_out','line_out','pop_out','strikeout_swinging','strikeout_looking','sacrifice_fly','sacrifice_bunt','bunt_out','infield_fly','dropped_third_strike_out','caught_foul_tip','bunt_foul','hit_by_batted_ball','runner_interference_batter','offensive_interference_batter','batting_out_of_turn','fan_interference','thrown_bat','out_of_box','left_base_path_batter','other_out'];
 
 const SAFE_OUTCOMES_P1 = [
@@ -1294,10 +1294,10 @@ function ScoringSession({ gameIdStr }: { gameIdStr?: string }) {
   const pitchDisabled = submitting || historyBusy || !!uploadProblem ||
     ((currentBatter?.bats || '').trim().toUpperCase() === 'S' && !switchBatSide);
   const pitchActions = [
-    { label: 'BALL', key: 'B', run: handleBall, tone: 'bg-[#00c46a] hover:bg-[#14d478]' },
-    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'bg-[#9462ff] hover:bg-[#a67bff]' },
-    { label: 'SWINGING', key: 'S', run: () => handleStrike('swinging_strike'), tone: 'bg-[#ff3b5c] hover:bg-[#ff5c7a]' },
-    { label: 'FOUL', key: 'F', run: handleFoul, tone: 'bg-[#ffab00] hover:bg-[#ffc01a]' },
+    { label: 'BALL', key: 'B', run: handleBall, tone: 'bg-[#00ff00] hover:bg-[#4dff4d]' },
+    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'bg-[#bf00ff] hover:bg-[#d033ff] text-white [&_kbd]:border-white/35' },
+    { label: 'SWINGING', key: 'S', run: () => handleStrike('swinging_strike'), tone: 'bg-[#ff1744] hover:bg-[#ff4466]' },
+    { label: 'FOUL', key: 'F', run: handleFoul, tone: 'bg-[#ffd400] hover:bg-[#ffe033]' },
   ];
 
   const pitchHotkeyRef = useRef(pitchActions);
@@ -4490,11 +4490,11 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                   </button>
                 ))}
                 <button type="button" onClick={handleOut} disabled={pitchDisabled}
-                  className={`${PITCH_BUTTON} bg-[#5b8ab9] hover:bg-[#6e9bc8]`}>
+                  className={`${PITCH_BUTTON} bg-[#4d9fff] hover:bg-[#6db3ff]`}>
                   OUT
                 </button>
                 <button type="button" onClick={handleInPlay} disabled={pitchDisabled}
-                  className={`${PITCH_BUTTON} bg-[#0095ea] hover:bg-[#1aa6f5]`}>
+                  className={`${PITCH_BUTTON} bg-[#00c8ff] hover:bg-[#33d4ff]`}>
                   IN PLAY
                 </button>
               </div>
