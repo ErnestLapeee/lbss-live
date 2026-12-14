@@ -1295,7 +1295,7 @@ function ScoringSession({ gameIdStr }: { gameIdStr?: string }) {
     ((currentBatter?.bats || '').trim().toUpperCase() === 'S' && !switchBatSide);
   const pitchActions = [
     { label: 'BALL', key: 'B', run: handleBall, tone: 'bg-[#00ff00] hover:bg-[#4dff4d]' },
-    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'bg-[#bf00ff] hover:bg-[#d033ff] text-white [&_kbd]:border-white/35' },
+    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'bg-[#bf00ff] hover:bg-[#d033ff] text-white [&_.pitch-hotkey]:text-white/70' },
     { label: 'SWINGING', key: 'S', run: () => handleStrike('swinging_strike'), tone: 'bg-[#ff1744] hover:bg-[#ff4466]' },
     { label: 'FOUL', key: 'F', run: handleFoul, tone: 'bg-[#ffd400] hover:bg-[#ffe033]' },
   ];
@@ -4486,7 +4486,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                   <button key={key} type="button" onClick={run} disabled={pitchDisabled}
                     aria-keyshortcuts={key} title={`${label} (${key})`} className={`${PITCH_BUTTON} ${tone}`}>
                     {label}
-                    <kbd aria-hidden="true" className="hidden border-l border-black/25 pl-1.5 text-[11px] xl:inline">{key}</kbd>
+                    <span aria-hidden="true" className="pitch-hotkey hidden text-[10px] font-bold tracking-wider opacity-45 xl:inline">
+                      {key}
+                    </span>
                   </button>
                 ))}
                 <button type="button" onClick={handleOut} disabled={pitchDisabled}
