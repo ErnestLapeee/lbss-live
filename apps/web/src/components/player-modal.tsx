@@ -1,5 +1,6 @@
 'use client';
 
+import { gamePitchingRatesFromOuts, opponentAverage } from '@lbss/shared';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { SprayChart } from '@/components/stats/spray-chart';
 import { sprayHitFromRecord } from '@/components/stats/spray-chart-geometry';
@@ -231,20 +232,16 @@ export function PlayerModal({ slug, firstName, lastName, onClose }: PlayerModalP
       for (const k of keysToSum) acc[k] = (acc[k] || 0) + (Number(r[k] ?? 0) || 0);
     }
     const outs = rows.reduce((s, r) => s + ipToOuts(r.inningsPitched), 0);
-    const ip = outs / 3;
     const er = acc.earnedRuns || 0;
     const h = acc.hitsAllowed || 0;
     const bb = acc.walksAllowed || 0;
     const bf = acc.battersFaced || 0;
-    const ibb = acc.intentionalWalks || 0;
     const hb = acc.hitBatters || 0;
-    const oppAb = bf - bb - ibb - hb;
     return {
       ...acc,
       inningsPitched: outsToIp(outs),
-      era: ip > 0 ? ((er / ip) * 9).toFixed(2) : null,
-      whip: ip > 0 ? ((bb + h) / ip).toFixed(2) : null,
-      opponentAvg: oppAb > 0 ? (h / oppAb).toFixed(3).replace(/^0/, '') : null,
+      ...gamePitchingRatesFromOuts(outs, er, h, bb),
+      opponentAvg: opponentAverage(h, bf, bb, hb),
     };
   };
 

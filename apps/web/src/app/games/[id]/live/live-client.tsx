@@ -9,7 +9,7 @@ import { useApiBase } from '@/lib/api-context';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 import { fill, halfFull, plural } from '@/lib/i18n/format';
 import { useI18n } from '@/lib/i18n/locale-context';
-import { aggregatePitchingStatsByPitcher, inningsFromOuts, boundsFromEvents, buildPublicLineScores, formatLineScoreCell, computePlayerGameBattingLinesFromEvents, type PlayerGameBattingCounts } from '@lbss/shared';
+import { aggregatePitchingStatsByPitcher, gamePitchingRatesFromOuts, opponentAverage, outsFromInnings, inningsFromOuts, boundsFromEvents, buildPublicLineScores, formatLineScoreCell, computePlayerGameBattingLinesFromEvents, type PlayerGameBattingCounts } from '@lbss/shared';
 import { formatGameDateLong } from '@/lib/game-datetime';
 import { normalizeGameEvents, tryExtractEventArray } from '@/lib/normalize-game-events';
 import { buildPositionMapsByEvent } from '@/lib/position-maps-by-event';
@@ -1180,24 +1180,7 @@ export function LiveGameClient({
 
     const r = ab.result;
     const title = formatPlayByPlay(r, fmtPbpCtx).title;
-    const resultType = r.eventType;
     const n = pitchEventsSorted.length;
-
-    const walkLike = new Set(['walk', 'intentional_walk', 'hit_by_pitch', 'catcher_obstruction', 'catcher_interference']);
-    const strikeoutLike = new Set([
-      'strikeout', 'strikeout_swinging', 'strikeout_looking', 'caught_foul_tip', 'bunt_foul',
-      'dropped_third_strike_out', 'dropped_third_strike', 'wild_pitch_third_strike',
-    ]);
-    const hitLike = new Set([
-      'single', 'bunt_single', 'double', 'triple', 'home_run', 'inside_park_hr', 'ground_rule_double',
-    ]);
-    const inPlayOutLike = new Set([
-      'ground_out', 'fly_out', 'line_out', 'pop_out', 'bunt_out', 'foul_out', 'fielders_choice',
-      'sacrifice_fly', 'sacrifice_bunt', 'infield_fly', 'double_play', 'triple_play',
-      'error', 'sac_bunt_error', 'sac_fly_error', 'advance_on_error',
-      'hit_by_batted_ball', 'runner_interference_batter', 'offensive_interference_batter',
-      'batting_out_of_turn', 'fan_interference', 'thrown_bat', 'out_of_box', 'left_base_path_batter', 'other_out',
-    ]);
 
     const replaceLastRow = (label: string, eventId: number) => {
       if (rows.length === 0) return;
@@ -1215,69 +1198,20 @@ export function LiveGameClient({
       });
     };
 
-    if (walkLike.has(resultType)) {
-      if (n === 0) {
-        appendRow(1, title, r.id);
-      } else {
-        const last = pitchEventsSorted[n - 1];
-        const d = String(last.eventDetail || '').toLowerCase();
-        const allBalls = pitchEventsSorted.every(p => String(p.eventDetail || '').toLowerCase() === 'ball');
-        if (d === 'ball') {
-          if (n === 3 && allBalls) {
-            appendRow(4, title, r.id);
-          } else {
-            replaceLastRow(title, r.id);
-          }
-        } else {
-          appendRow(n + 1, title, r.id);
-        }
-      }
-    } else if (strikeoutLike.has(resultType)) {
-      if (n === 0) {
-        appendRow(1, title, r.id);
-      } else {
-        const last = pitchEventsSorted[n - 1];
-        const d = String(last.eventDetail || '').toLowerCase();
-        if (d === 'foul' || d === 'ball') {
-          appendRow(n + 1, title, r.id);
-        } else {
-          replaceLastRow(title, r.id);
-        }
-      }
-    } else if (hitLike.has(resultType) || inPlayOutLike.has(resultType) || resultType === 'error') {
-      if (n === 0) {
-        appendRow(1, title, r.id);
-      } else {
-        const last = pitchEventsSorted[n - 1];
-        const d = String(last.eventDetail || '').toLowerCase();
-        if (d === 'in_play' || d === 'swinging_strike' || d === 'strike' || d === 'called_strike') {
-          replaceLastRow(title, r.id);
-        } else {
-          appendRow(n + 1, title, r.id);
-        }
-      }
+    // The scorer stores ball four, strike three and a batted ball as the
+    // result event. Only an explicit in-play marker duplicates the result.
+    const lastPitch = pitchEventsSorted[n - 1];
+    if (lastPitch?.eventDetail?.toLowerCase() === 'in_play') {
+      replaceLastRow(title, r.id);
     } else {
-      appendRow(Math.max(1, n + 1), title, r.id);
+      appendRow(n + 1, title, r.id);
     }
 
     return { rows, finalCount: `${balls}-${strikes}` };
   };
 
-  const gameEra = (er: number, ipStr: string) => {
-    const ip = parseFloat(String(ipStr).replace(',', '.')) || 0;
-    if (ip <= 0) return '—';
-    return ((er / ip) * 9).toFixed(2);
-  };
-  const gameWhip = (h: number, bb: number, ipStr: string) => {
-    const ip = parseFloat(String(ipStr).replace(',', '.')) || 0;
-    if (ip <= 0) return '—';
-    return ((h + bb) / ip).toFixed(2);
-  };
-  const gameOba = (hits: number, bf: number, bb: number, ibb: number, hb: number) => {
-    const denom = bf - bb - ibb - hb;
-    if (denom <= 0) return '—';
-    return (hits / denom).toFixed(3).replace(/^0/, '');
-  };
+  const pitcherOuts = (p: PitchingBoxScore) =>
+    outsFromInnings(Number(String(p.inningsPitched).replace(',', '.')));
 
   const strikePct = (balls: number | null | undefined, strikes: number | null | undefined) => {
     const b = balls ?? 0;
@@ -1295,22 +1229,11 @@ export function LiveGameClient({
     const thWidth = (h: string) =>
       h === '%S' ? 'w-11' : h === 'ERA' || h === 'WHIP' || h === 'OBA' ? 'min-w-[2.75rem]' : h === 'BF' || h === 'NP' || h === 'B' || h === 'S' ? 'min-w-[2.25rem]' : 'min-w-[2rem]';
 
-    const sumIp = (arr: PitchingBoxScore[]) => {
-      let thirds = 0;
-      for (const p of arr) {
-        const s = String(p.inningsPitched || '0');
-        const parts = s.split('.');
-        thirds += parseInt(parts[0] || '0') * 3 + parseInt(parts[1] || '0');
-      }
-      const full = Math.floor(thirds / 3);
-      const rem = thirds % 3;
-      return { display: rem > 0 ? `${full}.${rem}` : `${full}`, ip: thirds / 3 };
-    };
-
     const pitchCell = (p: PitchingBoxScore, h: string) => {
       const dec = p.decision === 'W' ? 'W' : p.decision === 'L' ? 'L' : p.decision === 'S' ? 'S' : '';
-      const era = gameEra(p.earnedRuns ?? 0, p.inningsPitched);
-      const whip = gameWhip(p.hits ?? 0, p.walks ?? 0, p.inningsPitched);
+      const rates = gamePitchingRatesFromOuts(pitcherOuts(p), p.earnedRuns ?? 0, p.hits ?? 0, p.walks ?? 0);
+      const era = rates.era ?? '—';
+      const whip = rates.whip ?? '—';
       switch (h) {
         case 'Dec':
           return (
@@ -1368,14 +1291,14 @@ export function LiveGameClient({
         case 'OBA':
           return (
             <td key={h} className="text-center text-text text-[10px] py-1.5">
-              {gameOba(p.hits ?? 0, p.battersFaced ?? 0, p.walks ?? 0, p.intentionalWalks ?? 0, p.hitBatters ?? 0)}
+              {opponentAverage(p.hits ?? 0, p.battersFaced ?? 0, p.walks ?? 0, p.hitBatters ?? 0) ?? '—'}
             </td>
           );
         default: return null;
       }
     };
 
-    const ipResult = sumIp(pitchers);
+    const totalOuts = pitchers.reduce((sum, p) => sum + pitcherOuts(p), 0);
     const tH = pitchers.reduce((s, p) => s + (p.hits ?? 0), 0);
     const tR = pitchers.reduce((s, p) => s + (p.runs ?? 0), 0);
     const tER = pitchers.reduce((s, p) => s + (p.earnedRuns ?? 0), 0);
@@ -1390,15 +1313,15 @@ export function LiveGameClient({
     const tNP = pitchers.reduce((s, p) => s + (p.pitchesThrown ?? 0), 0);
     const tBalls = pitchers.reduce((s, p) => s + (p.balls ?? 0), 0);
     const tStrikes = pitchers.reduce((s, p) => s + (p.strikes ?? 0), 0);
-    const tERA = ipResult.ip > 0 ? ((tER / ipResult.ip) * 9).toFixed(2) : '—';
-    const tWHIP = ipResult.ip > 0 ? ((tH + tBB) / ipResult.ip).toFixed(2) : '—';
-    const tIBB = pitchers.reduce((s, p) => s + (p.intentionalWalks ?? 0), 0);
-    const tOBA = gameOba(tH, tBF, tBB, tIBB, tHBP);
+    const totals = gamePitchingRatesFromOuts(totalOuts, tER, tH, tBB);
+    const tERA = totals.era ?? '—';
+    const tWHIP = totals.whip ?? '—';
+    const tOBA = opponentAverage(tH, tBF, tBB, tHBP) ?? '—';
 
     const totalCell = (h: string) => {
       switch (h) {
         case 'Dec': return <td key={h} className="py-1.5" />;
-        case 'IP': return <td key={h} className={`text-center py-1.5 ${groupBorder(h)}`}>{ipResult.display}</td>;
+        case 'IP': return <td key={h} className={`text-center py-1.5 ${groupBorder(h)}`}>{inningsFromOuts(totalOuts)}</td>;
         case 'H': return <td key={h} className="text-center py-1.5">{tH}</td>;
         case 'R': return <td key={h} className="text-center py-1.5">{tR}</td>;
         case 'ER': return <td key={h} className="text-center py-1.5">{tER}</td>;

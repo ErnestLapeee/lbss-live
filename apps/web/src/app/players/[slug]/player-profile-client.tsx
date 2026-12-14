@@ -1,5 +1,6 @@
 'use client';
 
+import { opponentAverage, pitchingRatesFromOuts } from '@lbss/shared';
 import dynamic from 'next/dynamic';
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
@@ -360,7 +361,6 @@ const sumPitchingRows = (rows: any[]) => {
     for (const k of keysToSum) acc[k] = (acc[k] || 0) + (Number(r[k] ?? 0) || 0);
   }
   const outs = rows.reduce((s, r) => s + ipToOuts(r.inningsPitched), 0);
-  const ip = outs / 3;
   const er = acc.earnedRuns || 0;
   const h = acc.hitsAllowed || 0;
   const bb = acc.walksAllowed || 0;
@@ -368,19 +368,14 @@ const sumPitchingRows = (rows: any[]) => {
   const hr = acc.homeRunsAllowed || 0;
   const hb = acc.hitBatters || 0;
   const bf = acc.battersFaced || 0;
-  const ibb = acc.intentionalWalks || 0;
-  const babipDenom = bf - k - hr - bb - hb;
-  const oppAb = bf - bb - ibb - hb;
   return {
     ...acc,
     inningsPitched: outsToIp(outs),
-    era: ip > 0 ? ((er / ip) * 9).toFixed(2) : null,
-    whip: ip > 0 ? ((bb + h) / ip).toFixed(2) : null,
-    fip: ip > 0 ? (3.1 + (13 * hr + 3 * bb - 2 * k) / ip).toFixed(2) : null,
-    k9: ip > 0 ? ((k / ip) * 9).toFixed(1) : null,
-    bb9: ip > 0 ? ((bb / ip) * 9).toFixed(1) : null,
-    babip: babipDenom > 0 ? ((h - hr) / babipDenom).toFixed(3) : null,
-    opponentAvg: oppAb > 0 ? (h / oppAb).toFixed(3).replace(/^0/, '') : null,
+    ...pitchingRatesFromOuts({
+      outs, earnedRuns: er, hitsAllowed: h, walksAllowed: bb, strikeouts: k,
+      battersFaced: bf, homeRunsAllowed: hr, hitBatters: hb,
+    }),
+    opponentAvg: opponentAverage(h, bf, bb, hb),
   };
 };
 
@@ -420,29 +415,22 @@ function gameBattingSlashLine(g: Record<string, unknown>) {
 /** Per-game pitching rate stats (matches platform FIP constant 3.1). */
 function gamePitchingRates(g: Record<string, unknown>) {
   const ipOuts = ipToOuts(gv(g, 'innings_pitched', 'inningsPitched'));
-  const ip = ipOuts / 3;
   const h = Number(gv(g, 'hits_allowed', 'hitsAllowed') ?? 0);
   const bb = Number(gv(g, 'walks_allowed', 'walksAllowed') ?? 0);
-  const ibb = Number(gv(g, 'intentional_walks', 'intentionalWalks') ?? 0);
   const hb = Number(gv(g, 'hit_batters', 'hitBatters') ?? 0);
   const bf = Number(gv(g, 'batters_faced', 'battersFaced') ?? 0);
-  const oppAb = bf - bb - ibb - hb;
-  const obaFmt = oppAb > 0 ? (h / oppAb).toFixed(3).replace(/^0/, '') : '—';
-  if (ip <= 0) {
-    return { era: '—', whip: '—', fip: '—', k9: '—', bb9: '—', h9: '—', babip: '—', oba: '—' };
-  }
   const er = Number(gv(g, 'earned_runs', 'earnedRuns') ?? 0);
   const k = Number(gv(g, 'strikeouts', 'strikeouts') ?? 0);
   const hr = Number(gv(g, 'home_runs_allowed', 'homeRunsAllowed') ?? 0);
-  const era = ((er / ip) * 9).toFixed(2);
-  const whip = ((bb + h) / ip).toFixed(2);
-  const fip = (3.1 + (13 * hr + 3 * bb - 2 * k) / ip).toFixed(2);
-  const k9 = ((k / ip) * 9).toFixed(1);
-  const bb9 = ((bb / ip) * 9).toFixed(1);
-  const h9 = ((h / ip) * 9).toFixed(1);
-  const babipDenom = bf - k - hr - bb - hb;
-  const babip = babipDenom > 0 ? ((h - hr) / babipDenom).toFixed(3) : '—';
-  return { era, whip, fip, k9, bb9, h9, babip, oba: obaFmt };
+  const rates = pitchingRatesFromOuts({
+    outs: ipOuts, earnedRuns: er, hitsAllowed: h, walksAllowed: bb, strikeouts: k,
+    battersFaced: bf, homeRunsAllowed: hr, hitBatters: hb,
+  });
+  return {
+    era: rates.era ?? '—', whip: rates.whip ?? '—', fip: rates.fip ?? '—',
+    k9: rates.k9 ?? '—', bb9: rates.bb9 ?? '—', h9: rates.h9 ?? '—',
+    babip: rates.babip ?? '—', oba: opponentAverage(h, bf, bb, hb) ?? '—',
+  };
 }
 
 const sumFieldingRows = (rows: any[]) => {

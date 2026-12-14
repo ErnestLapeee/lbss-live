@@ -11,3 +11,4 @@ export * from './scoring/pickoff-credit.js';
 export * from './scoring/youth-rules.js';
 export * from './stats/platoon-splits.js';
 export * from './stats/manual-stat-values.js';
+export * from './stats/pitching-rates.js';

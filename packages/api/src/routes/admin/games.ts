@@ -19,6 +19,7 @@ import {
 import { eq, and, sql, inArray, desc } from 'drizzle-orm';
 import {
   finalizeGame,
+  lockSeasonStats,
   FinalizeGameError,
   recomputeSeasonBatting,
   recomputeSeasonPitching,
@@ -102,14 +103,6 @@ async function assertGameTeamsInLeague(
 }
 
 export async function adminGamesRoutes(app: FastifyInstance) {
-  async function getSeasonIdForLeague(leagueId: number, conn: ScoringDbConnection = db): Promise<number | null> {
-    const seasonResult = await conn.execute(
-      sql`SELECT s.id FROM seasons s JOIN leagues l ON l.season_id = s.id WHERE l.id = ${leagueId} LIMIT 1`
-    );
-    const row = firstRowFromExecute<{ id: number }>(seasonResult);
-    return row?.id != null ? Number(row.id) : null;
-  }
-
   // GET / - list games; optional ?seasonId= filters to leagues in that season
   app.get<{ Querystring: { seasonId?: string } }>('/', async (request, reply) => {
     try {
@@ -465,6 +458,7 @@ export async function adminGamesRoutes(app: FastifyInstance) {
         }
 
         const leagueId = game.leagueId;
+        const { seasonId } = await lockSeasonStats(tx, leagueId);
         await tx.delete(playerGameFielding).where(eq(playerGameFielding.gameId, id));
         await tx.delete(playerGamePitching).where(eq(playerGamePitching.gameId, id));
         await tx.delete(playerGameBatting).where(eq(playerGameBatting.gameId, id));
@@ -472,13 +466,10 @@ export async function adminGamesRoutes(app: FastifyInstance) {
         await tx.delete(gameLineups).where(eq(gameLineups.gameId, id));
         await tx.delete(games).where(eq(games.id, id));
 
-        if (leagueId) {
-          const seasonId = await getSeasonIdForLeague(leagueId, tx);
-          if (seasonId) {
-            await recomputeSeasonBatting(seasonId, tx);
-            await recomputeSeasonPitching(seasonId, tx);
-            await recomputeSeasonFielding(seasonId, tx);
-          }
+        if (game.isFinalized) {
+          await recomputeSeasonBatting(seasonId, tx);
+          await recomputeSeasonPitching(seasonId, tx);
+          await recomputeSeasonFielding(seasonId, tx);
           await recomputeStandings(leagueId, tx);
         }
       });
@@ -615,6 +606,7 @@ export async function adminGamesRoutes(app: FastifyInstance) {
         const [game] = await tx.select(adminGameListSelect).from(games).where(eq(games.id, id)).limit(1);
         if (!game) throw new AdminGameAbortError(404, 'Game not found');
 
+        const { seasonId } = await lockSeasonStats(tx, game.leagueId);
         const saved = [];
         for (const { kind, playerId, updates, original } of changes) {
           const table = kind === 'batting' ? playerGameBatting : kind === 'pitching' ? playerGamePitching : playerGameFielding;
@@ -628,16 +620,34 @@ export async function adminGamesRoutes(app: FastifyInstance) {
           }
           const [updated] = await tx.update(table).set(updates).where(condition).returning();
           if (!updated) throw new AdminGameAbortError(404, 'This player no longer has a stat line in this category.');
+          // Check the resulting row inside the transaction, including legacy
+          // single-line requests. A conflict rolls back every line in the batch.
+          const row: RecordBody = updated;
+          const check = (part: string, total: string, message: string) => {
+            if ((part in updates || total in updates) && Number(row[part]) > Number(row[total])) {
+              throw new AdminGameAbortError(400, message);
+            }
+          };
+          if (kind === 'pitching') {
+            check('earnedRuns', 'runsAllowed', 'Earned runs exceed runs allowed.');
+            check('homeRunsAllowed', 'hitsAllowed', 'Home runs exceed hits allowed.');
+            check('inheritedRunnersScored', 'inheritedRunners', 'More inherited runners scored than were inherited.');
+          } else if (kind === 'batting') {
+            check('hits', 'atBats', 'Hits exceed at-bats.');
+            check('atBats', 'plateAppearances', 'At-bats exceed plate appearances.');
+          }
+          if (kind !== 'fielding') {
+            check('intentionalWalks', kind === 'pitching' ? 'walksAllowed' : 'walks', 'Intentional walks exceed walks.');
+          }
           saved.push({ kind, row: updated });
         }
 
-        const seasonId = await getSeasonIdForLeague(game.leagueId, tx);
-        if (seasonId) {
-          await recomputeSeasonBatting(seasonId, tx);
-          await recomputeSeasonPitching(seasonId, tx);
-          await recomputeSeasonFielding(seasonId, tx);
-        }
-        await recomputeStandings(game.leagueId, tx);
+        // Official game scores drive standings. Line edits only affect the
+        // edited categories, once per batch, regardless of the player count.
+        const kinds = new Set(changes.map((change) => change.kind));
+        if (kinds.has('batting')) await recomputeSeasonBatting(seasonId, tx);
+        if (kinds.has('pitching')) await recomputeSeasonPitching(seasonId, tx);
+        if (kinds.has('fielding')) await recomputeSeasonFielding(seasonId, tx);
         return saved;
       });
 

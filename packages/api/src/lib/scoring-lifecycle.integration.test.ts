@@ -388,12 +388,26 @@ if (!TEST_DB_URL) {
       assert.equal((await manual('unknown', fx.awayPlayers[0], { errors: 1 })).statusCode, 400);
       assert.equal((await manual('batting', fx.homePlayers[9], { doubles: 3 })).statusCode, 404);
       assert.equal((await manual('pitching', fx.homePlayers[0], { inningsPitched: '4.3' })).statusCode, 400);
+      assert.equal((await manual('pitching', fx.homePlayers[0], { inningsPitched: '1000.0' })).statusCode, 400);
       const pitcherLine = await manual('pitching', fx.homePlayers[0], { inningsPitched: '4.2', decision: null });
       assert.equal(pitcherLine.statusCode, 200, pitcherLine.body);
       assert.equal(pitcherLine.json().row.inningsPitched, '4.2');
       assert.equal(pitcherLine.json().row.decision, null);
+      const batch = (lines: unknown[]) => app.inject({
+        method: 'PUT', url: `/api/admin/games/${fx.game.id}/stats`,
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload: { lines },
+      });
+      const first = { kind: 'batting', playerId: corrected.playerId, original: corrected, patch: { rbi: 5 } };
+      const pitcher = pitcherLine.json().row;
+      const invalid = await batch([first, {
+        kind: 'pitching', playerId: pitcher.playerId, original: pitcher, patch: { runsAllowed: 0, earnedRuns: 1 },
+      }]);
+      assert.equal(invalid.statusCode, 400, invalid.body);
+      const stale = await batch([{ ...first, original: { ...corrected, doubles: 7 } }]);
+      assert.equal(stale.statusCode, 409, stale.body);
       const [unchanged] = await db.select().from(playerGameBatting).where(eq(playerGameBatting.id, corrected.id));
       assert.equal(unchanged.doubles, 1);
+      assert.equal(unchanged.rbi, corrected.rbi);
       const editedLine = await manual('batting', fx.awayPlayers[0], { rbi: '2' });
       assert.equal(editedLine.statusCode, 200, editedLine.body);
       assert.equal(editedLine.json().row.rbi, 2);
@@ -525,6 +539,69 @@ if (!TEST_DB_URL) {
     } finally {
       try { await fx.cleanup(); }
       finally { await app.close(); }
+    }
+  });
+
+  test('two games finishing together preserve both games, standings and season lines', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const home = fx.homePlayers[0], away = fx.awayPlayers[0];
+    let secondId: number | undefined;
+    try {
+      const live = { status: 'live', homeScore: 0, awayScore: 1 };
+      await db.update(games).set(live).where(eq(games.id, fx.game.id));
+      const [second] = await db.insert(games).values({
+        leagueId: fx.league.id, homeTeamId: fx.homeTeam.id, awayTeamId: fx.awayTeam.id,
+        scheduledAt: new Date(), ...live,
+      }).returning();
+      secondId = second.id;
+      for (const gameId of [fx.game.id, second.id]) {
+        await db.insert(gameLineups).values([
+          { gameId, teamId: fx.homeTeam.id, playerId: home, battingOrder: 1, position: 1 },
+          { gameId, teamId: fx.awayTeam.id, playerId: away, battingOrder: 1, position: 1 },
+        ]);
+        await db.insert(gameEvents).values([
+          { gameId, eventNumber: 1, inning: 1, half: 'top', eventType: 'home_run', pitcherId: home,
+            batterId: away, runsScored: 1, runnersScored: [away], rbi: 1 },
+          { gameId, eventNumber: 2, inning: 1, half: 'bot', eventType: 'ground_out', pitcherId: away,
+            batterId: home, outsRecorded: 1, putoutFielderIds: [away] },
+        ]);
+      }
+      const results = await Promise.allSettled([fx.game.id, second.id].map(id => finalizeGame(id, fx.adminUser.id)));
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+      const [b] = await db.select().from(playerSeasonBatting).where(and(
+        eq(playerSeasonBatting.seasonId, fx.season.id), eq(playerSeasonBatting.playerId, away)));
+      const [p] = await db.select().from(playerSeasonPitching).where(and(
+        eq(playerSeasonPitching.seasonId, fx.season.id), eq(playerSeasonPitching.playerId, home)));
+      const [f] = await db.select().from(playerSeasonFielding).where(and(
+        eq(playerSeasonFielding.seasonId, fx.season.id), eq(playerSeasonFielding.playerId, away)));
+      const [s] = await db.select().from(standings).where(and(
+        eq(standings.leagueId, fx.league.id), eq(standings.teamId, fx.awayTeam.id)));
+      assert.equal(b.homeRuns, 2);
+      assert.equal(p.homeRunsAllowed, 2);
+      assert.equal(f.putouts, 2);
+      assert.equal(s.wins, 2);
+
+      const updateLeague = (payload: Record<string, unknown>) => app.inject({
+        method: 'PUT', url: `/api/admin/leagues/${fx.league.id}`,
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload,
+      });
+      assert.equal((await updateLeague({ seasonId: fx.season.id + 1 })).statusCode, 409);
+      assert.equal((await updateLeague({ coachPitch: 'true' })).statusCode, 400);
+      const changed = await updateLeague({ coachPitch: true });
+      assert.equal(changed.statusCode, 200, changed.body);
+      assert.equal((await db.select().from(playerSeasonPitching).where(eq(playerSeasonPitching.seasonId, fx.season.id))).length, 0);
+      assert.equal((await db.select().from(playerGamePitching).where(eq(playerGamePitching.gameId, second.id))).length, 0);
+    } finally {
+      try {
+        if (secondId != null) {
+          for (const table of [playerGameFielding, playerGamePitching, playerGameBatting, gameEvents, gameLineups]) {
+            await db.delete(table).where(eq(table.gameId, secondId));
+          }
+          await db.delete(games).where(eq(games.id, secondId));
+        }
+        await fx.cleanup();
+      } finally { await app.close(); }
     }
   });
 

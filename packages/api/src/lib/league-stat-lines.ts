@@ -1,3 +1,4 @@
+import { pitchingRatesFromOuts } from '@lbss/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { rowsFromExecute } from './pg-result.js';
@@ -264,7 +265,6 @@ type PitchingLine = ReturnType<typeof mapPitching>;
 
 function mapPitching(raw: Record<string, unknown>) {
   const outs = num(raw.outs);
-  const ip = outs / 3;
   const er = num(raw.earned_runs);
   const h = num(raw.hits_allowed);
   const bb = num(raw.walks_allowed);
@@ -278,7 +278,6 @@ function mapPitching(raw: Record<string, unknown>) {
   const ao = num(raw.fly_outs);
   const fpStrikes = num(raw.first_pitch_strikes);
   const fpTotal = num(raw.first_pitch_total);
-  const babipDenom = bf - k - hr - bb - hb;
   const row = {
     playerId: num(raw.player_id),
     playerSlug: String(raw.player_slug ?? ''),
@@ -319,15 +318,10 @@ function mapPitching(raw: Record<string, unknown>) {
     strikes,
     firstPitchStrikes: fpStrikes,
     firstPitchTotal: fpTotal,
-    era: ip > 0 ? ((er / ip) * 9).toFixed(2) : null,
-    whip: ip > 0 ? ((bb + h) / ip).toFixed(2) : null,
-    strikeoutRate: ip > 0 ? (k / ip).toFixed(1) : null,
-    walkRate: ip > 0 ? (bb / ip).toFixed(1) : null,
-    k9: ip > 0 ? ((k / ip) * 9).toFixed(1) : null,
-    bb9: ip > 0 ? ((bb / ip) * 9).toFixed(1) : null,
-    h9: ip > 0 ? ((h / ip) * 9).toFixed(1) : null,
-    fip: ip > 0 ? (3.1 + (13 * hr + 3 * bb - 2 * k) / ip).toFixed(2) : null,
-    babip: babipDenom > 0 ? ((h - hr) / babipDenom).toFixed(3) : null,
+    ...pitchingRatesFromOuts({
+      outs, earnedRuns: er, hitsAllowed: h, walksAllowed: bb, strikeouts: k,
+      battersFaced: bf, homeRunsAllowed: hr, hitBatters: hb,
+    }),
     goAo: ao > 0 ? (go / ao).toFixed(2) : null,
     strikePercentage: balls + strikes > 0 ? ((strikes / (balls + strikes)) * 100).toFixed(1) : null,
     firstPitchStrikePct: fpTotal > 0 ? ((fpStrikes / fpTotal) * 100).toFixed(1) : null,
