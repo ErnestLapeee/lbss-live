@@ -4,8 +4,7 @@ import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useGameSocket } from '@/hooks/useGameSocket';
 import { formatPlayByPlay } from '@/lib/format-play';
-import { buildReplayScript } from '@/components/game/game-replay';
-import { GameReplayPanel, type ReplayCursor } from '@/components/game/game-replay-panel';
+import type { ReplayCursor } from '@/components/game/game-replay-panel';
 import { useApiBase } from '@/lib/api-context';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 import { fill, halfFull, plural } from '@/lib/i18n/format';
@@ -16,6 +15,16 @@ import { normalizeGameEvents, tryExtractEventArray } from '@/lib/normalize-game-
 import { buildPositionMapsByEvent } from '@/lib/position-maps-by-event';
 import { usePollingWhenVisible } from '@/hooks/use-polling-when-visible';
 import { resolveTeamLogoUrl } from '@/lib/team-logo';
+
+// Both the script builder and the field import 3D geometry. Load them together
+// only when a viewer requests replay.
+async function loadReplay() {
+  const [{ buildReplayScript }, { GameReplayPanel }] = await Promise.all([
+    import('@/components/game/game-replay'),
+    import('@/components/game/game-replay-panel'),
+  ]);
+  return { buildReplayScript, GameReplayPanel };
+}
 
 /** Fetch a JSON array from the public proxy; returns null on non-OK or parse errors so callers do not replace state with []. */
 async function fetchPublicJsonArray(url: string, signal?: AbortSignal): Promise<any[] | null> {
@@ -264,6 +273,22 @@ export function LiveGameClient({
   currentTab.current = tab;
   const [playMode, setPlayMode] = useState<'compact' | 'expanded'>('compact');
   const [replayOn, setReplayOn] = useState(false);
+  const [replayCode, setReplayCode] = useState<Awaited<ReturnType<typeof loadReplay>> | null>(null);
+  const [replayFailed, setReplayFailed] = useState(false);
+  const GameReplayPanel = replayCode?.GameReplayPanel;
+  useEffect(() => {
+    if (!replayOn || replayCode) return;
+    let cancelled = false;
+    loadReplay().then(
+      code => { if (!cancelled) setReplayCode(code); },
+      () => {
+        if (cancelled) return;
+        setReplayFailed(true);
+        setReplayOn(false);
+      },
+    );
+    return () => { cancelled = true; };
+  }, [replayOn, replayCode]);
   const playListRef = useRef<HTMLDivElement>(null);
   const [replayJump, setReplayJump] = useState<{ eventId: number; nonce: number } | null>(null);
   const [replayCursor, setReplayCursor] = useState<ReplayCursor | null>(null);
@@ -271,7 +296,7 @@ export function LiveGameClient({
     setReplayCursor(cursor);
   }, []);
   const socketGameId = !game || game.status === 'final' || game.status === 'cancelled' ? null : gameId;
-  const { connected, gameState: socketState, gameStatus, updateSeq, isFinal, viewerCount } = useGameSocket(socketGameId, apiBase);
+  const { connected, gameState: socketState, gameStatus, updateSeq, fullUpdateSeq, isFinal, viewerCount } = useGameSocket(socketGameId, apiBase);
   const gameState = connected ? socketState : null;
   const currentStatus = (connected ? gameStatus : null) ?? game?.status;
   const coreRequest = useRef<AbortController | null>(null);
@@ -291,19 +316,25 @@ export function LiveGameClient({
     } else if (rows !== null) setBattingBox(rows);
   }, [gameId]);
 
-  const refreshCore = useCallback(async () => {
+  const fullRefreshPending = useRef(false);
+  const refreshCore = useCallback(async (eventsOnly = false) => {
+    // A newer refresh can supersede an in-flight one, but must carry along
+    // any game/lineup refresh that hasn't finished yet.
+    const full = !eventsOnly || fullRefreshPending.current;
+    fullRefreshPending.current = full;
     coreRequest.current?.abort();
     const request = new AbortController();
     coreRequest.current = request;
     const path = `/api/proxy/public/games/${gameId}`;
     const [gData, evts, lineupRows] = await Promise.all([
-      fetch(path, { cache: 'no-store', signal: request.signal })
+      full ? fetch(path, { cache: 'no-store', signal: request.signal })
         .then(async (r) => (r.ok ? r.json() : null))
-        .catch(() => null),
+        .catch(() => null) : null,
       fetchPublicGameEvents(gameId, request.signal),
-      fetchPublicJsonArray(`${path}/lineups`, request.signal),
+      full ? fetchPublicJsonArray(`${path}/lineups`, request.signal) : null,
     ]);
     if (request.signal.aborted) return;
+    fullRefreshPending.current = full && (!gData?.id || lineupRows === null);
     if (gData?.id) setGame(gData);
     if (evts !== null) setEvents(normalizeGameEvents(evts) as GameEvent[]);
     if (lineupRows !== null) setLineups(lineupRows);
@@ -328,28 +359,37 @@ export function LiveGameClient({
     if (!initialData || initialEvents === null || initialLineups === null) void refreshCore();
   }, [initialData, initialEvents, initialLineups, refreshCore]);
 
-  // Fill the gap between server render and socket subscription (also on reconnect).
+  const lastFullUpdate = useRef(0);
+  const refreshVisible = useCallback(() => {
+    void refreshCore();
+    void refreshBox(currentTab.current);
+  }, [refreshCore, refreshBox]);
+
+  // Catch up on connection, reconnection or returning to a hidden live tab.
   useEffect(() => {
     if (!connected) return;
-    void refreshCore();
-    void refreshBox(currentTab.current);
-  }, [connected, refreshCore, refreshBox]);
+    const catchUp = () => {
+      if (!document.hidden) refreshVisible();
+    };
+    catchUp();
+    document.addEventListener('visibilitychange', catchUp);
+    return () => document.removeEventListener('visibilitychange', catchUp);
+  }, [connected, refreshVisible]);
 
-  // Coalesce bursts of socket updates, and refresh only the box score currently on screen.
   useEffect(() => {
-    if (updateSeq === 0) return;
+    if (!updateSeq) return;
     const timer = setTimeout(() => {
-      void refreshCore();
-      void refreshBox(currentTab.current);
+      if (document.hidden && connected && !isFinal) return;
+      const full = !connected || isFinal || lastFullUpdate.current !== fullUpdateSeq;
+      lastFullUpdate.current = fullUpdateSeq;
+      void refreshCore(!full);
+      if (full || currentTab.current === 'pitching') void refreshBox(currentTab.current);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [updateSeq, refreshCore, refreshBox]);
+  }, [updateSeq, fullUpdateSeq, connected, isFinal, refreshCore, refreshBox]);
 
   const needsLivePolling = currentStatus === 'live' && !isFinal && !connected;
-  usePollingWhenVisible(() => {
-    void refreshCore();
-    void refreshBox(currentTab.current);
-  }, 8000, needsLivePolling);
+  usePollingWhenVisible(refreshVisible, 8000, needsLivePolling);
 
   const displayScore = {
     home: gameState?.homeScore ?? game?.homeScore ?? 0,
@@ -570,7 +610,7 @@ export function LiveGameClient({
     return groups.reverse();
   }, [events, m]);
 
-  const replayScript = useMemo(() => replayOn ? buildReplayScript(events, game ? {
+  const replayScript = useMemo(() => replayOn && replayCode ? replayCode.buildReplayScript(events, game ? {
     homeTeamId: game.homeTeamId,
     awayTeamId: game.awayTeamId,
     lineups: lineups.flatMap((entry) => (
@@ -585,7 +625,7 @@ export function LiveGameClient({
           lastName: entry.lastName ?? '',
         }]
     )),
-  } : undefined) : null, [events, game, lineups, replayOn]);
+  } : undefined) : null, [events, game, lineups, replayOn, replayCode]);
   const replayStarts = useMemo(() => new Map(
     replayScript?.plays.map((play) => [play.id, play.eventIds[0]]),
   ), [replayScript]);
@@ -1589,6 +1629,7 @@ export function LiveGameClient({
                     setReplayJump(null);
                     setReplayCursor(null);
                   }
+                  setReplayFailed(false);
                   setReplayOn(!replayOn);
                 }}
                 className={replayOn ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
@@ -1604,7 +1645,9 @@ export function LiveGameClient({
           {/* PLAY-BY-PLAY */}
           {tab === 'plays' && (
             <div>
-              {replayScript && (
+              {replayFailed && <p role="status" className="mb-4 text-sm text-text-muted">{m.replay.fieldUnavailable}</p>}
+              {replayOn && !replayCode && <p role="status" className="mb-4 text-sm text-text-muted">{m.common.loading}</p>}
+              {replayScript && GameReplayPanel && (
                 <GameReplayPanel
                   plays={replayScript.plays}
                   jumpEventId={replayJump?.eventId ?? null}

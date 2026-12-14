@@ -1,7 +1,7 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, memo, startTransition } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, memo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ObsOverlayLink } from '@/components/ObsOverlayLink';
-import { apiGet, apiPost, apiPut, apiPatch, apiDelete, isUnreachableError } from '@/lib/api';
+import { ApiError, apiGet, apiPost, apiPut, apiPatch, apiDelete, isUnreachableError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogFilter, type LogGroup } from '@/lib/scoring-log';
 import { displayEventType } from '@/lib/scoring-play-edit';
@@ -19,6 +19,7 @@ import {
   nextRedoEventNumber,
   patchBookRosters,
   readBook,
+  readBookForSync,
   replayBook,
   shiftPending,
   withScoringLock,
@@ -488,6 +489,12 @@ type ScoringDraft =
   | { kind: 'swap'; body: Extract<ScoringOp, { kind: 'swap' }>['body'] }
   | { kind: 'adjust-score'; body: Extract<ScoringOp, { kind: 'adjust-score' }>['body'] };
 
+// A truncated success response can arrive after the server committed.
+// Keep the original operation ID for retries, including rate-limited uploads.
+function uploadUnconfirmed(err: unknown) {
+  return isUnreachableError(err) || err instanceof SyntaxError || (err instanceof ApiError && err.status === 429);
+}
+
 function materializeOp(draft: ScoringDraft, live: ScoringSnapshot): ScoringOp {
   const id = newOpId();
   if (draft.kind === 'undo') {
@@ -500,7 +507,16 @@ function materializeOp(draft: ScoringDraft, live: ScoringSnapshot): ScoringOp {
     if (target == null) throw new Error('No plays to redo');
     return { id, kind: 'redo', targetEventNumber: target };
   }
-  if (draft.kind === 'event') return { id, kind: 'event', body: draft.body };
+
+  if (draft.kind === 'event') {
+    const tail = [...live.events].reverse().find(e => !e.isDeleted);
+    return { id, kind: 'event', body: {
+      ...draft.body,
+      expectedLastEventNumber: tail?.eventNumber ?? 0,
+      // Unsynced plays have temporary negative IDs until the server assigns one.
+      ...(tail && tail.id > 0 ? { expectedLastEventId: tail.id } : {}),
+    } };
+  }
   if (draft.kind === 'substitute') return { id, kind: 'substitute', body: draft.body };
   if (draft.kind === 'swap') return { id, kind: 'swap', body: draft.body };
   return { id, kind: 'adjust-score', body: draft.body };
@@ -518,11 +534,16 @@ function snapshotFrom(game: GameData, events: GameEvent[], homeLineup: LineupEnt
 }
 
 export function LiveScoringPage() {
-  const { gameId: gameIdStr } = useParams<{ gameId: string }>();
+  const { gameId } = useParams<{ gameId: string }>();
+  return <ScoringSession key={gameId} gameIdStr={gameId} />;
+}
+
+// A route change must never carry the previous game's queue or roster into the next book.
+function ScoringSession({ gameIdStr }: { gameIdStr?: string }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isScorer = user?.role === 'statistician';
-  const gameId = parseInt(gameIdStr || '0', 10);
+  const gameId = Number(gameIdStr);
 
   const [game, setGame] = useState<GameData | null>(null);
   const youthGame = game?.leagueLevel === 'youth';
@@ -571,8 +592,8 @@ export function LiveScoringPage() {
   const [lineupAdjustAway, setLineupAdjustAway] = useState<LineupAdjustRow[]>([]);
   const [lineupAdjustBusy, setLineupAdjustBusy] = useState(false);
 
-  const [balls, setBalls] = useState(0);
-  const [strikes, setStrikes] = useState(0);
+  const balls = gameState?.balls ?? 0;
+  const strikes = gameState?.strikes ?? 0;
   /** Switch hitter (bats=S): which box side for the current PA — required before recording pitches/plays. */
   const [switchBatSide, setSwitchBatSide] = useState<'L' | 'R' | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -672,41 +693,48 @@ export function LiveScoringPage() {
     return { pitcherPitchCounts, batterPitchCounts };
   }, [events, game, homeLineup, awayLineup]);
 
+  const stateRequest = useRef(0);
   const applyLocalBook = useCallback((view: ScoringView) => {
+    stateRequest.current++;
     bookSourceRef.current = 'local';
     liveRef.current = view;
     setPendingPlays(view.pending);
-    startTransition(() => {
-      setGame(view.game as unknown as GameData);
-      setGameState(view.state as GameState);
-      setEvents(view.events as GameEvent[]);
-      setHomeLineup(view.homeLineup as LineupEntry[]);
-      setAwayLineup(view.awayLineup as LineupEntry[]);
-      setHomeRoster(view.homeRoster as Player[]);
-      setAwayRoster(view.awayRoster as Player[]);
-      setPhase('scoring');
-      setLoadError(null);
-    });
+    setGame(view.game as unknown as GameData);
+    setGameState(view.state as GameState);
+    setEvents(view.events as GameEvent[]);
+    setHomeLineup(view.homeLineup as LineupEntry[]);
+    setAwayLineup(view.awayLineup as LineupEntry[]);
+    setHomeRoster(view.homeRoster as Player[]);
+    setAwayRoster(view.awayRoster as Player[]);
+    setPhase('scoring');
+    setLoadError(null);
   }, []);
 
   const loadState = useCallback(async () => {
+    if (!Number.isSafeInteger(gameId) || gameId <= 0) return;
+    const request = ++stateRequest.current;
     setLoadError(null);
     try {
       const data: any = await apiGet(`/admin/scoring/${gameId}/state`);
-      if ((readBook(gameId)?.pending.length ?? 0) > 0) return;
+      if (request !== stateRequest.current) return;
+      const book = readBook(gameId);
+      if (book?.pending.length) {
+        applyLocalBook(replayBook(book.base, book.pending));
+        return;
+      }
       bookSourceRef.current = 'server';
-      startTransition(() => {
-        setGame(data.game);
-        setGameState(data.state);
-        setEvents(data.events || []);
-        setHomeLineup(data.lineups?.home || []);
-        setAwayLineup(data.lineups?.away || []);
-        setPendingPlays(0);
-        if (data.game.status === 'live' || data.game.status === 'suspended' || data.game.status === 'final') {
-          setPhase('scoring');
-        }
-      });
+      const previous = liveRef.current ?? book?.base;
+      liveRef.current = snapshotFrom(data.game, data.events || [], data.lineups?.home || [], data.lineups?.away || [],
+        previous?.homeRoster ?? [], previous?.awayRoster ?? []);
+      setGame(data.game);
+      setGameState(data.state);
+      setEvents(data.events || []);
+      setHomeLineup(data.lineups?.home || []);
+      setAwayLineup(data.lineups?.away || []);
+      setPendingPlays(0);
+      if (['live', 'suspended', 'final'].includes(data.game.status)) setPhase('scoring');
     } catch (err: any) {
+      if (request !== stateRequest.current) return;
       const book = readBook(gameId);
       if (isUnreachableError(err) && book) {
         applyLocalBook(replayBook(book.base, book.pending));
@@ -754,16 +782,16 @@ export function LiveScoringPage() {
   }, [gameId]);
 
   const flushPending = useCallback(async (): Promise<'empty' | 'synced' | 'offline'> => {
-    let book = readBook(gameId);
+    let book = readBookForSync(gameId);
     if (!book || book.pending.length === 0) return 'empty';
     while (book.pending.length > 0) {
       try {
         await sendScoringOp(book.pending[0]);
       } catch (err) {
-        if (isUnreachableError(err)) return 'offline';
+        if (uploadUnconfirmed(err)) return 'offline';
         throw err;
       }
-      const next = shiftPending(gameId);
+      const next = shiftPending(gameId, book.pending[0].id);
       if (!next || next.pending.length === 0) return 'synced';
       book = next;
     }
@@ -771,62 +799,62 @@ export function LiveScoringPage() {
   }, [gameId, sendScoringOp]);
 
   const saveScoringOp = useCallback(async (draft: ScoringDraft): Promise<'synced' | 'queued'> => {
-    return withScoringLock(async () => {
-      const live = liveRef.current;
-      if (!live) throw new Error('Game is not loaded yet');
-      const queue = (snap: ScoringSnapshot, op: ScoringOp) => {
-        applyLocalBook(enqueueOp(gameId, snap, op));
-      };
+    // Capture the book the scorer actually saw, before waiting for another upload.
+    const live = liveRef.current;
+    if (!live || Number(live.game.id) !== gameId) throw new Error('Game is not loaded yet');
+    if (stuckFlushRef.current || uploadProblem) throw new Error('Resolve the paused upload before recording another play.');
+    return withScoringLock<'synced' | 'queued'>(async () => {
+      let flushed: 'empty' | 'synced' | 'offline';
       try {
-        const flushed = await flushPending();
-        if (flushed === 'offline') {
-          queue(live, materializeOp(draft, live));
-          return 'queued';
-        }
-        if (flushed === 'synced') {
-          stuckFlushRef.current = null;
-          setUploadProblem(null);
-          await loadState();
-        }
+        flushed = await flushPending();
       } catch (err) {
-        queue(live, materializeOp(draft, live));
-        if (isUnreachableError(err)) return 'queued';
+        // Do not append a new action behind a rejected one and then report it as failed.
         const message = err instanceof Error ? err.message : 'A saved play was rejected';
         stuckFlushRef.current = message;
         setUploadProblem(message);
-        throw err;
+        throw new Error(`New play not saved. ${message}`);
       }
-
-      const fresh = liveRef.current ?? live;
-      if (draft.kind === 'redo' && nextRedoEventNumber(fresh.events) == null) {
-        try {
-          await apiPost(`/admin/scoring/${gameId}/redo`, {});
-          await loadState();
-          return 'synced';
-        } catch (err) {
-          if (isUnreachableError(err)) throw new Error('No plays to redo on this phone');
-          throw err;
-        }
-      }
-
-      const op = materializeOp(draft, fresh);
-      queue(fresh, op);
-      try {
-        await sendScoringOp(op);
-        shiftPending(gameId);
+      if (flushed === 'synced') {
         stuckFlushRef.current = null;
         setUploadProblem(null);
         await loadState();
+      }
+      if (draft.kind === 'redo' && nextRedoEventNumber(live.events) == null) {
+        if (flushed === 'offline') throw new Error('No plays to redo on this phone');
+        await apiPost(`/admin/scoring/${gameId}/redo`, { clientOpId: newOpId() });
+        await loadState();
         return 'synced';
+      }
+
+      const op = materializeOp(draft, live);
+      applyLocalBook(enqueueOp(gameId, liveRef.current ?? live, op));
+      if (flushed === 'offline') return 'queued';
+      try {
+        await sendScoringOp(op);
       } catch (err) {
-        if (isUnreachableError(err)) return 'queued';
-        dropLastPending(gameId);
-        const book = readBook(gameId);
+        if (uploadUnconfirmed(err)) return 'queued';
+        const book = dropLastPending(gameId, op.id);
         if (book) applyLocalBook(replayBook(book.base, book.pending));
+        if (err instanceof ApiError && (err.status === 409 || err.status === 403)) {
+          cancelWizard();
+          await loadState();
+        }
         throw err;
       }
-    });
-  }, [gameId, applyLocalBook, flushPending, loadState, sendScoringOp]);
+
+      // Never roll back an accepted play if local acknowledgement or refresh fails.
+      try {
+        shiftPending(gameId, op.id);
+      } catch (err) {
+        setUploadProblem(err instanceof Error ? err.message : 'Could not update the saved book');
+        return 'queued';
+      }
+      stuckFlushRef.current = null;
+      setUploadProblem(null);
+      await loadState();
+      return 'synced';
+    }, gameId);
+  }, [gameId, applyLocalBook, flushPending, loadState, sendScoringOp, uploadProblem]);
 
   const saveEvent = useCallback(
     (body: Record<string, unknown>) => saveScoringOp({ kind: 'event', body }),
@@ -839,10 +867,14 @@ export function LiveScoringPage() {
     applyLocalBook(replayBook(book.base, book.pending));
   }, [gameId, applyLocalBook]);
 
-  useEffect(() => { loadState(); loadRosters(); }, [loadState, loadRosters]);
+  useEffect(() => {
+    if (!Number.isSafeInteger(gameId) || gameId <= 0) return;
+    void loadState();
+    void loadRosters();
+  }, [gameId, loadState, loadRosters]);
 
   useEffect(() => {
-    if (!game || bookSourceRef.current !== 'server' || pendingPlays > 0) return;
+    if (!game || game.id !== gameId || bookSourceRef.current !== 'server' || pendingPlays > 0) return;
     const existing = readBook(gameId);
     if (
       homeRoster.length + awayRoster.length === 0
@@ -869,14 +901,18 @@ export function LiveScoringPage() {
   }, [homeRoster, awayRoster, gameId, pendingPlays]);
 
   useEffect(() => {
+    if (pendingPlays === 0 || uploadProblem) return;
     let stopped = false;
+    let running = false;
     const run = () => {
+      if (running || stopped || navigator.onLine === false) return;
+      running = true;
       void withScoringLock(async () => {
         if (stopped) return;
         try {
           const result = await flushPending();
           if (stopped) return;
-          if (result === 'synced') {
+          if (result !== 'offline') {
             stuckFlushRef.current = null;
             setUploadProblem(null);
             await loadState();
@@ -890,7 +926,7 @@ export function LiveScoringPage() {
             alert(message);
           }
         }
-      });
+      }, gameId).finally(() => { running = false; });
     };
     const timer = window.setInterval(run, 12000);
     window.addEventListener('online', run);
@@ -899,7 +935,7 @@ export function LiveScoringPage() {
       window.clearInterval(timer);
       window.removeEventListener('online', run);
     };
-  }, [flushPending, loadState]);
+  }, [flushPending, loadState, gameId, pendingPlays, uploadProblem]);
   useEffect(() => {
     if (!isScorer || !game) return;
     if (game.isFinalized || game.status === 'final') {
@@ -1190,14 +1226,6 @@ export function LiveScoringPage() {
     };
   }, [phase, gameId, game?.homeTeamId, game?.awayTeamId, homeRoster.length, awayRoster.length]);
 
-  // Sync local count from server state
-  useEffect(() => {
-    if (gameState) {
-      setBalls(gameState.balls ?? 0);
-      setStrikes(gameState.strikes ?? 0);
-    }
-  }, [gameState?.balls, gameState?.strikes, gameState?.eventCount]);
-
   // Helper: create a pitch event in the DB
   const submitPitchEvent = async (detail: string) => {
     if (!currentBatter || currentBatter.playerId == null || !gameState) return;
@@ -1219,10 +1247,9 @@ export function LiveScoringPage() {
       selectOutcome('walk');
       return;
     }
-    setBalls(newBalls);
     setSubmitting(true);
-    try { await submitPitchEvent('ball'); await loadState(); }
-    catch (err: any) { alert(err.message); setBalls(balls); }
+    try { await submitPitchEvent('ball'); }
+    catch (err: any) { alert(err.message); }
     finally { setSubmitting(false); }
   };
 
@@ -1234,20 +1261,18 @@ export function LiveScoringPage() {
       selectOutcome(detail === 'called_strike' ? 'strikeout_looking' : 'strikeout_swinging');
       return;
     }
-    setStrikes(strikes + 1);
     setSubmitting(true);
-    try { await submitPitchEvent(detail); await loadState(); }
-    catch (err: any) { alert(err.message); setStrikes(strikes); }
+    try { await submitPitchEvent(detail); }
+    catch (err: any) { alert(err.message); }
     finally { setSubmitting(false); }
   };
 
   const handleFoul = async () => {
     if (submitting || !currentBatter || currentBatter.playerId == null || !gameState) return;
     if ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide) return;
-    if (strikes < 2) setStrikes(strikes + 1);
     setSubmitting(true);
-    try { await submitPitchEvent('foul'); await loadState(); }
-    catch (err: any) { alert(err.message); setStrikes(strikes); }
+    try { await submitPitchEvent('foul'); }
+    catch (err: any) { alert(err.message); }
     finally { setSubmitting(false); }
   };
 
@@ -1264,7 +1289,7 @@ export function LiveScoringPage() {
     return pitches.reverse();
   }, [events, gameState]);
 
-  const pitchDisabled = submitting || historyBusy ||
+  const pitchDisabled = submitting || historyBusy || !!uploadProblem ||
     ((currentBatter?.bats || '').trim().toUpperCase() === 'S' && !switchBatSide);
   const pitchActions = [
     { label: 'BALL', key: 'B', run: handleBall, tone: 'border-emerald-500/60 bg-emerald-800 hover:bg-emerald-700' },
@@ -1608,7 +1633,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       setRunnerActionOutType(null); setRunnerActionFielding([]);
       setRunnerQuestions([]); setCurrentRunnerIdx(0);
       setStep('pitch');
-      await loadState();
     } catch (err: any) { alert(err.message || 'Failed'); }
     finally { setSubmitting(false); }
   };
@@ -1697,7 +1721,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       setActiveRunnerBase(null); setRunnerActionType(null); setRunnerActionDest(null);
       setRunnerActionOutType(null); setRunnerActionFielding([]);
       setStep('pitch');
-      await loadState();
     } catch (err: any) { alert(err.message || 'Failed'); }
     finally { setSubmitting(false); }
   };
@@ -1715,7 +1738,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         subKind: 'defensive',
       } });
       setSubPosition(null); setSubTeamId(null); setStep('pitch');
-      await loadState(); await loadRosters();
+      await loadRosters();
     } catch (err: any) { alert(err.message || 'Sub failed'); }
   };
 
@@ -1761,7 +1784,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       setSubPosition(null);
       setSubTeamId(null);
       setStep('pitch');
-      await loadState();
     } catch (err: any) { alert(err.message || 'Swap failed'); }
   };
 
@@ -1780,7 +1802,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         subKind: 'offensive',
       } });
       setSubBattingSlot(null); setSubTeamId(null); setStep('pitch');
-      await loadState(); await loadRosters();
+      await loadRosters();
     } catch (err: any) { alert(err.message || 'Sub failed'); }
   };
 
@@ -1957,11 +1979,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         errorsOnPlay,
         ...(paSide ? { batterSide: paSide } : {}),
       });
-      setBalls(0); setStrikes(0); setStep('pitch'); setSelectedEvent(null);
+      setStep('pitch'); setSelectedEvent(null);
       setFieldingPositions([]); setRunnerQuestions([]); setCurrentRunnerIdx(0);
       setBetweenPitchEvent(null);
       setHitLocationX(null); setHitLocationY(null); setHitType(null); setHitHardness(null);
-      await loadState();
     } catch (err: any) { alert(err.message || 'Failed'); } finally { setSubmitting(false); }
   };
 
@@ -2006,7 +2027,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     setHistoryBusy(true);
     try {
       await saveScoringOp({ kind: 'undo' });
-      await loadState();
       cancelWizard();
     } catch (err: any) { alert(err.message); }
     finally { setHistoryBusy(false); }
@@ -2016,7 +2036,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     setHistoryBusy(true);
     try {
       await saveScoringOp({ kind: 'redo' });
-      await loadState();
       cancelWizard();
     } catch (err: any) { alert(err.message); }
     finally { setHistoryBusy(false); }
@@ -2026,11 +2045,11 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     try {
       await withScoringLock(async () => {
         const flushed = await flushPending();
-        if (flushed === 'offline' || (readBook(gameId)?.pending.length ?? 0) > 0) {
+        if (flushed === 'offline' || (readBookForSync(gameId)?.pending.length ?? 0) > 0) {
           throw new Error('Plays saved on this phone are not on the server yet. Finalize after they upload.');
         }
         await apiPost(`/admin/scoring/${gameId}/finalize`, {});
-      });
+      }, gameId);
       alert('Game finalized!');
       navigate('/games');
     } catch (err: any) { alert(err.message); }
@@ -2055,7 +2074,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         runnerFirstId: null, runnerSecondId: null, runnerThirdId: null,
         runnersScored: [], eventDetail: 'End of half inning (manual)',
       });
-      setBalls(0); setStrikes(0); cancelWizard(); await loadState();
+      cancelWizard();
     } catch (err: any) { alert(err.message || 'Failed'); } finally { setSubmitting(false); }
   };
   const openAdjustScore = () => {
@@ -2067,7 +2086,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     try {
       if (!confirm('Adjust the team score only? Player runs, RBIs, and pitcher runs are not changed by this correction.')) return;
       await saveScoringOp({ kind: 'adjust-score', body: { homeScore: adjustHome, awayScore: adjustAway } });
-      cancelWizard(); await loadState();
+      cancelWizard();
     } catch (err: any) { alert(err.message || 'Failed to adjust score'); }
   };
   const handleMiscEvent = async (eventType: string, detail: string) => {
@@ -2121,7 +2140,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
             ...(miscSide ? { batterSide: miscSide } : {}),
           });
           cancelWizard();
-          await loadState();
           return;
         }
       }
@@ -2134,7 +2152,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         runnersScored: [], eventDetail: detail,
         ...(miscSide ? { batterSide: miscSide } : {}),
       });
-      cancelWizard(); await loadState();
+      cancelWizard();
     } catch (err: any) { alert(err.message || 'Failed'); } finally { setSubmitting(false); }
   };
   const cancelWizard = () => { setStep('pitch'); setSelectedEvent(null); setFieldingPositions([]); setRunnerQuestions([]); setCurrentRunnerIdx(0); setActiveRunnerBase(null); setRunnerActionType(null); setRunnerActionDest(null); setRunnerActionOutType(null); setRunnerActionFielding([]); setSubPosition(null); setSubTeamId(null); setSubBattingSlot(null); setPendingPositionChanges([]); setRunnerOutSafeTab('safe'); setRunnerSafeDest(null); setHitLocationX(null); setHitLocationY(null); setHitType(null); setHitHardness(null); setBetweenPitchEvent(null); setBetweenPitchInitiatorRunnerId(null); setOutSafeMorePage(false); setRunnerOutPendingType(null); setRunnerOutFielding([]); setRunnerAdvanceErrorPending(null); setRunnerAdvanceErrorFielding([]); setMiscGhostRunnerId(null); };
@@ -2168,7 +2186,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         ...(miscSide ? { batterSide: miscSide } : {}),
       });
       cancelWizard();
-      await loadState();
     } catch (err: any) {
       alert(err.message || 'Failed');
     } finally {
@@ -2207,7 +2224,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
   };
 
   const submitLineupAdjust = async () => {
-    if ((readBook(gameId)?.pending.length ?? 0) > 0) {
+    if (pendingPlays > 0 || (readBook(gameId)?.pending.length ?? 0) > 0) {
       alert('Upload the plays saved on this phone before changing the lineup here.');
       return;
     }
@@ -2241,21 +2258,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     }
   };
 
-  if (game && pendingPlays === 0 && bookSourceRef.current === 'server') {
-    const snap = snapshotFrom(game, events, homeLineup, awayLineup, homeRoster, awayRoster);
-    const prev = liveRef.current;
-    if (
-      snap.homeRoster.length + snap.awayRoster.length === 0
-      && prev
-      && prev.homeRoster.length + prev.awayRoster.length > 0
-    ) {
-      snap.homeRoster = prev.homeRoster;
-      snap.awayRoster = prev.awayRoster;
-    }
-    liveRef.current = snap;
-  }
-
-  if (!gameIdStr || Number.isNaN(gameId) || gameId <= 0) {
+  if (!gameIdStr || !Number.isSafeInteger(gameId) || gameId <= 0) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 h-screen bg-scoring-canvas px-4 scoring-app">
         <p className="text-red-400 text-center">Invalid game link.</p>
@@ -2729,16 +2732,31 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       {(pendingPlays > 0 || uploadProblem) && (
         <div className="shrink-0 border-b border-amber-400/30 bg-amber-500/15 px-3 py-1.5 text-center text-[11px] font-semibold text-amber-100">
           {pendingPlays > 0
-            ? `${pendingPlays} ${pendingPlays === 1 ? 'play' : 'plays'} saved on this phone. They upload when the connection is back.`
+            ? `${pendingPlays} ${pendingPlays === 1 ? 'play' : 'plays'} saved on this phone. ${uploadProblem ? 'Upload paused.' : 'Waiting for upload.'}`
             : 'A saved play could not be uploaded.'}
           {uploadProblem ? ` ${uploadProblem}` : ''}
+          {uploadProblem && (
+            <button type="button" className="ml-2 underline" onClick={() => {
+              stuckFlushRef.current = null;
+              setUploadProblem(null);
+              void withScoringLock(async () => {
+                try {
+                  if (await flushPending() !== 'offline') await loadState();
+                } catch (err) {
+                  setUploadProblem(err instanceof Error ? err.message : 'Could not upload saved plays');
+                }
+              }, gameId);
+            }}>Retry upload</button>
+          )}
           {uploadProblem && (
             <button
               type="button"
               className="ml-2 underline"
               onClick={() => {
                 if (!confirm('Throw away the plays saved on this phone and load the game from the server?')) return;
-                discardBook(gameId);
+                try { discardBook(gameId); }
+                catch { alert('Cannot remove the saved copy. Check your browser storage.'); return; }
+                stuckFlushRef.current = null;
                 bookSourceRef.current = 'none';
                 liveRef.current = null;
                 setUploadProblem(null);
@@ -3133,7 +3151,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                         fieldingSequence: null, runnerFirstId: gameState.bases.first, runnerSecondId: gameState.bases.second, runnerThirdId: gameState.bases.third,
                         runnersScored: [],
                       });
-                      await loadState();
                     } catch (err: any) { alert(err.message || 'Failed'); }
                     setSubmitting(false);
                   }} disabled={submitting}
@@ -4344,7 +4361,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                     <div className="flex items-center gap-2">
                       <button onClick={() => setAdjustAway(Math.max(0, adjustAway - 1))} className="w-8 h-8 bg-white/10 hover:bg-white/20 rounded text-white font-bold">−</button>
                       <span className="text-2xl font-bold text-white tabular-nums w-8 text-center">{adjustAway}</span>
-                      <button onClick={() => setAdjustAway(adjustAway + 1)} className="w-8 h-8 bg-white/10 hover:bg-white/20 rounded text-white font-bold">+</button>
+                      <button onClick={() => setAdjustAway(Math.min(99, adjustAway + 1))} className="w-8 h-8 bg-white/10 hover:bg-white/20 rounded text-white font-bold">+</button>
                     </div>
                   </div>
                   <span className="text-white/20 text-lg">—</span>
@@ -4353,7 +4370,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                     <div className="flex items-center gap-2">
                       <button onClick={() => setAdjustHome(Math.max(0, adjustHome - 1))} className="w-8 h-8 bg-white/10 hover:bg-white/20 rounded text-white font-bold">−</button>
                       <span className="text-2xl font-bold text-white tabular-nums w-8 text-center">{adjustHome}</span>
-                      <button onClick={() => setAdjustHome(adjustHome + 1)} className="w-8 h-8 bg-white/10 hover:bg-white/20 rounded text-white font-bold">+</button>
+                      <button onClick={() => setAdjustHome(Math.min(99, adjustHome + 1))} className="w-8 h-8 bg-white/10 hover:bg-white/20 rounded text-white font-bold">+</button>
                     </div>
                   </div>
                 </div>

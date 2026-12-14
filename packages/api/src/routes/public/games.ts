@@ -577,6 +577,58 @@ export async function gamesRoutes(app: FastifyInstance) {
     }
   });
 
+  // Viewers of a game tend to refresh together after a socket update. Share
+  // only concurrent reads and never reuse a completed snapshot on a later read.
+  async function loadPublicEvents(id: number) {
+    const evts = await db
+      .select()
+      .from(gameEvents)
+      .where(and(eq(gameEvents.gameId, id), eq(gameEvents.isDeleted, false)))
+      .orderBy(gameEvents.eventNumber);
+
+    // Collect unique player IDs to resolve names
+    const playerIds = new Set<number>();
+    for (const e of evts) {
+      if (e.batterId) playerIds.add(e.batterId);
+      if (e.pitcherId) playerIds.add(e.pitcherId);
+      if (e.runnerFirstId) playerIds.add(e.runnerFirstId);
+      if (e.runnerSecondId) playerIds.add(e.runnerSecondId);
+      if (e.runnerThirdId) playerIds.add(e.runnerThirdId);
+      const rs = (e.runnersScored as number[]) || [];
+      for (const r of rs) playerIds.add(r);
+    }
+
+    const playerMap: Record<number, string> = {};
+    const batsMap: Record<number, string | null> = {};
+    if (playerIds.size > 0) {
+      const ids = [...playerIds];
+      const allPlayers = await db.select({
+        id: players.id,
+        firstName: players.firstName,
+        lastName: players.lastName,
+        bats: players.bats,
+      })
+        .from(players)
+        .where(inArray(players.id, ids));
+      for (const p of allPlayers) {
+        playerMap[p.id] = `${p.firstName} ${p.lastName}`;
+        batsMap[p.id] = p.bats ?? null;
+      }
+    }
+
+    return evts.map(({ createdBy: _staffId, ...e }) => ({
+      ...e,
+      batterName: e.batterId ? playerMap[e.batterId] || null : null,
+      batterBats: e.batterId ? batsMap[e.batterId] ?? null : null,
+      pitcherName: e.pitcherId ? playerMap[e.pitcherId] || null : null,
+      runnerFirstName: e.runnerFirstId ? playerMap[e.runnerFirstId] || null : null,
+      runnerSecondName: e.runnerSecondId ? playerMap[e.runnerSecondId] || null : null,
+      runnerThirdName: e.runnerThirdId ? playerMap[e.runnerThirdId] || null : null,
+      runnersScoredNames: ((e.runnersScored as number[]) || []).map(id => playerMap[id] || `#${id}`),
+    }));
+  }
+  const inFlightEvents = createScoreboardSnapshotCache<Awaited<ReturnType<typeof loadPublicEvents>>>(0);
+
   // GET /:id/events - get all non-deleted events for this game, ordered by eventNumber
   app.get<{ Params: { id: string } }>('/:id/events', async (request, reply) => {
     try {
@@ -585,54 +637,7 @@ export async function gamesRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'Invalid game id' });
       }
 
-      const evts = await db
-        .select()
-        .from(gameEvents)
-        .where(and(eq(gameEvents.gameId, id), eq(gameEvents.isDeleted, false)))
-        .orderBy(gameEvents.eventNumber);
-
-      // Collect unique player IDs to resolve names
-      const playerIds = new Set<number>();
-      for (const e of evts) {
-        if (e.batterId) playerIds.add(e.batterId);
-        if (e.pitcherId) playerIds.add(e.pitcherId);
-        if (e.runnerFirstId) playerIds.add(e.runnerFirstId);
-        if (e.runnerSecondId) playerIds.add(e.runnerSecondId);
-        if (e.runnerThirdId) playerIds.add(e.runnerThirdId);
-        const rs = (e.runnersScored as number[]) || [];
-        for (const r of rs) playerIds.add(r);
-      }
-
-      const playerMap: Record<number, string> = {};
-      const batsMap: Record<number, string | null> = {};
-      if (playerIds.size > 0) {
-        const ids = [...playerIds];
-        const allPlayers = await db.select({
-          id: players.id,
-          firstName: players.firstName,
-          lastName: players.lastName,
-          bats: players.bats,
-        })
-          .from(players)
-          .where(inArray(players.id, ids));
-        for (const p of allPlayers) {
-          playerMap[p.id] = `${p.firstName} ${p.lastName}`;
-          batsMap[p.id] = p.bats ?? null;
-        }
-      }
-
-      const enriched = evts.map(e => ({
-        ...e,
-        batterName: e.batterId ? playerMap[e.batterId] || null : null,
-        batterBats: e.batterId ? batsMap[e.batterId] ?? null : null,
-        pitcherName: e.pitcherId ? playerMap[e.pitcherId] || null : null,
-        runnerFirstName: e.runnerFirstId ? playerMap[e.runnerFirstId] || null : null,
-        runnerSecondName: e.runnerSecondId ? playerMap[e.runnerSecondId] || null : null,
-        runnerThirdName: e.runnerThirdId ? playerMap[e.runnerThirdId] || null : null,
-        runnersScoredNames: ((e.runnersScored as number[]) || []).map(id => playerMap[id] || `#${id}`),
-      }));
-
-      return reply.send(enriched);
+      return reply.send(await inFlightEvents(id, () => loadPublicEvents(id)));
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch events' });
