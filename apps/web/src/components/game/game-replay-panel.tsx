@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Pause, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react';
 import { GameReplay3D } from './game-replay-3d';
 import { type ReplayPlay } from './game-replay';
 import { advanceReplay, findReplayEvent, reconcileReplay, replayPosition, type ReplayFrame, type ReplayPosition } from './game-replay-clock';
@@ -21,7 +22,7 @@ interface GameReplayPanelProps {
   listRef: RefObject<HTMLDivElement | null>;
 }
 
-const button = 'min-h-11 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-alt disabled:cursor-not-allowed disabled:opacity-40';
+const button = 'inline-flex size-11 shrink-0 items-center justify-center rounded-full text-slate-100 transition-colors hover:bg-white/10 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-30';
 
 export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange, listRef }: GameReplayPanelProps) {
   const { locale, messages: m } = useI18n();
@@ -109,14 +110,6 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange,
     return () => observer.disconnect();
   }, [follow, playId, eventId, listRef]);
 
-  const textOnly = Boolean(
-    beat
-    && beat.ball.type === 'hidden'
-    && beat.runners.length === 0
-    && beat.fielderMoves.length === 0
-    && beat.throws.length === 0,
-  );
-
   const go = (delta: number) => {
     const next = Math.max(0, Math.min(plays.length - 1, clock.current.index + delta));
     if (next !== clock.current.index) publish(replayPosition(next));
@@ -128,55 +121,72 @@ export function GameReplayPanel({ plays, jumpEventId, jumpNonce, onActiveChange,
   };
 
   if (plays.length === 0) {
-    return <p className="mb-4 text-sm text-text-muted">{m.replay.empty}</p>;
+    return <p className="p-5 text-sm text-text-muted">{m.replay.empty}</p>;
   }
 
+  const counter = fill(m.replay.counter, { n: Math.min(index + 1, plays.length), total: plays.length });
+  const action = playing ? m.replay.pauseAria : finished ? m.replay.restartAria : m.replay.playAria;
+  const ActionIcon = playing ? Pause : finished ? RotateCcw : Play;
+  const caption = beat?.caption || play?.title;
+  const batter = beat?.ball.type === 'pitch' && beat.batterStays ? beat.batter?.name : null;
+
   return (
-    <div className="mb-4">
+    <section aria-label={m.game.replay} className="min-w-0 overflow-hidden rounded-xl bg-[#102339] text-white shadow-sm ring-1 ring-slate-900/10">
       <GameReplay3D
         frame={frame}
         invalidateRef={invalidateField}
-        caption={beat?.caption || play?.title || ''}
-        prominent={textOnly}
+        inning={play ? halfFull(locale, play.half, play.inning) : m.game.replay}
       />
-      <div className="mx-auto mt-3 max-w-4xl rounded-xl border border-border bg-surface-alt/60 p-3">
-        <p className="text-sm font-semibold tabular-nums text-text">
-          {fill(m.replay.counter, { n: Math.min(index + 1, plays.length), total: plays.length })}
-          {play && <span className="font-normal text-text-muted"> · {halfFull(locale, play.half, play.inning)}</span>}
-        </p>
+      <div className="px-3 pb-2.5 pt-3 sm:px-4">
+        <div className="flex min-h-11 items-start justify-between gap-3">
+          <p className="min-w-0 text-sm font-semibold leading-5 [overflow-wrap:anywhere] sm:text-base sm:leading-5">
+            {batter && <span className="mr-2 text-sky-200">{batter}</span>}
+            {caption}
+          </p>
+          <span className="shrink-0 pt-0.5 text-xs font-medium tabular-nums text-slate-300">{counter}</span>
+        </div>
         <input type="range" min={1} max={plays.length} step={1} value={Math.min(index + 1, plays.length)}
           aria-label={m.replay.seek} disabled={plays.length < 2}
-          aria-valuetext={fill(m.replay.counter, { n: index + 1, total: plays.length })}
+          aria-valuetext={counter}
           onChange={(event) => {
             setPlaying(false);
             publish(replayPosition(Number(event.currentTarget.value) - 1));
           }}
-          className="my-1 h-8 w-full cursor-pointer accent-current text-text disabled:cursor-default disabled:opacity-40" />
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={`${button} font-bold`} onClick={toggle}
-            aria-label={playing ? m.replay.pauseAria : finished ? m.replay.restartAria : m.replay.playAria}>
-            {playing ? m.replay.pause : finished ? m.replay.restart : m.replay.play}
-          </button>
-          <button type="button" className={button} onClick={() => go(-1)} aria-label={m.replay.previousAria} disabled={index === 0}>
-            {m.replay.previous}
-          </button>
-          <button type="button" className={button} onClick={() => go(1)} aria-label={m.replay.nextAria} disabled={index >= plays.length - 1}>
-            {m.replay.next}
-          </button>
-          <select aria-label={m.replay.speed} className={button} value={speed} onChange={(event) => setSpeed(Number(event.currentTarget.value))}>
+          className="block h-7 w-full cursor-pointer accent-sky-400 [color-scheme:dark] disabled:cursor-default disabled:opacity-40" />
+        <div className="flex flex-wrap items-center justify-between gap-1 py-1">
+          <div className="flex items-center gap-1">
+            <button type="button" className={button} onClick={() => go(-1)} aria-label={m.replay.previousAria} title={m.replay.previous} disabled={index === 0}>
+              <SkipBack size={18} fill="currentColor" aria-hidden="true" />
+            </button>
+            <button type="button" className="inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-sky-300 text-[#102339] transition-colors hover:bg-sky-200 focus-visible:outline-white"
+              onClick={toggle} aria-label={action} title={action}>
+              <ActionIcon size={21} fill={finished ? 'none' : 'currentColor'} aria-hidden="true" />
+            </button>
+            <button type="button" className={button} onClick={() => go(1)} aria-label={m.replay.nextAria} title={m.replay.next} disabled={index >= plays.length - 1}>
+              <SkipForward size={18} fill="currentColor" aria-hidden="true" />
+            </button>
+          </div>
+          <select aria-label={m.replay.speed} title={m.replay.speed}
+            className="min-h-10 cursor-pointer rounded-lg border border-white/15 bg-[#20374f] px-2 text-sm font-semibold tabular-nums text-white"
+            value={speed} onChange={(event) => setSpeed(Number(event.currentTarget.value))}>
             {[0.75, 1, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate.toLocaleString(locale)}×</option>)}
           </select>
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">
-          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2">
-            <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.currentTarget.checked)} />
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-white/15 pt-1.5 text-xs text-slate-200">
+          <button type="button" role="switch" aria-checked={follow} onClick={() => setFollow(!follow)}
+            className="inline-flex min-h-9 items-center gap-2 text-left hover:text-white">
+            <span aria-hidden="true" className={`flex h-4 w-7 rounded-full p-0.5 ${follow ? 'justify-end bg-sky-300' : 'bg-slate-500'}`}>
+              <span className={`size-3 rounded-full ${follow ? 'bg-slate-900' : 'bg-white'}`} />
+            </span>
             {m.replay.follow}
-          </label>
-          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-green-500" /> {m.replay.hit}</span>
-          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-red-500" /> {m.replay.out}</span>
-          <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-500" /> {m.replay.error}</span>
+          </button>
+          <div className="flex flex-wrap gap-3">
+            <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-green-400" />{m.replay.hit}</span>
+            <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-red-400" />{m.replay.out}</span>
+            <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-blue-400" />{m.replay.error}</span>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
