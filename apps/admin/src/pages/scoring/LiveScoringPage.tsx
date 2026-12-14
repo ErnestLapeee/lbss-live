@@ -4568,17 +4568,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         </div>
 
         <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-l border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
-          <div className="max-h-[50%] shrink-0 overflow-hidden">
-            {renderClubLineup('away')}
-          </div>
-          <div className="mt-2 min-h-0 flex-1 overflow-y-auto border-t border-white/5 pt-1 text-[9px]">
-            {events.filter((evt) => !evt.isDeleted).slice().reverse().map(evt => (
-              <div key={evt.eventNumber} className="border-b border-white/[0.03] py-0.5 leading-tight text-white/35">
-                <span className="text-white/20">{evt.half === 'top' ? '▲' : '▼'}{evt.inning}</span>{' '}
-                {formatScoringMiniPbpLine(evt, game)}
-              </div>
-            ))}
-          </div>
+          {renderClubLineup('away')}
         </div>
       </div>
 
