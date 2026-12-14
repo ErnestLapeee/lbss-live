@@ -1561,6 +1561,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       let runnerThirdId = gameState.bases.third;
       let runsScored = 0;
       const runnersScored: number[] = [];
+      const runnerScoredReasons: string[] = [];
 
       const detailParts: string[] = [];
       const putoutFielderIds: number[] = [];
@@ -1588,7 +1589,12 @@ function needsRunnerAdvanceErrorFieldingPrompt(
               if (fielder && fielder.playerId != null) errorFielderIds.push(fielder.playerId);
             }
           }
-          if (r.destination === 'home') { runnersScored.push(r.playerId); runsScored++; detailParts.push(`${r.playerName} scores${eStr}`); }
+          if (r.destination === 'home') {
+            runnersScored.push(r.playerId);
+            runnerScoredReasons.push(r.advanceReason && r.advanceReason !== 'on_play' ? r.advanceReason : action);
+            runsScored++;
+            detailParts.push(`${r.playerName} scores${eStr}`);
+          }
           else if (r.destination === 'third') { runnerThirdId = r.playerId; detailParts.push(`${r.playerName}${stayed ? ' stays at 3rd' : ' to 3rd'}${eStr}`); }
           else if (r.destination === 'second') { runnerSecondId = r.playerId; detailParts.push(`${r.playerName}${stayed ? ' stays at 2nd' : ' to 2nd'}${eStr}`); }
           else if (r.destination === 'first') { runnerFirstId = r.playerId; detailParts.push(`${r.playerName} stays at 1st${eStr}`); }
@@ -1619,7 +1625,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         pitcherId: currentPitcher?.playerId,
         inning: gameState.inning, half: gameState.half, rbi: 0, runsScored,
         outsRecorded, balls, strikes,
-        runnerFirstId, runnerSecondId, runnerThirdId, runnersScored,
+        runnerFirstId, runnerSecondId, runnerThirdId, runnersScored, runnerScoredReasons,
         eventDetail: detail,
         putoutFielderIds: uniqNums(putoutFielderIds), assistFielderIds: uniqNums(assistFielderIds), errorFielderIds: uniqueErrorFielderIds,
         fieldingSequence: fsErr,

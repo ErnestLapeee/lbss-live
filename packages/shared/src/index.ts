@@ -4,6 +4,7 @@ export * from './game-engine/index.js';
 export * from './types/index.js';
 export * from './validators/index.js';
 export * from './scoring/pitching-from-events.js';
+export * from './scoring/earned-runs-rule-916.js';
 export * from './scoring/batting-from-events.js';
 export * from './scoring/pickoff-credit.js';
 export * from './scoring/youth-rules.js';
