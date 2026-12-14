@@ -1,8 +1,14 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import { useAdminSeason } from '@/context/AdminSeasonContext';
 import { EuropeanDateInput } from '@/components/EuropeanDateInput';
 import { formatShortDate } from '@/lib/localeDisplay';
+import {
+  compareDirectoryPlayers,
+  paymentFromRosters,
+  type DirectorySortKey,
+  type SeasonPayment,
+} from '@/lib/player-directory';
 
 interface Player {
   id: number;
@@ -16,18 +22,6 @@ interface Player {
   weightKg: number | null;
   bio: string | null;
   isActive: boolean;
-}
-
-interface Season {
-  id: number;
-  name: string;
-  year: number;
-  isActive: boolean;
-}
-
-interface LicenseInfo {
-  playerId: number;
-  paymentStatus: string;
 }
 
 interface AccoladeRow {
@@ -47,19 +41,54 @@ function honorText(row: AccoladeRow): string {
   return 'Honor';
 }
 
+function SortHeader({
+  label,
+  sortKey,
+  activeKey,
+  direction,
+  onSort,
+  align = 'left',
+}: {
+  label: string;
+  sortKey: DirectorySortKey;
+  activeKey: DirectorySortKey;
+  direction: 'asc' | 'desc';
+  onSort: (key: DirectorySortKey) => void;
+  align?: 'left' | 'center';
+}) {
+  const active = activeKey === sortKey;
+  return (
+    <th
+      className={`px-4 py-3 font-semibold text-text-muted ${align === 'center' ? 'text-center' : 'text-left'}`}
+      aria-sort={active ? (direction === 'asc' ? 'ascending' : 'descending') : 'none'}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={`inline-flex items-center gap-1 hover:text-text ${align === 'center' ? 'justify-center' : ''}`}
+      >
+        {label}
+        <span className={active ? 'text-text' : 'text-transparent'} aria-hidden>{direction === 'asc' ? '↑' : '↓'}</span>
+      </button>
+    </th>
+  );
+}
+
 const BATS_OPTIONS = ['R', 'L', 'S'];
 const THROWS_OPTIONS = ['R', 'L', 'S'];
 
 export function PlayersPage() {
-  const { selectedSeasonId } = useAdminSeason();
+  const { selectedSeasonId, selectedSeason } = useAdminSeason();
   const [players, setPlayers] = useState<Player[]>([]);
-  const [licenseMap, setLicenseMap] = useState<Map<number, string>>(new Map());
+  const [payment, setPayment] = useState<Map<number, SeasonPayment>>(new Map());
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Player | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [sortKey, setSortKey] = useState<DirectorySortKey>('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [honors, setHonors] = useState<AccoladeRow[]>([]);
   const [honorYear, setHonorYear] = useState(String(new Date().getFullYear()));
   const [honorLabel, setHonorLabel] = useState('');
@@ -69,39 +98,29 @@ export function PlayersPage() {
     bats: '', throws: '', heightCm: '', weightKg: '', bio: '',
   });
 
-  const loadPlayers = async () => {
+  const loadPlayers = useCallback(async () => {
     setLoading(true);
     try {
       const playersData = await apiGet<Player[]>('/admin/players');
       setPlayers(Array.isArray(playersData) ? playersData : []);
+      if (!selectedSeasonId) {
+        setPayment(new Map());
+      } else {
+        const rosters = await apiGet<Array<{ players: Array<{ playerId: number; licensePaid: string | null }> }>>(
+          `/admin/teams/rosters?seasonId=${selectedSeasonId}`,
+        );
+        setPayment(paymentFromRosters(Array.isArray(rosters) ? rosters : []));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load');
     } finally {
       setLoading(false);
     }
-  };
-
-  const loadLicenses = useCallback(async () => {
-    if (!selectedSeasonId) { setLicenseMap(new Map()); return; }
-    try {
-      const data = await apiGet<LicenseInfo[]>(`/admin/licenses?seasonId=${selectedSeasonId}`);
-      const map = new Map<number, string>();
-      if (Array.isArray(data)) {
-        for (const lic of data) {
-          map.set(lic.playerId, lic.paymentStatus);
-        }
-      }
-      setLicenseMap(map);
-    } catch { /* ignore - licenses endpoint may not have data yet */ }
   }, [selectedSeasonId]);
 
   useEffect(() => {
-    loadPlayers();
-  }, []);
-
-  useEffect(() => {
-    loadLicenses();
-  }, [loadLicenses]);
+    void loadPlayers();
+  }, [loadPlayers]);
 
   const openCreate = () => {
     setEditing(null);
@@ -208,11 +227,21 @@ export function PlayersPage() {
     }
   };
 
-  const filtered = players.filter(p => {
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return `${p.firstName} ${p.lastName}`.toLowerCase().includes(q);
-  });
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matched = q
+      ? players.filter((player) => `${player.firstName} ${player.lastName}`.toLowerCase().includes(q))
+      : players;
+    return [...matched].sort((a, b) => compareDirectoryPlayers(a, b, sortKey, sortDir, payment));
+  }, [players, payment, search, sortDir, sortKey]);
+
+  const toggleSort = (key: DirectorySortKey) => {
+    if (sortKey === key) setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
 
   const inputClass =
     'w-full px-3 py-2 border border-border rounded-lg bg-surface-alt text-sm focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent';
@@ -234,6 +263,11 @@ export function PlayersPage() {
           onChange={e => setSearch(e.target.value)}
           className="w-full max-w-sm px-3 py-2 border border-border rounded-lg bg-surface text-sm focus:outline-none focus:ring-2 focus:ring-accent"
         />
+        <p className="text-xs text-text-muted">
+          {selectedSeason
+            ? `Paid or unpaid for ${selectedSeason.name}, from the team rosters.`
+            : 'Choose a season at the top to see who has paid.'}
+        </p>
       </div>
 
       {error && (
@@ -246,25 +280,24 @@ export function PlayersPage() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-surface-alt">
-              <th className="px-4 py-3 text-left font-semibold text-text-muted">Name</th>
-              <th className="px-4 py-3 text-left font-semibold text-text-muted">Nationality</th>
-              <th className="px-4 py-3 text-left font-semibold text-text-muted">B/T</th>
-              <th className="px-4 py-3 text-left font-semibold text-text-muted">DOB</th>
-              <th className="px-4 py-3 text-center font-semibold text-text-muted">License</th>
-              <th className="px-4 py-3 text-left font-semibold text-text-muted">Active</th>
+              <SortHeader label="Name" sortKey="name" activeKey={sortKey} direction={sortDir} onSort={toggleSort} />
+              <SortHeader label="Nationality" sortKey="nationality" activeKey={sortKey} direction={sortDir} onSort={toggleSort} />
+              <SortHeader label="B/T" sortKey="bats" activeKey={sortKey} direction={sortDir} onSort={toggleSort} />
+              <SortHeader label="DOB" sortKey="dob" activeKey={sortKey} direction={sortDir} onSort={toggleSort} />
+              <SortHeader label="Paid" sortKey="payment" activeKey={sortKey} direction={sortDir} onSort={toggleSort} align="center" />
               <th className="px-4 py-3 text-left font-semibold text-text-muted">Actions</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td className="px-4 py-8 text-center text-text-muted" colSpan={7}>Loading...</td></tr>
+              <tr><td className="px-4 py-8 text-center text-text-muted" colSpan={6}>Loading...</td></tr>
             ) : filtered.length === 0 ? (
-              <tr><td className="px-4 py-8 text-center text-text-muted" colSpan={7}>
+              <tr><td className="px-4 py-8 text-center text-text-muted" colSpan={6}>
                 {search ? 'No players match your search.' : 'No players yet. Create your first player.'}
               </td></tr>
             ) : (
               filtered.map(p => {
-                const licStatus = licenseMap.get(p.id);
+                const seasonPayment = selectedSeasonId ? payment.get(p.id) ?? null : null;
                 return (
                   <tr key={p.id} className="border-b border-border hover:bg-surface-alt/50">
                     <td className="px-4 py-3 font-medium">{p.firstName} {p.lastName}</td>
@@ -272,26 +305,19 @@ export function PlayersPage() {
                     <td className="px-4 py-3 text-text-muted">{[p.bats, p.throws].filter(Boolean).join('/') || '—'}</td>
                     <td className="px-4 py-3 text-text-muted">{formatShortDate(p.dateOfBirth)}</td>
                     <td className="px-4 py-3 text-center">
-                      {!selectedSeasonId ? (
-                        <span className="text-xs text-text-muted">—</span>
-                      ) : licStatus === 'paid' ? (
+                      {seasonPayment === 'paid' ? (
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-green-600">
                           <span className="w-2 h-2 rounded-full bg-green-500" />
                           Paid
                         </span>
-                      ) : licStatus ? (
+                      ) : seasonPayment === 'unpaid' ? (
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-500">
                           <span className="w-2 h-2 rounded-full bg-red-500" />
                           Unpaid
                         </span>
                       ) : (
-                        <span className="text-xs text-text-muted">No license</span>
+                        <span className="text-xs text-text-muted">—</span>
                       )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${p.isActive ? 'bg-green-500/20 text-green-600' : 'bg-red-500/20 text-red-600'}`}>
-                        {p.isActive ? 'Active' : 'Inactive'}
-                      </span>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
