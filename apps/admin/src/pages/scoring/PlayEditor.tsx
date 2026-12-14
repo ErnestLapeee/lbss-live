@@ -11,8 +11,8 @@ type Player = { id: number; name: string };
 export type PlayContext = { before: GameState; state: GameState };
 type Tab = EditSection | 'Review';
 
-const fieldClass = 'mt-1 min-h-10 w-full rounded-lg border border-white/15 bg-scoring-input px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none';
-const buttonClass = 'min-h-10 rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/20 disabled:opacity-40';
+const fieldClass = 'book-input mt-1';
+const buttonClass = 'book-button';
 const SCORE_REASONS = [
   ['on_play', 'On play'], ['wild_pitch', 'Wild pitch'], ['passed_ball', 'Passed ball'],
   ['error', 'Error'], ['advance_on_error', 'Advance on error'], ['obstruction', 'Obstruction'],
@@ -50,19 +50,19 @@ export function PlayStateCards({ context, after, playerName }: {
   ];
   if (after) states.push(['Corrected after', after]);
   return (
-    <div className={`grid gap-2 ${after ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`} aria-label="Game state around the play">
+    <div className="book-states" aria-label="Game state around the play">
       {states.map(([label, state]) => (
-        <div key={label} className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-            <span className="text-xs font-bold uppercase tracking-wide text-sky-200">{label}</span>
-            <span className="text-sm font-bold tabular-nums text-white">{state.awayScore}–{state.homeScore}</span>
+        <div key={label}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="book-muted">{label}</span>
+            <strong>{state.awayScore}–{state.homeScore}</strong>
           </div>
-          <div className="mt-1 text-xs text-white/75">
-            {state.half === 'top' ? 'Top' : 'Bottom'} {state.inning} · {state.outs} {state.outs === 1 ? 'out' : 'outs'} · Count {state.balls}–{state.strikes}
+          <div className="my-1">
+            {state.half === 'top' ? 'Top' : 'Bottom'} {state.inning} · {state.outs} {state.outs === 1 ? 'out' : 'outs'} · {state.balls}–{state.strikes} count
           </div>
-          <div className="mt-1 break-words text-xs text-white/60">
+          <div className="book-muted">
             {([['1B', state.bases.first], ['2B', state.bases.second], ['3B', state.bases.third]] as const)
-              .flatMap(([base, id]) => id == null ? [] : [`${base}: ${playerName(id)}`]).join(' · ') || 'Bases empty'}
+              .flatMap(([base, id]) => id == null ? [] : [base + ' ' + playerName(id)]).join(' · ') || 'Bases empty'}
           </div>
         </div>
       ))}
@@ -107,7 +107,7 @@ function Credits({ label, values, options, playerName, onChange }: {
         <ul className="mt-2 flex flex-wrap gap-1.5">
           {values.map((id, i) => (
             <li key={`${id}:${i}`}>
-              <button type="button" className="min-h-8 rounded-full bg-white/10 px-3 text-xs text-white hover:bg-red-500/20"
+              <button type="button" className="book-button"
                 aria-label={`Remove ${playerName(id)} from ${label.toLowerCase()}`}
                 onClick={() => onChange(values.filter((_, index) => index !== i))}>
                 {playerName(id)} <span aria-hidden="true">×</span>
@@ -190,7 +190,7 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
   }
 
   async function save() {
-    if (!dirty || busy || invalid || blocked || recordedChange) return;
+    if (!dirty || busy || invalid || blocked || recordedChange || discard) return;
     setBusy(true);
     setError('');
     try {
@@ -221,17 +221,17 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
       else if (dirty) setTab('Review');
     }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') { e.stopPropagation(); if (discard) setDiscard(false); else cancel(); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (discard) setDiscard(false); else cancel(); }
       }}
       className="flex min-h-0 flex-1 flex-col text-white">
-      <header className="shrink-0 border-b border-white/10 bg-sky-500/[0.05] px-4 py-3">
+      <header className="shrink-0 border-b border-white/10 px-4 pt-1">
         <button type="button" onClick={cancel} disabled={busy} className="mb-1 min-h-9 text-sm font-semibold text-sky-200 hover:text-white">← Game log</button>
         <p className="text-xs font-semibold text-white/60">Play #{event.eventNumber} · {original.half === 'top' ? 'Top' : 'Bottom'} {original.inning}</p>
         <h3 ref={titleRef} tabIndex={-1} className="text-xl font-bold outline-none">Edit {currentTitle}{original.batterId != null ? ` · ${playerName(original.batterId)}` : ''}</h3>
-        <nav aria-label="Play edit sections" className="mt-3 flex gap-1 overflow-x-auto rounded-lg bg-black/15 p-1">
+        <nav aria-label="Play edit sections" className="book-tabs mt-2">
           {tabs.map((name) => (
             <button type="button" key={name} aria-pressed={tab === name} onClick={() => setTab(name)}
-              className={`min-h-10 flex-1 whitespace-nowrap rounded-md px-2 text-sm font-semibold ${tab === name ? 'bg-sky-500/20 text-sky-100' : 'text-white/65 hover:bg-white/10'}`}>
+              disabled={busy || discard}>
               {name}{name !== 'Review' && changes.some((change) => change.section === name) && <span aria-label="Edited" className="ml-1 text-amber-300">•</span>}
             </button>
           ))}
@@ -297,7 +297,7 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
               </div>
             )}
             {!isSystem && patch.eventType && (
-              <p className="rounded-lg bg-sky-500/10 p-3 text-sm text-sky-100">Check the outs, runners and fielding credits for the new result. They don’t change automatically.</p>
+              <p className="border-l-2 border-amber-300 pl-3 text-sm text-white/80">Check the outs, runners and fielding credits for the new result. They don’t change automatically.</p>
             )}
           </>
         )}
@@ -316,7 +316,7 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
               </div>
             </section>
             {!isPlacedRunner && (
-              <section aria-label="Runs and RBI" className="space-y-3 rounded-xl border border-white/10 p-3">
+              <section aria-label="Runs and RBI" className="space-y-3 border-y border-white/10 py-3">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="font-bold">Scoring</h4>
                   <span className="rounded-md bg-emerald-500/15 px-2 py-1 text-sm font-bold text-emerald-200">{draft.runsScored} {draft.runsScored === 1 ? 'run' : 'runs'}</span>
@@ -421,7 +421,7 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
             </section>
             <section aria-label="Changed play fields" className="space-y-2">
               <h4 className="font-bold">Changes to this play</h4>
-              {changes.length ? <ul className="divide-y divide-white/10 overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
+              {changes.length ? <ul className="divide-y divide-white/10 border-y border-white/10">
                 {changes.map(({ key, section, label, before, after: value }) => <li key={key} className="space-y-2 px-3 py-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-bold">{label}</span>
@@ -460,9 +460,9 @@ export function PlayEditor({ gameId, event, finalized, blocked, laterEvents, awa
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className={buttonClass} disabled={busy} onClick={cancel}>Cancel</button>
-              {tab === 'Review' ? <button key="save" type="submit" className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+              {tab === 'Review' ? <button key="save" type="submit" className="book-primary"
                 disabled={!dirty || Boolean(invalid) || busy || blocked || recordedChange}>{busy ? 'Saving…' : 'Save correction'}</button>
-                : <button key="review" type="button" className="min-h-11 rounded-lg bg-sky-700 px-4 text-sm font-bold text-white hover:bg-sky-600 disabled:opacity-40"
+                : <button key="review" type="button" className="book-primary"
                   disabled={!dirty || busy} onClick={(e) => { e.preventDefault(); setTab('Review'); }}>Review changes ({changes.length})</button>}
             </div>
           </>
