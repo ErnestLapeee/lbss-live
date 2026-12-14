@@ -1294,10 +1294,10 @@ function ScoringSession({ gameIdStr }: { gameIdStr?: string }) {
   const pitchDisabled = submitting || historyBusy || !!uploadProblem ||
     ((currentBatter?.bats || '').trim().toUpperCase() === 'S' && !switchBatSide);
   const pitchActions = [
-    { label: 'BALL', key: 'B', run: handleBall, tone: 'bg-[#42df99] hover:bg-[#76edb6]' },
-    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'bg-[#b99aff] hover:bg-[#cdb6ff]' },
-    { label: 'SWINGING', key: 'S', run: () => handleStrike('swinging_strike'), tone: 'bg-[#ff788d] hover:bg-[#ff9cad]' },
-    { label: 'FOUL', key: 'F', run: handleFoul, tone: 'bg-[#ffca48] hover:bg-[#ffdc7f]' },
+    { label: 'BALL', key: 'B', run: handleBall, tone: 'bg-[#00c46a] hover:bg-[#14d478]' },
+    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'bg-[#9462ff] hover:bg-[#a67bff]' },
+    { label: 'SWINGING', key: 'S', run: () => handleStrike('swinging_strike'), tone: 'bg-[#ff3b5c] hover:bg-[#ff5c7a]' },
+    { label: 'FOUL', key: 'F', run: handleFoul, tone: 'bg-[#ffab00] hover:bg-[#ffc01a]' },
   ];
 
   const pitchHotkeyRef = useRef(pitchActions);
@@ -4490,11 +4490,11 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                   </button>
                 ))}
                 <button type="button" onClick={handleOut} disabled={pitchDisabled}
-                  className={`${PITCH_BUTTON} bg-[#c4cdd9] hover:bg-[#e1e6eb]`}>
+                  className={`${PITCH_BUTTON} bg-[#5b8ab9] hover:bg-[#6e9bc8]`}>
                   OUT
                 </button>
                 <button type="button" onClick={handleInPlay} disabled={pitchDisabled}
-                  className={`${PITCH_BUTTON} bg-[#56c3ff] hover:bg-[#8ad7ff]`}>
+                  className={`${PITCH_BUTTON} bg-[#0095ea] hover:bg-[#1aa6f5]`}>
                   IN PLAY
                 </button>
               </div>
