@@ -1,0 +1,238 @@
+/* Game log, play corrections and official totals share one scorebook. */
+dialog.scorebook {
+  --rule: #303945;
+  --muted: #a9b5c3;
+  --ink: #f0f3f6;
+  --accent: #85cfff;
+  --paper: #10151c;
+  --gutter: clamp(12px, 2.8vw, 22px);
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  color-scheme: dark;
+  font-size: 14px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+.scorebook::backdrop { background: transparent; }
+.book-drawer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 48rem);
+  margin-left: auto;
+  height: 100%;
+  padding-top: env(safe-area-inset-top);
+  background: var(--paper);
+  border-left: 1px solid var(--rule);
+}
+.scorebook :is(button, summary, select):not(:disabled) { cursor: pointer; }
+.scorebook button:disabled { opacity: .46; cursor: default; }
+.scorebook :is(button, summary, input, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.book-top, .book-actions, .book-band, .book-innings, .book-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: var(--gutter);
+}
+.book-top { min-height: 58px; background: #0c1016; }
+.book-top h2, .book-heading { flex: none; font-size: 18px; font-weight: 650; outline: none; }
+.book-heading { padding: 14px var(--gutter); }
+.book-score { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; }
+.book-score span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c7d1dc; }
+.book-score strong { font-size: 17px; white-space: nowrap; }
+.book-top > button { flex: none; width: 42px; height: 42px; margin-right: -10px; font-size: 25px; }
+.book-tabs {
+  flex: none;
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--rule);
+  scrollbar-width: thin;
+}
+.book-tabs button {
+  min-height: 44px;
+  padding: 0 10px;
+  flex: 1;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+}
+.book-tabs button[aria-pressed=true] { border-color: var(--accent); color: white; }
+.book-subtabs { background: #19212a; }
+.book-subtabs button { font-size: 13px; min-height: 40px; }
+.book-subtabs button[aria-pressed=true] { background: #273341; border-color: transparent; }
+.book-search { gap: 8px; padding-block: 10px; }
+.book-search input { flex: 1; }
+.book-search select { max-width: 43%; }
+.book-search :is(input, select), .book-input, .book-fields :is(input, select) {
+  min-width: 0;
+  min-height: 42px;
+  padding: 6px 10px;
+  background: #0b1016;
+  color: var(--ink);
+  font-size: 16px;
+  border-radius: 4px;
+  border: 1px solid #485462;
+}
+.book-input, .book-fields :is(input, select) { display: block; width: 100%; }
+.book-button, .book-primary, .book-link, .book-inning {
+  padding: 0 12px;
+  min-height: 40px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.book-button { border: 1px solid #475261; background: #202933; }
+.book-button[aria-expanded=true] { border-color: var(--accent); color: var(--accent); }
+.scorebook .book-remove { background: #ad2935; color: white; }
+.book-primary { background: var(--accent); color: #081724; min-height: 44px; padding: 0 18px; font-size: 14px; }
+.book-link { color: var(--accent); padding-inline: 8px; }
+.book-innings { gap: 4px; padding-bottom: 4px; }
+.book-innings nav { display: flex; overflow-x: auto; scrollbar-width: thin; }
+@media (pointer: coarse) { .book-innings nav { scrollbar-width: none; } }
+@media (pointer: coarse) { .book-innings nav::-webkit-scrollbar { display: none; } }
+.book-innings nav > button:nth-child(odd):not(:first-child) { border-left: 1px solid var(--rule); border-radius: 0; }
+.book-innings button[aria-current=true] { color: var(--accent); background: #192633; }
+.book-search input::placeholder { color: #a4b1bf; }
+.book-inning { padding: 0 10px; min-width: 46px; color: #c0cede; }
+.book-band, .book-columns {
+  background: #232d39;
+  border-block: 1px solid #35404d;
+  font-size: 13px;
+  min-height: 38px;
+  overflow-wrap: anywhere;
+}
+.book-band h3, .book-band h4, .book-columns h3 { font-weight: 650; }
+.book-muted, .book-index, .book-number { font-weight: 400; font-size: 12px; color: var(--muted); }
+.book-entry, .book-player { border-bottom: 1px solid var(--rule); }
+.book-summary { display: flex; align-items: center; padding-inline: var(--gutter); gap: 8px; }
+.book-summary > button:first-child {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 58px minmax(0, 1fr) 54px 12px;
+  gap: 10px;
+  text-align: left;
+  min-height: 64px;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.book-index { align-self: start; padding-top: 2px; }
+.book-situation { text-align: right; white-space: nowrap; }
+.book-situation strong { display: block; }
+.book-summary[data-open=true], .book-line[aria-expanded=true], .book-player[open] { background: #1d2834; }
+.book-record { padding: 8px var(--gutter); border-top: 1px solid var(--rule); background: #141d26; }
+.book-states {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  border-block: 1px solid var(--rule);
+  font-size: 13px;
+  background: #0c1117;
+}
+.book-states > div { padding: 10px 12px; overflow-wrap: anywhere; }
+.book-states > div + div { border-left: 1px solid var(--rule); }
+.book-states > div:nth-child(3) strong { color: #82e6b2; }
+.book-foot, .book-note, .book-notice {
+  padding: 10px var(--gutter);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.book-foot, .book-note { color: var(--muted); }
+.book-foot, .book-actions { padding-bottom: max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); }
+.book-actions { padding-top: 10px; }
+.book-line, .book-rates {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(6, 8%) 15px;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 48px;
+  text-align: right;
+  font-size: 14px;
+  padding: 8px var(--gutter);
+}
+.book-rates { grid-template-columns: minmax(0, 1fr) repeat(5, 12%); list-style: none; font-size: 13px; }
+.book-rates::-webkit-details-marker { display: none; }
+.book-line > :first-child, .book-rates > :first-child { text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+.book-columns { position: sticky; top: 0; z-index: 1; min-height: 38px; font-size: 12px; color: #c1ccda; }
+.book-columns h3 { font-size: 14px; color: white; }
+.book-columns abbr { text-decoration: none; cursor: help; }
+.book-player { scroll-margin-block-start: 42px; }
+.book-fields {
+  min-width: 0;
+  padding: 0 var(--gutter) 18px;
+  background: #181f28;
+  border-left: 2px solid var(--accent);
+}
+.book-fields h4 { padding: 16px 0 9px; font-size: 14px; font-weight: 600; }
+.book-fields label { min-width: 0; display: flex; flex-direction: column; font-size: 13px; color: #c1ccda; }
+.book-field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr)); gap: 12px; }
+.book-fields label > span { margin-bottom: 4px; }
+@supports (grid-template-rows: subgrid) {
+  .book-field-grid { row-gap: 0; }
+  .book-fields label { grid-row: span 3; display: grid; grid-template-rows: subgrid; padding-bottom: 10px; }
+  .book-fields label > span { align-self: end; }
+}
+@media (max-width: 640px) {
+  .book-field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.book-fields small { font-size: 12px; padding-top: 4px; }
+.book-fields [data-changed=true] :is(input, select) { border-color: #e6bc61; }
+.book-fields [data-changed=true] [aria-invalid=true] { border-color: #ff887b; }
+.book-fields .book-button { margin-top: 14px; }
+.book-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(42px, auto) 16px minmax(52px, 32%);
+  gap: 10px;
+  text-align: right;
+  overflow-wrap: anywhere;
+  padding: 10px var(--gutter);
+  border-bottom: 1px solid var(--rule);
+}
+.book-diff > :first-child { text-align: left; }
+@media (hover: hover) {
+  .scorebook :is(.book-line, .book-rates, .book-summary):not(.book-columns):hover,
+  .scorebook :is(.book-button, .book-inning, .book-link, .book-tabs button):enabled:hover { background-color: #27313d; }
+  .book-primary:enabled:hover { background: #acdfff; }
+}
+@media (max-width: 520px) {
+  .book-top { gap: 8px; min-height: 50px; }
+  .book-top h2 { font-size: 16px; }
+  .book-score { gap: 6px; font-size: 12px; }
+  .book-score strong { font-size: 15px; }
+  .book-tabs button { padding: 0 6px; font-size: 13px; }
+  .book-summary { gap: 4px; }
+  .book-summary > button:first-child { grid-template-columns: 36px minmax(0, 1fr) 44px 10px; gap: 6px; }
+  .book-index span { display: block; }
+  .book-line { gap: 3px; font-size: 13px; grid-template-columns: minmax(0, 1fr) repeat(6, 8%) 16px; }
+  .book-rates { gap: 3px; font-size: 11px; grid-template-columns: minmax(0, 1fr) repeat(5, 13.5%); }
+  .book-rates > :first-child { font-size: 12px; }
+  .book-rates > span, .book-rates > abbr { overflow-wrap: anywhere; }
+  .book-columns { font-size: 11px; }
+  .book-button { padding-inline: 9px; }
+  .book-search select { padding-inline: 6px; }
+  .book-states > div + div { border-left: none; border-top: 1px solid var(--rule); }
+}
+@media (max-height: 540px) {
+  .book-foot { display: none; }
+  .book-top { min-height: 40px; }
+  .book-tabs button, .book-innings button { min-height: 34px; }
+  .book-search { padding-block: 4px; }
+}

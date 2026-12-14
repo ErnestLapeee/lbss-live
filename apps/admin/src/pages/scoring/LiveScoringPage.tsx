@@ -3,10 +3,12 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { ObsOverlayLink } from '@/components/ObsOverlayLink';
 import { ApiError, apiGet, apiPost, apiPut, apiPatch, apiDelete, isUnreachableError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogFilter, type LogGroup } from '@/lib/scoring-log';
+import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogEvent, type LogFilter, type LogGroup } from '@/lib/scoring-log';
 import { displayEventType } from '@/lib/scoring-play-edit';
 import { lineScoreHitsErrors } from '@/lib/line-score-totals';
-import { PlayEditor, PlayStateCards, usePlayContext } from './PlayEditor';
+import { PlayEditor, PlayStateCards, type PlayContext } from './PlayEditor';
+import { applyEvent, initialGameState, type EventType } from '@lbss/shared';
+import './scorebook.css';
 import { ManualStatsPanel } from './ManualStatsPanel';
 import { addPitch, BATTED_BALL_EVENTS, type PitchLines } from '@/lib/pitch-stats';
 import { PitchBreakdown } from './PitchBreakdown';
@@ -246,7 +248,7 @@ const MOBILE_TOOLBAR_ACTIONS = [
 ] as const;
 
 const PITCH_BUTTON =
-  'flex min-h-[3.25rem] touch-manipulation items-center justify-center gap-1.5 rounded-xl border text-xs font-bold tracking-wide text-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:brightness-125 disabled:opacity-40 sm:text-sm lg:text-xs';
+  'flex min-h-[3.25rem] touch-manipulation items-center justify-center gap-1.5 rounded-md border border-black/10 text-xs font-bold tracking-wide text-[#10151c] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:brightness-90 disabled:opacity-40 sm:text-sm lg:text-xs';
 const OUT_EVENTS = ['ground_out','fly_out','line_out','pop_out','strikeout_swinging','strikeout_looking','sacrifice_fly','sacrifice_bunt','bunt_out','infield_fly','dropped_third_strike_out','caught_foul_tip','bunt_foul','hit_by_batted_ball','runner_interference_batter','offensive_interference_batter','batting_out_of_turn','fan_interference','thrown_bat','out_of_box','left_base_path_batter','other_out'];
 
 const SAFE_OUTCOMES_P1 = [
@@ -1292,10 +1294,10 @@ function ScoringSession({ gameIdStr }: { gameIdStr?: string }) {
   const pitchDisabled = submitting || historyBusy || !!uploadProblem ||
     ((currentBatter?.bats || '').trim().toUpperCase() === 'S' && !switchBatSide);
   const pitchActions = [
-    { label: 'BALL', key: 'B', run: handleBall, tone: 'border-emerald-500/60 bg-emerald-800 hover:bg-emerald-700' },
-    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'border-violet-400/60 bg-violet-800 hover:bg-violet-700' },
-    { label: 'SWINGING', key: 'S', run: () => handleStrike('swinging_strike'), tone: 'border-rose-400/60 bg-rose-800 hover:bg-rose-700' },
-    { label: 'FOUL', key: 'F', run: handleFoul, tone: 'border-amber-400/60 bg-amber-800 hover:bg-amber-700' },
+    { label: 'BALL', key: 'B', run: handleBall, tone: 'bg-[#42df99] hover:bg-[#76edb6]' },
+    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'bg-[#b99aff] hover:bg-[#cdb6ff]' },
+    { label: 'SWINGING', key: 'S', run: () => handleStrike('swinging_strike'), tone: 'bg-[#ff788d] hover:bg-[#ff9cad]' },
+    { label: 'FOUL', key: 'F', run: handleFoul, tone: 'bg-[#ffca48] hover:bg-[#ffdc7f]' },
   ];
 
   const pitchHotkeyRef = useRef(pitchActions);
@@ -4484,15 +4486,15 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                   <button key={key} type="button" onClick={run} disabled={pitchDisabled}
                     aria-keyshortcuts={key} title={`${label} (${key})`} className={`${PITCH_BUTTON} ${tone}`}>
                     {label}
-                    <kbd aria-hidden="true" className="hidden rounded bg-black/25 px-1.5 py-0.5 font-mono text-[11px] xl:inline">{key}</kbd>
+                    <kbd aria-hidden="true" className="hidden border-l border-black/25 pl-1.5 text-[11px] xl:inline">{key}</kbd>
                   </button>
                 ))}
                 <button type="button" onClick={handleOut} disabled={pitchDisabled}
-                  className={`${PITCH_BUTTON} border-slate-400/50 bg-slate-700 hover:bg-slate-600`}>
+                  className={`${PITCH_BUTTON} bg-[#c4cdd9] hover:bg-[#e1e6eb]`}>
                   OUT
                 </button>
                 <button type="button" onClick={handleInPlay} disabled={pitchDisabled}
-                  className={`${PITCH_BUTTON} border-sky-400/60 bg-sky-800 hover:bg-sky-700`}>
+                  className={`${PITCH_BUTTON} bg-[#56c3ff] hover:bg-[#8ad7ff]`}>
                   IN PLAY
                 </button>
               </div>
@@ -4819,12 +4821,34 @@ interface TimelinePanelProps {
   onRefresh: () => Promise<void>;
 }
 
-const logButton = 'min-h-10 rounded-lg bg-white/[0.08] px-3 py-1.5 text-xs font-semibold text-white/85 hover:bg-white/15 disabled:opacity-40';
+const logButton = 'book-button';
+type BookFilter = LogFilter | 'scoring' | 'outs';
 
-function InlinePlayState({ gameId, eventNumber, playerName }: { gameId: number; eventNumber: number; playerName: (id: number) => string }) {
-  const { context, error } = usePlayContext(gameId, eventNumber);
-  return context ? <PlayStateCards context={context} playerName={playerName} /> :
-    <p className="text-sm text-white/70">{error ? 'Could not load play state. Close and reopen this preview to retry.' : 'Loading play state…'}</p>;
+function matchesBookFilter(event: LogEvent, filter: BookFilter) {
+  if (filter === 'scoring') return (event.runsScored ?? 0) > 0 || event.eventType === 'adjust_score';
+  if (filter === 'outs') return (event.outsRecorded ?? 0) > 0;
+  return eventMatchesLogFilter(event, filter);
+}
+
+// Include plays still queued on this device when previewing game state.
+function logStates(gameId: number, events: GameEvent[]) {
+  const states = new Map<number, PlayContext>();
+  let state = initialGameState();
+  for (const evt of [...events].sort((a, b) => a.eventNumber - b.eventNumber)) {
+    const before = state;
+    state = applyEvent(before, {
+      gameId, id: evt.id, eventNumber: evt.eventNumber, inning: evt.inning, half: normalizeLogHalf(evt.half),
+      eventType: evt.eventType as EventType, eventDetail: evt.eventDetail ?? null,
+      batterId: evt.batterId ?? null, pitcherId: evt.pitcherId ?? null, rbi: evt.rbi ?? 0,
+      runsScored: evt.runsScored ?? 0, outsRecorded: evt.outsRecorded ?? 0, errorsOnPlay: evt.errorsOnPlay ?? 0,
+      balls: evt.balls ?? 0, strikes: evt.strikes ?? 0,
+      runnerFirstId: evt.runnerFirstId ?? null, runnerSecondId: evt.runnerSecondId ?? null,
+      runnerThirdId: evt.runnerThirdId ?? null, runnersScored: evt.runnersScored ?? [],
+      isDeleted: false, createdBy: null, createdAt: '',
+    });
+    states.set(evt.eventNumber, { before, state });
+  }
+  return { states, current: state };
 }
 
 function EventTimelinePanel({
@@ -4840,9 +4864,10 @@ function EventTimelinePanel({
   const [leaveStats, setLeaveStats] = useState<'log' | 'pitches' | 'close' | null>(null);
   const onStatsStatus = useCallback((dirty: number, saving: boolean) => setStatsStatus({ dirty, saving }), []);
   const [logQuery, setLogQuery] = useState('');
-  const [logFilter, setLogFilter] = useState<LogFilter>('all');
+  const [logFilter, setLogFilter] = useState<BookFilter>('all');
   const [openLogId, setOpenLogId] = useState<string | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
+  const inningNav = useRef<HTMLElement>(null);
   const logHeadingRef = useRef<HTMLHeadingElement>(null);
   const followLatest = useRef(true);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
@@ -4864,9 +4889,11 @@ function EventTimelinePanel({
   const playerJersey = (id?: number | null) => {
     if (id == null) return '';
     const row = [...homeLineup, ...awayLineup].find((p) => p.playerId === id);
-    return formatJersey(row?.jerseyNumber);
+    return formatJersey(row?.jerseyNumber) || jerseyFromRoster([...homeRoster, ...awayRoster], id);
   };
 
+  const { states, current } = useMemo(() => logStates(gameId, events), [gameId, events]);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const logGroups = useMemo(() => groupScoringLog(events), [events]);
   const logHalves = useMemo(() => {
     const seen = new Set<string>();
@@ -4888,7 +4915,7 @@ function EventTimelinePanel({
   const filtered = Boolean(logQueryText || logFilter !== 'all');
   const exactPlayNumber = /^#?\d+$/.test(logQueryText) ? Number(logQueryText.replace('#', '')) : null;
   const visibleLogGroups = useMemo(() => logGroups.filter((group) => {
-    const records = eventsInLogGroup(group).filter((event) => eventMatchesLogFilter(event, logFilter));
+    const records = eventsInLogGroup(group).filter((event) => matchesBookFilter(event, logFilter));
     return records.length > 0 && matchesLogQuery(records, logQueryText, playerName);
   }), [logGroups, logFilter, logQueryText, playerName]);
 
@@ -4913,6 +4940,11 @@ function EventTimelinePanel({
     return [...sections.values()];
   }, [visibleLogGroups, logHalves]);
 
+  useLayoutEffect(() => {
+    const nav = inningNav.current;
+    if (nav && mode === 'log' && !filtered && followLatest.current) nav.scrollLeft = nav.scrollWidth;
+  }, [mode, filtered, logHalves.length]);
+
   useEffect(() => {
     if (editingId != null) return;
     const el = logListRef.current;
@@ -4928,16 +4960,15 @@ function EventTimelinePanel({
     const el = logListRef.current;
     if (el && mode === 'log' && !filtered && editingId == null && followLatest.current) el.scrollTop = el.scrollHeight;
   }, [events.length, mode, filtered, editingId]);
-  useEffect(() => { logHeadingRef.current?.focus(); }, []);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    logHeadingRef.current?.focus();
+    return () => dialog.close();
+  }, []);
 
-  const eventColor = (type: string) => {
-    if (type === 'pitch') return 'text-white/25';
-    if (['single', 'double', 'triple', 'home_run', 'inside_park_hr', 'bunt_single', 'ground_rule_double', 'walk', 'intentional_walk', 'hit_by_pitch'].includes(type)) return 'text-green-400';
-    if (['ground_out', 'fly_out', 'line_out', 'pop_out', 'strikeout_swinging', 'strikeout_looking', 'sacrifice_fly', 'sacrifice_bunt', 'bunt_out', 'infield_fly', 'dropped_third_strike_out'].includes(type)) return 'text-red-400';
-    if (['stolen_base', 'caught_stealing', 'picked_off', 'wild_pitch', 'passed_ball', 'balk', 'advance', 'advance_on_error', 'tagged_out', 'force_out'].includes(type)) return 'text-orange-400';
-    if (['end_half_inning', 'substitution'].includes(type)) return 'text-blue-400';
-    return 'text-white/40';
-  };
+  const [closedMatches, setClosedMatches] = useState<Set<string>>(new Set());
+  useEffect(() => { setClosedMatches(new Set()); }, [logQueryText, logFilter]);
 
   const leavePanel = (destination: 'log' | 'pitches' | 'close', discard = false) => {
     if (busy || statsStatus.saving) return;
@@ -4993,10 +5024,14 @@ function EventTimelinePanel({
     setLogFilter('all');
     const list = logListRef.current;
     if (list) list.scrollTop = list.scrollHeight;
+    if (inningNav.current) inningNav.current.scrollLeft = inningNav.current.scrollWidth;
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex" onKeyDown={(e) => {
+    <dialog ref={dialogRef} className="scorebook" aria-label="Game log and corrections"
+      onCancel={(e) => { e.preventDefault(); if (!removeEvent && !leaveStats && editingId == null) leavePanel('close'); }}
+      onKeyDown={(e) => {
+      if (e.key === 'Escape') e.preventDefault();
       if (e.key !== 'Escape' || busy || statsStatus.saving || editingId != null) return;
       if (leaveStats) { setLeaveStats(null); return; }
       if (removeEvent) { setRemoveEvent(null); setNotice(null); }
@@ -5004,7 +5039,7 @@ function EventTimelinePanel({
       else leavePanel('close');
     }}>
       <div className="absolute inset-0 bg-black/60" onClick={() => { if (editingId == null && !removeEvent && !leaveStats) leavePanel('close'); }} />
-      <div role="dialog" aria-modal="true" aria-label="Game log and corrections" className="relative ml-auto flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-white/10 bg-scoring-timeline pt-[env(safe-area-inset-top)]">
+      <div className="book-drawer">
         {editingId != null && (editingEvent ? (
           <PlayEditor key={editingId} gameId={gameId} event={editingEvent} finalized={game.isFinalized} blocked={!canCorrect}
             laterEvents={events.filter((evt) => evt.eventNumber > editingEvent.eventNumber).length}
@@ -5017,41 +5052,30 @@ function EventTimelinePanel({
           </div>
         ))}
         <div className={editingId == null ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 ref={logHeadingRef} tabIndex={-1} className="text-lg font-bold text-white outline-none">
-              {mode === 'log' ? 'Game Log' : mode === 'pitches' ? 'Pitch breakdown' : canEditStats ? 'Manual Stats' : 'Game Stats'}
-            </h2>
-            <div className="flex gap-1">
-              <button
-                type="button"
-                onClick={() => leavePanel('log')}
-                aria-pressed={mode === 'log'} disabled={busy || statsStatus.saving || removeEvent != null || leaveStats != null}
-                className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
-              >
-                Plays
-              </button>
-              <button
-                type="button"
-                onClick={() => leavePanel('pitches')}
-                aria-pressed={mode === 'pitches'} disabled={busy || statsStatus.saving || removeEvent != null || leaveStats != null}
-                className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
-              >
-                Pitches
-              </button>
-              <button
-                type="button"
-                onClick={() => { setMode('stats'); setPreviewNumber(null); setNotice(null); }}
-                aria-pressed={mode === 'stats'} disabled={busy || statsStatus.saving || removeEvent != null || leaveStats != null}
-                className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
-              >
-                Stats
-              </button>
-            </div>
+        <div className="book-top">
+          <h2 ref={logHeadingRef} tabIndex={-1}>Game log</h2>
+          <div className="book-score" aria-label="Current score">
+            <span>{game.awayTeamName}</span>
+            <strong>{current.awayScore} – {current.homeScore}</strong>
+            <span>{game.homeTeamName}</span>
           </div>
-          <button type="button" aria-label="Close game log" disabled={busy || statsStatus.saving || leaveStats != null} onClick={() => leavePanel('close')} className={`${logButton} text-lg`}>&times;</button>
+          <button type="button" aria-label="Close game log" disabled={busy || statsStatus.saving || leaveStats != null || !!removeEvent}
+            onClick={() => leavePanel('close')}>×</button>
         </div>
+        <nav className="book-tabs" aria-label="Game log views">
+          {(['log', 'pitches', 'stats'] as const).map((view) =>
+            <button type="button" key={view} aria-pressed={mode === view}
+              disabled={busy || statsStatus.saving || !!removeEvent || !!leaveStats}
+              onClick={() => {
+                if (view === mode) return;
+                setNotice(null);
+                if (view === 'stats') { setMode(view); setPreviewNumber(null); }
+                else leavePanel(view);
+              }}>
+              {view === 'log' ? 'Plays' : view === 'pitches' ? 'Pitches' : 'Statistics'}
+              {view === 'stats' && statsStatus.dirty > 0 && <span className="ml-1 text-amber-200">({statsStatus.dirty})</span>}
+            </button>)}
+        </nav>
 
         {leaveStats && <section aria-label="Unsaved stat lines" className="shrink-0 space-y-2 border-b border-amber-400/20 bg-amber-500/10 px-4 py-3 text-white">
           <p>Discard {statsStatus.dirty} unsaved {statsStatus.dirty === 1 ? 'stat line' : 'stat lines'}?</p>
@@ -5067,20 +5091,18 @@ function EventTimelinePanel({
           </p>
         )}
 
-        {mode === 'log' && (
-          <div className="shrink-0 space-y-2 border-b border-white/10 px-4 py-3">
-            <div className="flex flex-wrap gap-2">
+        {mode === 'log' && !removeEvent && (
+          <div className="shrink-0">
+            <div className="book-search">
               <input type="search" aria-label="Search game log" value={logQuery} onChange={(e) => setLogQuery(e.target.value)}
-                placeholder="Player, play, or # number"
-                className="min-h-10 min-w-40 flex-1 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none placeholder:text-white/45 focus:border-sky-400" />
-              <select aria-label="Filter by play type" value={logFilter} onChange={(e) => setLogFilter(e.target.value as LogFilter)}
-                className="min-h-10 rounded-lg border border-white/15 bg-scoring-input px-2 text-sm text-white">
-                <option value="all">All plays</option><option value="results">Plate results</option><option value="pitches">Pitches</option>
+                placeholder="Player, play or #number" />
+              <select aria-label="Filter by play type" value={logFilter} onChange={(e) => setLogFilter(e.target.value as BookFilter)}>
+                <option value="all">All plays</option><option value="scoring">Scoring plays</option><option value="outs">Outs</option><option value="results">Plate results</option><option value="pitches">Pitches</option>
                 <option value="runners">Runner plays</option><option value="changes">Game changes</option>
               </select>
             </div>
-            <div className="flex items-center gap-2">
-              <nav className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto" aria-label="Jump to inning">
+            <div className="book-innings">
+              <nav aria-label="Jump to inning" ref={inningNav}>
               {logSections.map((half) => (
                 <button
                   key={half.id}
@@ -5094,15 +5116,16 @@ function EventTimelinePanel({
                       list.scrollTop += target.getBoundingClientRect().top - list.getBoundingClientRect().top;
                     }
                   }}
-                  className={`${logButton} shrink-0`}
+                  aria-current={half.id === logHalves.at(-1)?.id}
+                  className="book-inning"
                 >
                   {half.label}
                 </button>
               ))}
               </nav>
-              <button type="button" className={`${logButton} shrink-0`} onClick={jumpToLatest}>Latest ↓</button>
+              <button type="button" className="book-link" onClick={jumpToLatest}>{filtered ? 'Clear filters' : 'Latest ↓'}</button>
             </div>
-            {filtered && <p className="text-xs text-white/65">{visibleLogGroups.length} matching {visibleLogGroups.length === 1 ? 'entry' : 'entries'}</p>}
+            {filtered && <p role="status" className="px-4 py-1 text-xs text-white/70">{visibleLogGroups.length} matching {visibleLogGroups.length === 1 ? 'entry' : 'entries'}</p>}
           </div>
         )}
 
@@ -5118,13 +5141,13 @@ function EventTimelinePanel({
             {notice?.kind === 'error' && <p role="alert" className="text-sm text-red-200">{notice.text}</p>}
             <div className="flex justify-end gap-2">
               <button type="button" className={logButton} disabled={busy} onClick={() => { setRemoveEvent(null); setNotice(null); }}>Keep play</button>
-              <button type="button" className={`${logButton} bg-red-700 hover:bg-red-600`} disabled={busy || !canCorrect}
+              <button type="button" className="book-button book-remove" disabled={busy || !canCorrect}
                 onClick={() => void handleDelete()}>{busy ? 'Removing…' : 'Remove play'}</button>
             </div>
           </section>
         )}
         {/* Event list */}
-        <div ref={logListRef} className="relative flex-1 overflow-y-auto" onScroll={(e) => {
+        <div ref={logListRef} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain" onScroll={(e) => {
           if (mode === 'log' && !filtered && editingId == null) {
             const list = e.currentTarget;
             if (list.clientHeight > 0) followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 72;
@@ -5138,60 +5161,76 @@ function EventTimelinePanel({
               )}
               {logSections.map((section) => (
                 <div key={section.id} id={section.id}>
-                  <div className="sticky top-0 z-10 flex items-baseline justify-between border-b border-white/10 bg-scoring-timeline px-4 py-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-white/70">{section.label}</span>
-                    <span className="font-mono text-sm font-bold tabular-nums text-white">{section.away}–{section.home}</span>
+                  <div className="book-band sticky top-0 z-10">
+                    <h3>{section.label.startsWith('▲') ? 'Top' : 'Bottom'} {section.groups[0].inning}
+                      <span className="book-muted"> · {section.label.startsWith('▲') ? game.awayTeamName : game.homeTeamName}</span>
+                    </h3>
+                    <span className="book-muted shrink-0">Start {section.away}–{section.home}</span>
                   </div>
                   {section.groups.map((group) => {
                     const records = eventsInLogGroup<GameEvent>(group);
-                    const shownRecords = records.filter((evt) => eventMatchesLogFilter(evt, logFilter) &&
+                    const shownRecords = records.filter((evt) => matchesBookFilter(evt, logFilter) &&
                       (exactPlayNumber == null || evt.eventNumber === exactPlayNumber));
-                    const open = openLogId === group.id || filtered;
+                    const open = filtered ? !closedMatches.has(group.id) : openLogId === group.id;
                     const plate = group.kind === 'pa' ? group : null;
                     const result = (plate?.result ?? (group.kind === 'note' ? group.event : null)) as GameEvent | null;
                     const quickEdit = result && !filtered && result.eventType !== 'substitution';
                     const batterId = plate?.batterId ?? result?.batterId;
-                    const headline = result ? shortenLogHeadline(formatScoringMiniPbpLine(result, game), playerName(batterId)) :
-                      (records[records.length - 1]?.eventNumber === events[events.length - 1]?.eventNumber ? 'At bat in progress' : 'No recorded result');
-                    const firstNumber = records[0]?.eventNumber;
-                    const lastNumber = records[records.length - 1]?.eventNumber;
+                    const headline = result ? (result.eventDetail ? shortenLogHeadline(formatScoringMiniPbpLine(result, game), playerName(batterId)) :
+                      displayEventType(result.eventType)) : (records.at(-1)?.eventNumber === events.at(-1)?.eventNumber ? 'At bat in progress' : 'No recorded result');
+                    const firstNumber = records[0].eventNumber;
+                    const lastNumber = records[records.length - 1].eventNumber;
+                    const after = states.get(lastNumber)!.state;
+                    const ended = after.half !== normalizeLogHalf(group.half) || after.inning !== group.inning;
+                    const scored = group.awayBefore !== after.awayScore || group.homeBefore !== after.homeScore;
                     return (
-                      <article key={group.id} className="border-b border-white/[0.08]">
-                        <div className={`flex items-center gap-2 px-3 py-1.5 ${open ? 'bg-white/[0.04]' : ''}`}>
-                          <button type="button" aria-expanded={open} aria-disabled={filtered} onClick={() => {
-                            if (!filtered) { followLatest.current = false; setOpenLogId(open ? null : group.id); }
-                          }} className="flex min-h-14 min-w-0 flex-1 items-start gap-2 rounded-lg px-1 py-2 text-left hover:bg-white/[0.05]">
-                            <span aria-hidden="true" className="mt-1 w-3 shrink-0 text-xs text-sky-200">{open ? '▾' : '▸'}</span>
-                            <span className="min-w-0 flex-1">
-                              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="font-mono text-xs font-semibold text-white/55">#{firstNumber}{lastNumber !== firstNumber && `–${lastNumber}`}</span>
-                                {batterId != null && <span className="text-sm font-bold text-white">
-                                  {playerJersey(batterId) ? `#${playerJersey(batterId)} ` : ''}{playerName(batterId)}
-                                </span>}
-                              </span>
-                              <span className={`mt-0.5 block break-words text-sm font-semibold ${result ? eventColor(result.eventType) : 'text-white/70'}`}>{headline}</span>
-                              {plate && (
-                                <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <article key={group.id} className="book-entry">
+                        <div className="book-summary" data-open={open}>
+                          <button type="button" aria-expanded={open} onClick={() => {
+                            followLatest.current = false;
+                            if (!filtered) setOpenLogId(open ? null : group.id);
+                            else setClosedMatches((prev) => {
+                              const next = new Set(prev);
+                              if (open) next.add(group.id); else next.delete(group.id);
+                              return next;
+                            });
+                          }}>
+                            <span className="book-index">#{firstNumber}{lastNumber !== firstNumber && <span>–{lastNumber}</span>}</span>
+                            <span className="min-w-0">
+                              {batterId != null && <strong className="block">
+                                {playerName(batterId)} <span className="book-number">{playerJersey(batterId)}</span>
+                              </strong>}
+                              <span className="block break-words text-[13px] text-white/80">{headline}</span>
+                              {plate && (plate.pitches.length > 0 || plate.notes.length > 0) && (
+                                <span className="mt-1 flex flex-wrap items-center gap-2">
                                   <PitchMarks details={plate.pitches.map((pitch) => pitch.eventDetail)} />
-                                  {plate.notes.length > 0 && <span className="text-xs text-white/65">{plate.notes.length} other {plate.notes.length === 1 ? 'play' : 'plays'}</span>}
+                                  {plate.notes.length > 0 && <span className="book-muted">{plate.notes.length} other {plate.notes.length === 1 ? 'play' : 'plays'}</span>}
                                 </span>
                               )}
                             </span>
+                            <span className="book-situation">
+                              <strong className={scored ? 'text-emerald-300' : ''}>{after.awayScore}–{after.homeScore}</strong>
+                              <span className="book-muted">{ended ? 'End' : after.outs + (after.outs === 1 ? ' out' : ' outs')}</span>
+                            </span>
+                            <span className="book-muted" aria-hidden="true">{open ? '−' : '+'}</span>
                           </button>
                           {quickEdit && canCorrect && (
-                            <button type="button" disabled={busy || removeEvent != null} aria-label={`Edit play ${result.eventNumber}`} onClick={(e) => startEdit(result, e.currentTarget, group.id)}
-                              className={`${logButton} shrink-0 text-sky-200`}>Edit</button>
+                            <button type="button" disabled={busy || !!removeEvent} aria-label={`Edit play ${result.eventNumber}`} onClick={(e) => startEdit(result, e.currentTarget, group.id)}
+                              className="book-link">Edit</button>
                           )}
                         </div>
                         {open && shownRecords.map((evt) => (
-                          <div key={evt.id} className="border-t border-white/[0.06] bg-black/10 px-4 py-2 sm:pl-8">
+                          <div key={evt.id} className="book-record">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="min-w-0 flex-1">
                                 <p className="text-sm font-semibold text-white">
                                   <span className="mr-2 font-mono text-xs text-white/55">#{evt.eventNumber}</span>
                                   {evt.eventType === 'pitch' ? pitchLabel(evt.eventDetail) : displayEventType(evt.eventType)}
+                                  {evt.eventType === 'pitch' && <span className="book-muted ml-2">
+                                    {states.get(evt.eventNumber)?.state.balls}–{states.get(evt.eventNumber)?.state.strikes}
+                                  </span>}
                                 </p>
-                                {evt.eventType !== 'pitch' && <p className="break-words text-xs text-white/65">{formatScoringMiniPbpLine(evt, game)}</p>}
+                                {evt.eventType !== 'pitch' && evt.eventDetail && <p className="break-words text-xs text-white/65">{formatScoringMiniPbpLine(evt, game)}</p>}
                                 <div className="flex flex-wrap gap-2 text-xs">
                                   {(evt.runsScored ?? 0) > 0 && <span className="text-emerald-200">{evt.runsScored} runs</span>}
                                   {(evt.rbi ?? 0) > 0 && <span className="text-emerald-200">{evt.rbi} RBI</span>}
@@ -5202,7 +5241,7 @@ function EventTimelinePanel({
                                 <button type="button" aria-expanded={previewNumber === evt.eventNumber} aria-label={`Review play ${evt.eventNumber}`} className={logButton}
                                   onClick={() => setPreviewNumber(previewNumber === evt.eventNumber ? null : evt.eventNumber)}>State</button>
                                 {canCorrect && <>
-                                  {evt.eventType !== 'substitution' && <button type="button" aria-label={`Edit event ${evt.eventNumber}`} disabled={busy || removeEvent != null}
+                                  {evt.eventType !== 'substitution' && !(quickEdit && result?.id === evt.id) && <button type="button" aria-label={`Edit event ${evt.eventNumber}`} disabled={busy || removeEvent != null}
                                     onClick={(e) => startEdit(evt, e.currentTarget, group.id)} className={logButton}>Edit</button>}
                                   <button type="button" aria-label={`Remove play ${evt.eventNumber}`} disabled={busy || removeEvent != null} className={`${logButton} text-red-200`}
                                     onClick={() => { setNotice(null); setRemoveEvent(evt); }}>Remove</button>
@@ -5210,7 +5249,7 @@ function EventTimelinePanel({
                               </div>
                             </div>
                             {previewNumber === evt.eventNumber && <div className="mt-2">
-                              <InlinePlayState key={evt.eventNumber} gameId={gameId} eventNumber={evt.eventNumber} playerName={playerName} />
+                              <PlayStateCards context={states.get(evt.eventNumber)!} playerName={playerName} />
                             </div>}
                           </div>
                         ))}
@@ -5225,18 +5264,14 @@ function EventTimelinePanel({
           {mode === 'pitches' && <PitchBreakdown pitchers={pitchers} hitters={hitters} playerName={playerName} />}
           {mode === 'stats' && <ManualStatsPanel gameId={gameId} playerName={playerName} canEdit={canEditStats && canCorrect && !leaveStats}
             teams={[{ id: game.awayTeamId, name: game.awayTeamName }, { id: game.homeTeamId, name: game.homeTeamName }]}
-            onStatus={onStatsStatus} onRefresh={onRefresh} />}
+            onStatus={onStatsStatus} jersey={playerJersey} />}
         </div>
 
-        {/* Footer */}
-        <div className="shrink-0 border-t border-white/10 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs text-white/60">
-          {mode === 'log'
-            ? `${visibleLogGroups.filter((group) => group.kind === 'pa').length} plate appearances · ${events.length} events`
-            : mode === 'pitches' ? 'Calculated from this game’s pitch and play records'
-            : statsStatus.dirty ? `${statsStatus.dirty} unsaved ${statsStatus.dirty === 1 ? 'stat line' : 'stat lines'}` : 'No unsaved stat edits'}
-        </div>
+        {mode === 'log' && <div className="book-foot">
+          {visibleLogGroups.filter((group) => group.kind === 'pa' && group.result).length} completed plate appearances · {events.length} game events
+        </div>}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
