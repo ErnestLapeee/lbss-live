@@ -42,6 +42,9 @@ export function useGameSocket(gameId: number | null, apiUrl: string) {
   const [gameStatus, setGameStatus] = useState<string | null>(null);
   const [lastEvent, setLastEvent] = useState<GameUpdatePayload['event'] | null>(null);
   const [updateSeq, setUpdateSeq] = useState(0);
+  // A burst may contain a lineup change followed by a pitch. Keep that
+  // invalidation separate from the most recent event.
+  const [fullUpdateSeq, setFullUpdateSeq] = useState(0);
   const [isFinal, setIsFinal] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
 
@@ -59,11 +62,16 @@ export function useGameSocket(gameId: number | null, apiUrl: string) {
     });
 
     socket.on('disconnect', () => {
+      setGameState(null);
+      setGameStatus(null);
       setConnected(false);
     });
 
     socket.on('game:update', (data: GameUpdatePayload) => {
       setUpdateSeq((seq) => seq + 1);
+      if (!data.state || data.event?.eventType !== 'pitch' || data.status || data.lineupAdjusted) {
+        setFullUpdateSeq((seq) => seq + 1);
+      }
       if (data.state) setGameState(data.state);
       if (data.status) {
         setGameStatus(data.status);
@@ -75,6 +83,7 @@ export function useGameSocket(gameId: number | null, apiUrl: string) {
     socket.on('game:final', (data: GameFinalPayload) => {
       setIsFinal(true);
       setGameStatus('final');
+      setFullUpdateSeq((seq) => seq + 1);
       setUpdateSeq((seq) => seq + 1);
       setGameState(prev => prev ? { ...prev, homeScore: data.homeScore, awayScore: data.awayScore } : prev);
     });
@@ -100,5 +109,5 @@ export function useGameSocket(gameId: number | null, apiUrl: string) {
     return () => disconnect();
   }, [connect, disconnect]);
 
-  return { connected, gameState, gameStatus, lastEvent, updateSeq, isFinal, viewerCount, setGameState };
+  return { connected, gameState, gameStatus, lastEvent, updateSeq, fullUpdateSeq, isFinal, viewerCount, setGameState };
 }

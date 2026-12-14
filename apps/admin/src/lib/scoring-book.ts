@@ -84,37 +84,54 @@ function storageKey(gameId: number) {
   return `lbss-scoring-book:${gameId}`;
 }
 
-function canStore(): boolean {
-  return typeof localStorage !== 'undefined';
+function loadBook(gameId: number): StoredBook | null {
+  if (typeof window === 'undefined') return memory.get(gameId) ?? null;
+  const raw = window.localStorage.getItem(storageKey(gameId));
+  if (raw === null) return null;
+  const parsed = JSON.parse(raw) as StoredBook;
+  if (!parsed?.base || !Array.isArray(parsed.base.events) || !Array.isArray(parsed.pending) ||
+      Number(parsed.base.game?.id) !== gameId) {
+    throw new Error('Invalid local scorebook');
+  }
+  return parsed;
 }
 
 export function readBook(gameId: number): StoredBook | null {
-  if (!canStore()) return memory.get(gameId) ?? null;
   try {
-    const raw = localStorage.getItem(storageKey(gameId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredBook;
-    if (!parsed?.base || !Array.isArray(parsed.pending)) return null;
-    return parsed;
+    return loadBook(gameId);
   } catch {
+    // A server snapshot can still be displayed. Never overwrite an unreadable queue.
     return null;
   }
 }
 
-export function writeBook(gameId: number, book: StoredBook) {
-  memory.set(gameId, book);
-  if (!canStore()) return;
+export function readBookForSync(gameId: number) {
   try {
-    localStorage.setItem(storageKey(gameId), JSON.stringify(book));
+    return loadBook(gameId);
   } catch {
-    /* A full disk should not stop the in-memory book for this session. */
+    throw new Error('Cannot read this game’s saved plays. Check browser storage before scoring.');
+  }
+}
+
+export function writeBook(gameId: number, book: StoredBook) {
+  if (typeof window === 'undefined') {
+    memory.set(gameId, book);
+    return;
+  }
+  try {
+    window.localStorage.setItem(storageKey(gameId), JSON.stringify(book));
+  } catch {
+    throw new Error('Could not save the scorebook on this device. Check available storage before continuing.');
   }
 }
 
 export function writeSnapshot(gameId: number, snapshot: ScoringSnapshot) {
-  const existing = readBook(gameId);
-  if (existing && existing.pending.length > 0) return;
-  writeBook(gameId, { base: snapshot, pending: [] });
+  try {
+    if (loadBook(gameId)?.pending.length) return;
+    writeBook(gameId, { base: snapshot, pending: [] });
+  } catch {
+    // Caching a server snapshot is optional. Saving a new play is not.
+  }
 }
 
 function activeMax(events: BookEvent[]): number {
@@ -313,6 +330,8 @@ export function replayBook(base: ScoringSnapshot, pending: ScoringOp[]): Scoring
     if (op.kind === 'event') {
       const body = op.body;
       events = appendEvent(events, {
+        // Preserve the scoring details needed by the local log while offline.
+        ...body,
         eventType: String(body.eventType ?? 'other'),
         eventDetail: (body.eventDetail as string | null | undefined) ?? null,
         half: String(body.half ?? 'top'),
@@ -378,7 +397,7 @@ export function replayBook(base: ScoringSnapshot, pending: ScoringOp[]): Scoring
 }
 
 export function enqueueOp(gameId: number, live: ScoringSnapshot, op: ScoringOp): ScoringView {
-  const existing = readBook(gameId);
+  const existing = readBookForSync(gameId);
   const baseSource = existing && existing.pending.length > 0 ? existing.base : live;
   const previous = existing?.base;
   const previousRoster = (previous?.homeRoster.length ?? 0) + (previous?.awayRoster.length ?? 0);
@@ -386,22 +405,31 @@ export function enqueueOp(gameId: number, live: ScoringSnapshot, op: ScoringOp):
   const base = previous && sourceRoster === 0 && previousRoster > 0
     ? { ...baseSource, homeRoster: previous.homeRoster, awayRoster: previous.awayRoster }
     : baseSource;
+  if (Number(base.game.id) !== gameId && typeof window !== 'undefined') {
+    throw new Error('The saved scorebook belongs to a different game. Reload before continuing.');
+  }
   const pending = [...(existing?.pending ?? []), op];
   const view = replayBook(base, pending);
   writeBook(gameId, { base, pending });
   return view;
 }
 
-export function dropLastPending(gameId: number): StoredBook | null {
-  const book = readBook(gameId);
+export function dropLastPending(gameId: number, expectedId?: string): StoredBook | null {
+  const book = readBookForSync(gameId);
+  if (expectedId !== undefined && book?.pending.at(-1)?.id !== expectedId) {
+    throw new Error('The saved plays changed in another tab. Reload the game before continuing.');
+  }
   if (!book || book.pending.length === 0) return book;
   const next = { base: book.base, pending: book.pending.slice(0, -1) };
   writeBook(gameId, next);
   return next;
 }
 
-export function shiftPending(gameId: number): StoredBook | null {
-  const book = readBook(gameId);
+export function shiftPending(gameId: number, expectedId?: string): StoredBook | null {
+  const book = readBookForSync(gameId);
+  if (expectedId !== undefined && book?.pending[0]?.id !== expectedId) {
+    throw new Error('The saved plays changed in another tab. Reload the game before continuing.');
+  }
   if (!book || book.pending.length === 0) return book;
   const [sent, ...rest] = book.pending;
   const folded = replayBook(book.base, [sent]);
@@ -435,13 +463,8 @@ export function nextRedoEventNumber(events: BookEvent[]): number | null {
 }
 
 export function discardBook(gameId: number) {
-  memory.delete(gameId);
-  if (!canStore()) return;
-  try {
-    localStorage.removeItem(storageKey(gameId));
-  } catch {
-    /* The in-memory copy is already gone. */
-  }
+  if (typeof window === 'undefined') memory.delete(gameId);
+  else window.localStorage.removeItem(storageKey(gameId));
 }
 
 /** Refresh names on a book that already has unsent plays, without dropping those plays. */
@@ -449,14 +472,24 @@ export function patchBookRosters(gameId: number, homeRoster: BookPlayer[], awayR
   const book = readBook(gameId);
   if (!book || book.pending.length === 0) return;
   if (homeRoster.length + awayRoster.length === 0) return;
-  writeBook(gameId, { ...book, base: { ...book.base, homeRoster, awayRoster } });
+  try {
+    writeBook(gameId, { ...book, base: { ...book.base, homeRoster, awayRoster } });
+  } catch {
+    // Retain the saved plays and their previous roster if storage is full.
+  }
 }
 
 let scoringGate: Promise<void> = Promise.resolve();
 
 /** One upload at a time. A timer and a button can both try to send the same play. */
-export function withScoringLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = scoringGate.then(fn, fn);
+export function withScoringLock<T>(fn: () => Promise<T>, gameId?: number): Promise<T> {
+  const runExclusive = async (): Promise<T> => {
+    if (gameId !== undefined && typeof navigator !== 'undefined' && navigator.locks) {
+      return await navigator.locks.request(`lbss-scoring:${gameId}`, fn);
+    }
+    return fn();
+  };
+  const run = scoringGate.then(runExclusive, runExclusive);
   scoringGate = run.then(
     () => undefined,
     () => undefined,

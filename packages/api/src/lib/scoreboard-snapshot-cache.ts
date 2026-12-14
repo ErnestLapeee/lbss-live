@@ -14,7 +14,8 @@ export function createScoreboardSnapshotCache<T>(ttlMs = 1000, capacity = 128, n
     entries.set(gameId, entry);
     entry.result.then((snapshot) => {
       if (entries.get(gameId) !== entry) return;
-      if (snapshot === null) entries.delete(gameId);
+      // A zero TTL shares only the in-flight request. Release large event lists immediately.
+      if (snapshot === null || ttlMs <= 0) entries.delete(gameId);
       else entry.expiresAt = now() + ttlMs;
     }, () => {
       if (entries.get(gameId) === entry) entries.delete(gameId);

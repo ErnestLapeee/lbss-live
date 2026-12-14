@@ -122,6 +122,7 @@ function validateScoringEventPayload(
     half?: string;
     outsRecorded?: number;
     runsScored?: number;
+    eventDetail?: string | null;
     runnersScored?: number[];
     runnerScoredReasons?: string[];
     runnerFirstId?: number | null;
@@ -165,6 +166,18 @@ function validateScoringEventPayload(
     }
     if (payload.runnerFirstId != null || payload.runnerSecondId != null || payload.runnerThirdId != null) {
       return { ok: false, message: 'end_half_inning must clear the bases' };
+    }
+  }
+  if (eventType === 'pitch') {
+    const detail = payload.eventDetail?.toLowerCase();
+    if (!detail || !['ball', 'strike', 'called_strike', 'swinging_strike', 'foul'].includes(detail) ||
+        outsRecorded !== 0 || Number(payload.runsScored ?? 0) !== 0) {
+      return { ok: false, message: 'A pitch needs a valid result and cannot record runs or outs' };
+    }
+    const state = options?.expectedState;
+    if (state && ((detail === 'ball' && state.balls >= 3) ||
+        (detail.endsWith('strike') && state.strikes >= 2))) {
+      return { ok: false, message: 'Record the walk or strikeout as the result of the at-bat' };
     }
   }
   if (eventType === 'place_runner_second') {
@@ -341,9 +354,33 @@ function pgUniqueViolationCode(err: unknown): boolean {
   return e?.code === '23505' || e?.cause?.code === '23505';
 }
 
+// The pre-handler runs before a write can wait for another scorer or a finalization.
+// Recheck permissions inside the same transaction that changes the book.
+async function lockBookForWrite(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  gameId: number,
+  scorer: boolean,
+) {
+  if (!Number.isSafeInteger(gameId) || gameId <= 0 || gameId > 2147483647) {
+    throw new ScoringAbortReply(400, 'Invalid game id');
+  }
+  await lockScoringGame(tx, gameId);
+  const [game] = await tx.select({
+    leagueId: games.leagueId, isFinalized: games.isFinalized, status: games.status,
+  }).from(games).where(eq(games.id, gameId)).limit(1);
+  if (!game) throw new ScoringAbortReply(404, 'Game not found');
+  if (scorer && (game.isFinalized || game.status === 'final')) {
+    throw new ScoringAbortReply(403, 'The game has finished. Ask an admin to make corrections.');
+  }
+  return game;
+}
+
 /** First delivery wins. A phone retry of the same play returns false and must not be applied again. */
 async function claimClientOp(conn: Pick<typeof db, 'execute'>, gameId: number, clientOpId: unknown): Promise<boolean> {
-  if (typeof clientOpId !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(clientOpId)) return true;
+  if (clientOpId === undefined) return true; // Older clients omit the key.
+  if (typeof clientOpId !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(clientOpId)) {
+    throw new ScoringAbortReply(400, 'Invalid scoring operation ID');
+  }
   const inserted = await conn.execute(sql`
     INSERT INTO scoring_client_ops (game_id, client_op_id)
     VALUES (${gameId}, ${clientOpId})
@@ -1589,6 +1626,9 @@ export async function adminScoringRoutes(app: FastifyInstance) {
   app.post<{
     Params: { gameId: string };
     Body: {
+      clientOpId?: string;
+      expectedLastEventNumber?: number;
+      expectedLastEventId?: number;
       eventType: string;
       batterId?: number;
       pitcherId?: number;
@@ -1626,12 +1666,24 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'Invalid game id' });
       }
       const body = request.body;
+      if (!body || typeof body !== 'object' || !Number.isInteger(body.inning) || body.inning < 1 ||
+          !['top', 'bot', 'bottom'].includes(body.half) || typeof body.eventType !== 'string' ||
+          body.eventType !== body.eventType.trim() || (body.eventDetail != null && typeof body.eventDetail !== 'string')) {
+        return reply.status(400).send({ message: 'A valid inning, half and event type are required' });
+      }
+      if (body.eventType === 'adjust_score') {
+        return reply.status(400).send({ message: 'Use the score adjustment action to change the score' });
+      }
+      if ((body.balls !== undefined && (!Number.isInteger(body.balls) || body.balls < 0 || body.balls > 3)) ||
+          (body.strikes !== undefined && (!Number.isInteger(body.strikes) || body.strikes < 0 || body.strikes > 2))) {
+        return reply.status(400).send({ message: 'Invalid count before the play' });
+      }
       const user = request.user;
 
       const rawSide = body.batterSide;
       const batterSideNorm =
         rawSide === 'L' || rawSide === 'R' ? rawSide : null;
-      const clientOpId = (body as { clientOpId?: unknown }).clientOpId;
+      const clientOpId = body.clientOpId;
 
       const runNorm = normalizeIncomingRunScoring(body);
       if (!runNorm.ok) return reply.status(400).send({ message: runNorm.message });
@@ -1641,26 +1693,44 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       let result: { event: InferSelectModel<typeof gameEvents>; state: GameState } | { duplicate: true };
       try {
         result = await db.transaction(async (tx) => {
-          await lockScoringGame(tx, gameId);
+          const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
           if (!(await claimClientOp(tx, gameId, clientOpId))) {
             return { duplicate: true as const };
           }
-          await clearRedoTail(gameId, tx);
+          if (lockedBook.status !== 'live' && lockedBook.status !== 'suspended' && lockedBook.status !== 'final') {
+            throw new ScoringAbortReply(409, 'Start the game before recording plays.');
+          }
 
+          // Only the fields consumed by the reducer and the append checks.
           const priorEvents = await tx
-            .select()
+            .select({
+              id: gameEvents.id, eventNumber: gameEvents.eventNumber,
+              eventType: gameEvents.eventType, eventDetail: gameEvents.eventDetail,
+              inning: gameEvents.inning, half: gameEvents.half,
+              runsScored: gameEvents.runsScored, outsRecorded: gameEvents.outsRecorded,
+              runnerFirstId: gameEvents.runnerFirstId, runnerSecondId: gameEvents.runnerSecondId,
+              runnerThirdId: gameEvents.runnerThirdId,
+            })
             .from(gameEvents)
             .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
             .orderBy(gameEvents.eventNumber);
-          const priorState = computeGameState(priorEvents);
+          const tail = priorEvents[priorEvents.length - 1];
+          const lastNumber = tail?.eventNumber ?? 0;
+          if ((body.expectedLastEventNumber !== undefined && body.expectedLastEventNumber !== lastNumber) ||
+              (body.expectedLastEventId !== undefined && body.expectedLastEventId !== tail?.id)) {
+            throw new ScoringAbortReply(409, 'The game changed on another device. Review the latest plays before scoring again.');
+          }
+          const priorState = priorEvents.reduce(
+            (state, row) => applyEvent(state, toSharedGameEvent(row)), initialGameState(),
+          );
+          if (body.eventType === 'pitch' && (
+            (body.balls !== undefined && body.balls !== priorState.balls) ||
+            (body.strikes !== undefined && body.strikes !== priorState.strikes)
+          )) {
+            throw new ScoringAbortReply(409, 'The pitch count changed. Review the latest plays before scoring again.');
+          }
           if (body.eventType === 'end_half_inning' && outsRecorded === 0) {
-            const [eventGame] = await tx
-              .select({ leagueId: games.leagueId })
-              .from(games)
-              .where(eq(games.id, gameId))
-              .limit(1);
-            if (!eventGame) throw new ScoringAbortReply(404, 'Game not found');
-            if (!(await lineupRulesForLeague(eventGame.leagueId, tx)).youth) {
+            if (!(await lineupRulesForLeague(lockedBook.leagueId, tx)).youth) {
               throw new ScoringAbortReply(400, 'Only Jaunieši games can end a half-inning without recording the remaining outs');
             }
           }
@@ -1714,11 +1784,12 @@ export async function adminScoringRoutes(app: FastifyInstance) {
             }
           }
 
-          const [maxEvt] = await tx
-            .select({ maxNum: max(gameEvents.eventNumber) })
-            .from(gameEvents)
-            .where(eq(gameEvents.gameId, gameId));
-          const nextEventNumber = ((maxEvt?.maxNum as number) || 0) + 1;
+          // Active rows are sorted and protected by the game lock. Only a
+          // deleted redo suffix may occupy numbers above the active tail.
+          await tx.delete(gameEvents).where(and(
+            eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, true), gt(gameEvents.eventNumber, lastNumber),
+          ));
+          const nextEventNumber = lastNumber + 1;
 
           const [event] = await tx
             .insert(gameEvents)
@@ -1757,13 +1828,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
             })
             .returning();
 
-          const allEvents = await tx
-            .select()
-            .from(gameEvents)
-            .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
-            .orderBy(gameEvents.eventNumber);
-
-          const state = computeGameState(allEvents);
+          const state = applyEvent(priorState, toSharedGameEvent(event));
 
           await tx
             .update(games)
@@ -1777,12 +1842,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
             })
             .where(eq(games.id, gameId));
 
-          const [game] = await tx
-            .select({ isFinalized: games.isFinalized })
-            .from(games)
-            .where(eq(games.id, gameId))
-            .limit(1);
-          if (game?.isFinalized) {
+          if (lockedBook.isFinalized) {
             await finalizeGameInTransaction(tx, gameId, user?.id, { recompute: true });
           }
 
@@ -1837,7 +1897,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const targetEventNumber = Number(request.body?.targetEventNumber);
       const user = request.user;
       const result = await db.transaction(async (tx) => {
-        await lockScoringGame(tx, gameId);
+        const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
         if (!(await claimClientOp(tx, gameId, request.body?.clientOpId))) {
           return { duplicate: true as const };
         }
@@ -1876,9 +1936,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           currentOuts: state.outs,
           updatedAt: new Date(),
         }).where(eq(games.id, gameId));
-        const [game] = await tx.select({ isFinalized: games.isFinalized })
-          .from(games).where(eq(games.id, gameId)).limit(1);
-        if (game?.isFinalized) {
+        if (lockedBook.isFinalized) {
           await finalizeGameInTransaction(tx, gameId, user?.id, { recompute: true });
         }
         return {
@@ -1912,7 +1970,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const targetEventNumber = Number(request.body?.targetEventNumber);
       const user = request.user;
       const result = await db.transaction(async (tx) => {
-        await lockScoringGame(tx, gameId);
+        const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
         if (!(await claimClientOp(tx, gameId, request.body?.clientOpId))) {
           return { duplicate: true as const };
         }
@@ -1960,9 +2018,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           currentOuts: state.outs,
           updatedAt: new Date(),
         }).where(eq(games.id, gameId));
-        const [game] = await tx.select({ isFinalized: games.isFinalized })
-          .from(games).where(eq(games.id, gameId)).limit(1);
-        if (game?.isFinalized) {
+        if (lockedBook.isFinalized) {
           await finalizeGameInTransaction(tx, gameId, user?.id, { recompute: true });
         }
         return {
@@ -2002,7 +2058,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       }
 
       const result = await db.transaction(async (tx) => {
-      await lockScoringGame(tx, gameId);
+      const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
       const [existing] = await tx.select().from(gameEvents)
         .where(and(eq(gameEvents.id, eventId), eq(gameEvents.gameId, gameId)))
         .limit(1);
@@ -2058,6 +2114,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       const candidate = {
         eventType: 'eventType' in updates ? updates.eventType : existing.eventType,
+        eventDetail: 'eventDetail' in updates ? updates.eventDetail : existing.eventDetail,
         inning: 'inning' in updates ? updates.inning : existing.inning,
         half: 'half' in updates ? updates.half : existing.half,
         outsRecorded: 'outsRecorded' in updates ? updates.outsRecorded : existing.outsRecorded,
@@ -2095,7 +2152,12 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           errorFielderIds: uniqueNumberArray(existing.errorFielderIds),
           putoutFielderIds: uniqueNumberArray(existing.putoutFielderIds),
         }, validationOptions);
-        const replayFieldsChanged = Object.keys(candidate).some((key) => key in updates);
+        // Legacy plays can lack runner attribution. A description-only correction
+        // changes the replayed state only for pitch outcomes and score adjustments.
+        const detailAffectsState = candidate.eventType === 'pitch' || candidate.eventType === 'adjust_score';
+        const replayFieldsChanged = Object.keys(candidate).some((key) =>
+          key in updates && (key !== 'eventDetail' || detailAffectsState),
+        );
         if (replayFieldsChanged || oldValidation.ok || oldValidation.message !== eventValidation.message) {
           throw new ScoringAbortReply(400, eventValidation.message);
         }
@@ -2156,9 +2218,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         updatedAt: new Date(),
       }).where(eq(games.id, gameId));
 
-      const [game] = await tx.select({ isFinalized: games.isFinalized })
-        .from(games).where(eq(games.id, gameId)).limit(1);
-      if (game?.isFinalized) {
+      if (lockedBook.isFinalized) {
         await finalizeGameInTransaction(tx, gameId, request.user?.id, { recompute: true });
       }
       return { state };
@@ -2185,7 +2245,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       }
 
       const result = await db.transaction(async (tx) => {
-        await lockScoringGame(tx, gameId);
+        const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
         const [existing] = await tx.select().from(gameEvents)
           .where(and(eq(gameEvents.id, eventId), eq(gameEvents.gameId, gameId)))
           .limit(1);
@@ -2211,9 +2271,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           currentOuts: state.outs,
           updatedAt: new Date(),
         }).where(eq(games.id, gameId));
-        const [game] = await tx.select({ isFinalized: games.isFinalized })
-          .from(games).where(eq(games.id, gameId)).limit(1);
-        if (game?.isFinalized) {
+        if (lockedBook.isFinalized) {
           await finalizeGameInTransaction(tx, gameId, request.user?.id, { recompute: true });
         }
         return { state };
@@ -2281,16 +2339,10 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const halfNorm = normalizeHalf(half);
       const inningNum = Math.max(1, Math.floor(Number(inning)) || 1);
       const newState = await db.transaction(async (tx) => {
-        await lockScoringGame(tx, gameId);
+        const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
         if (!(await claimClientOp(tx, gameId, request.body.clientOpId))) return { duplicate: true as const };
 
-        const [gameForRules] = await tx
-          .select({ leagueId: games.leagueId, isFinalized: games.isFinalized })
-          .from(games)
-          .where(eq(games.id, gameId))
-          .limit(1);
-        if (!gameForRules) throw new ScoringAbortReply(404, 'Game not found');
-        const substitutionRules = await lineupRulesForLeague(gameForRules.leagueId, tx);
+        const substitutionRules = await lineupRulesForLeague(lockedBook.leagueId, tx);
         if (substitutionRules.youth) {
           // A player can re-enter for their own team, but can't switch sides mid-game.
           const [opponentEntry] = await tx.select({ id: gameLineups.id })
@@ -2402,9 +2454,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           updatedAt: new Date(),
         }).where(eq(games.id, gameId));
 
-        const [game] = await tx.select({ isFinalized: games.isFinalized })
-          .from(games).where(eq(games.id, gameId)).limit(1);
-        if (game?.isFinalized) {
+        if (lockedBook.isFinalized) {
           await finalizeGameInTransaction(tx, gameId, user?.id, { recompute: true });
         }
         return { state };
@@ -2454,7 +2504,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       const user = request.user;
       const newState = await db.transaction(async (tx) => {
-        await lockScoringGame(tx, gameId);
+        const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
         if (!(await claimClientOp(tx, gameId, request.body.clientOpId))) return { duplicate: true as const };
 
         const [swapGame] = await tx
@@ -2609,9 +2659,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           updatedAt: new Date(),
         }).where(eq(games.id, gameId));
 
-        const [game] = await tx.select({ isFinalized: games.isFinalized })
-          .from(games).where(eq(games.id, gameId)).limit(1);
-        if (game?.isFinalized) {
+        if (lockedBook.isFinalized) {
           await finalizeGameInTransaction(tx, gameId, user?.id, { recompute: true });
         }
         return { state: stateAfter };
@@ -2636,11 +2684,6 @@ export async function adminScoringRoutes(app: FastifyInstance) {
     }
   });
 
-function boundedScore(raw: unknown): number {
-  const n = Math.floor(Number(raw));
-  if (!Number.isFinite(n) || n < 0) return 0;
-  return Math.min(99, n);
-}
 
   // ── PUT /:gameId/adjust-score ── Manually adjust the score
   app.put<{
@@ -2651,11 +2694,14 @@ function boundedScore(raw: unknown): number {
       const gameId = parseInt(request.params.gameId, 10);
       if (Number.isNaN(gameId)) return reply.status(400).send({ message: 'Invalid game id' });
       const user = request.user;
-      const targetHome = boundedScore(request.body?.homeScore);
-      const targetAway = boundedScore(request.body?.awayScore);
+      const targetHome = request.body?.homeScore;
+      const targetAway = request.body?.awayScore;
+      if (![targetHome, targetAway].every(n => Number.isInteger(n) && n >= 0 && n <= 99)) {
+        return reply.status(400).send({ message: 'Both scores must be whole numbers from 0 to 99' });
+      }
 
       const result = await db.transaction(async (tx) => {
-        await lockScoringGame(tx, gameId);
+        const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
         if (!(await claimClientOp(tx, gameId, request.body?.clientOpId))) {
           return { duplicate: true as const };
         }
@@ -2710,9 +2756,7 @@ function boundedScore(raw: unknown): number {
           currentOuts: newState.outs,
           updatedAt: new Date(),
         }).where(eq(games.id, gameId));
-        const [game] = await tx.select({ isFinalized: games.isFinalized })
-          .from(games).where(eq(games.id, gameId)).limit(1);
-        if (game?.isFinalized) {
+        if (lockedBook.isFinalized) {
           await finalizeGameInTransaction(tx, gameId, user?.id, { recompute: true });
         }
         return { state: newState };
@@ -2726,6 +2770,9 @@ function boundedScore(raw: unknown): number {
 
       return reply.send({ success: true, state: result.state });
     } catch (err) {
+      if (err instanceof ScoringAbortReply) {
+        return reply.status(err.statusCode).send({ message: err.message });
+      }
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to adjust score' });
     }
