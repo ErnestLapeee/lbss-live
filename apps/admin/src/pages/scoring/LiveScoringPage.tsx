@@ -2743,9 +2743,11 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     const teamId = side === 'home' ? game.homeTeamId : game.awayTeamId;
     const teamName = side === 'home' ? game.homeTeamName : game.awayTeamName;
     const battingHere = battingSide === side;
+    const teamNameAlign = side === 'away' ? 'text-right' : 'text-left';
+    const lineupAlign = side === 'home' ? 'items-start' : 'items-stretch';
     return (
-      <div>
-        <div className="mb-0.5 px-1 text-[9px] font-bold uppercase tracking-wider text-white/30">{teamName}</div>
+      <div className={`flex flex-col ${lineupAlign}`}>
+        <div className={`mb-0.5 w-full px-1 text-[9px] font-bold uppercase tracking-wider text-white/30 ${teamNameAlign}`}>{teamName}</div>
         {ordersFor(lineup).map((slot) => {
           const entry = lineup.find((row) => row.isActive && row.battingOrder === slot);
           const isCurrent = battingHere && slot === battingOrderSlot;
@@ -2759,7 +2761,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                 setSubBattingSlot(slot);
                 setStep('sub_offense');
               }}
-              className={`flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-[11px] ${isCurrent ? 'border border-amber-500/20 bg-amber-500/15' : 'hover:bg-white/5'}`}
+              className={`flex w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-[11px] ${isCurrent ? 'border border-amber-500/20 bg-amber-500/15' : 'hover:bg-white/5'}`}
             >
               <span className={`w-3 shrink-0 text-xs text-amber-400 ${isCurrent ? '' : 'invisible'}`}>▸</span>
               <span className={`w-4 shrink-0 text-right font-mono tabular-nums ${isCurrent ? 'font-bold text-amber-400' : 'text-white/25'}`}>{slot}</span>
