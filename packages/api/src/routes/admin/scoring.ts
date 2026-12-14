@@ -2152,7 +2152,12 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           errorFielderIds: uniqueNumberArray(existing.errorFielderIds),
           putoutFielderIds: uniqueNumberArray(existing.putoutFielderIds),
         }, validationOptions);
-        const replayFieldsChanged = Object.keys(candidate).some((key) => key in updates);
+        // Legacy plays can lack runner attribution. A description-only correction
+        // changes the replayed state only for pitch outcomes and score adjustments.
+        const detailAffectsState = candidate.eventType === 'pitch' || candidate.eventType === 'adjust_score';
+        const replayFieldsChanged = Object.keys(candidate).some((key) =>
+          key in updates && (key !== 'eventDetail' || detailAffectsState),
+        );
         if (replayFieldsChanged || oldValidation.ok || oldValidation.message !== eventValidation.message) {
           throw new ScoringAbortReply(400, eventValidation.message);
         }
