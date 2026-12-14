@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { ObsOverlayLink } from '@/components/ObsOverlayLink';
 import { ApiError, apiGet, apiPost, apiPut, apiPatch, apiDelete, isUnreachableError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogFilter, type LogGroup } from '@/lib/scoring-log';
+import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogEvent, type LogFilter, type LogGroup } from '@/lib/scoring-log';
 import { displayEventType } from '@/lib/scoring-play-edit';
 import { lineScoreHitsErrors } from '@/lib/line-score-totals';
 import { PlayEditor, PlayStateCards, type PlayContext } from './PlayEditor';
@@ -4822,6 +4822,13 @@ interface TimelinePanelProps {
 }
 
 const logButton = 'book-button';
+type BookFilter = LogFilter | 'scoring' | 'outs';
+
+function matchesBookFilter(event: LogEvent, filter: BookFilter) {
+  if (filter === 'scoring') return (event.runsScored ?? 0) > 0 || event.eventType === 'adjust_score';
+  if (filter === 'outs') return (event.outsRecorded ?? 0) > 0;
+  return eventMatchesLogFilter(event, filter);
+}
 
 // Include plays still queued on this device when previewing game state.
 function logStates(gameId: number, events: GameEvent[]) {
@@ -4857,9 +4864,10 @@ function EventTimelinePanel({
   const [leaveStats, setLeaveStats] = useState<'log' | 'pitches' | 'close' | null>(null);
   const onStatsStatus = useCallback((dirty: number, saving: boolean) => setStatsStatus({ dirty, saving }), []);
   const [logQuery, setLogQuery] = useState('');
-  const [logFilter, setLogFilter] = useState<LogFilter>('all');
+  const [logFilter, setLogFilter] = useState<BookFilter>('all');
   const [openLogId, setOpenLogId] = useState<string | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
+  const inningNav = useRef<HTMLElement>(null);
   const logHeadingRef = useRef<HTMLHeadingElement>(null);
   const followLatest = useRef(true);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
@@ -4907,7 +4915,7 @@ function EventTimelinePanel({
   const filtered = Boolean(logQueryText || logFilter !== 'all');
   const exactPlayNumber = /^#?\d+$/.test(logQueryText) ? Number(logQueryText.replace('#', '')) : null;
   const visibleLogGroups = useMemo(() => logGroups.filter((group) => {
-    const records = eventsInLogGroup(group).filter((event) => eventMatchesLogFilter(event, logFilter));
+    const records = eventsInLogGroup(group).filter((event) => matchesBookFilter(event, logFilter));
     return records.length > 0 && matchesLogQuery(records, logQueryText, playerName);
   }), [logGroups, logFilter, logQueryText, playerName]);
 
@@ -4931,6 +4939,11 @@ function EventTimelinePanel({
     }
     return [...sections.values()];
   }, [visibleLogGroups, logHalves]);
+
+  useLayoutEffect(() => {
+    const nav = inningNav.current;
+    if (nav && mode === 'log' && !filtered && followLatest.current) nav.scrollLeft = nav.scrollWidth;
+  }, [mode, filtered, logHalves.length]);
 
   useEffect(() => {
     if (editingId != null) return;
@@ -5011,6 +5024,7 @@ function EventTimelinePanel({
     setLogFilter('all');
     const list = logListRef.current;
     if (list) list.scrollTop = list.scrollHeight;
+    if (inningNav.current) inningNav.current.scrollLeft = inningNav.current.scrollWidth;
   };
 
   return (
@@ -5082,13 +5096,13 @@ function EventTimelinePanel({
             <div className="book-search">
               <input type="search" aria-label="Search game log" value={logQuery} onChange={(e) => setLogQuery(e.target.value)}
                 placeholder="Player, play or #number" />
-              <select aria-label="Filter by play type" value={logFilter} onChange={(e) => setLogFilter(e.target.value as LogFilter)}>
-                <option value="all">All plays</option><option value="results">Plate results</option><option value="pitches">Pitches</option>
+              <select aria-label="Filter by play type" value={logFilter} onChange={(e) => setLogFilter(e.target.value as BookFilter)}>
+                <option value="all">All plays</option><option value="scoring">Scoring plays</option><option value="outs">Outs</option><option value="results">Plate results</option><option value="pitches">Pitches</option>
                 <option value="runners">Runner plays</option><option value="changes">Game changes</option>
               </select>
             </div>
             <div className="book-innings">
-              <nav aria-label="Jump to inning">
+              <nav aria-label="Jump to inning" ref={inningNav}>
               {logSections.map((half) => (
                 <button
                   key={half.id}
@@ -5102,6 +5116,7 @@ function EventTimelinePanel({
                       list.scrollTop += target.getBoundingClientRect().top - list.getBoundingClientRect().top;
                     }
                   }}
+                  aria-current={half.id === logHalves.at(-1)?.id}
                   className="book-inning"
                 >
                   {half.label}
@@ -5154,7 +5169,7 @@ function EventTimelinePanel({
                   </div>
                   {section.groups.map((group) => {
                     const records = eventsInLogGroup<GameEvent>(group);
-                    const shownRecords = records.filter((evt) => eventMatchesLogFilter(evt, logFilter) &&
+                    const shownRecords = records.filter((evt) => matchesBookFilter(evt, logFilter) &&
                       (exactPlayNumber == null || evt.eventNumber === exactPlayNumber));
                     const open = filtered ? !closedMatches.has(group.id) : openLogId === group.id;
                     const plate = group.kind === 'pa' ? group : null;

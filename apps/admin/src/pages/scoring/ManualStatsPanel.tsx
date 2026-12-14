@@ -86,6 +86,35 @@ function parseDraft(row: StatRow, draft: Draft) {
   return { patch, errors };
 }
 
+// Flag related totals only when they were touched. Historical games can have
+// incomplete detail, so the scorer decides whether to keep an override.
+function reviewNotes(kind: Kind, row: StatRow, patch: Record<string, StatValue>) {
+  const values = { ...row, ...patch };
+  const notes: string[] = [];
+  function check(total: string, parts: string[], label: string, exact = false) {
+    const keys = [total, ...parts];
+    if (!keys.some((key) => key in patch) || !keys.every((key) => typeof values[key] === 'number')) return;
+    const sum = parts.reduce((n, key) => n + Number(values[key]), 0);
+    if (exact ? sum !== values[total] : sum > Number(values[total])) notes.push(label);
+  }
+  if (kind === 'batting') {
+    check('plateAppearances', ['atBats'], 'At-bats exceed plate appearances.');
+    check('atBats', ['hits'], 'Hits exceed at-bats.');
+    check('hits', ['singles', 'doubles', 'triples', 'homeRuns'], 'The hit types do not add up to hits.', true);
+    check('walks', ['intentionalWalks'], 'Intentional walks exceed walks.');
+  }
+  if (kind === 'pitching') {
+    check('runsAllowed', ['earnedRuns'], 'Earned runs exceed runs allowed.');
+    check('hitsAllowed', ['homeRunsAllowed'], 'Home runs exceed hits allowed.');
+    check('walksAllowed', ['intentionalWalks'], 'Intentional walks exceed walks allowed.');
+    check('inheritedRunners', ['inheritedRunnersScored'], 'More inherited runners scored than were inherited.');
+  }
+  if (kind !== 'fielding') {
+    check('strikeouts', ['strikeoutsLooking', 'strikeoutsSwinging'], 'Looking and swinging strikeouts exceed total strikeouts.');
+  }
+  return notes;
+}
+
 interface Props {
   gameId: number;
   teams: { id: number; name: string }[];
@@ -107,14 +136,14 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
-  useEffect(() => {
-    if (conflict && Object.keys(drafts).length === 0) { setConflict(false); setFeedback(null); }
-  }, [conflict, drafts]);
   const panel = useRef<HTMLDivElement>(null);
   const focusRow = useRef<string | null>(null);
   const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null);
   const dirtyCount = Object.keys(drafts).length;
 
+  useEffect(() => {
+    if (conflict && !dirtyCount) { setConflict(false); setFeedback(null); }
+  }, [conflict, dirtyCount]);
   useEffect(() => { onStatus(dirtyCount, saving); }, [onStatus, dirtyCount, saving]);
   useEffect(() => {
     if (!dirtyCount) return;
@@ -154,7 +183,6 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
   }
 
   function discard(id: string) {
-    if (dirtyCount === 1) { setConflict(false); setFeedback(null); }
     setDrafts((previous) => {
       const next = { ...previous };
       delete next[id];
@@ -172,7 +200,7 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
   const needle = normalize(query.trim());
   const visible = stats[kind].filter((row) =>
     (side === 'all' || row.teamId === Number(side)) &&
-    (!needle || normalize(playerName(row.playerId)).includes(needle) || jersey(row.playerId).replace(/^#/, '') === needle.replace(/^#/, '')))
+    (!needle || normalize(playerName(row.playerId)).includes(needle) || (/^#?\d+$/.test(needle) && jersey(row.playerId).replace(/^#/, '') === needle.replace(/^#/, ''))))
     .sort((a, b) => playerName(a.playerId).localeCompare(playerName(b.playerId)));
   const groups = [...teams, { id: 0, name: 'Other players' }];
   const edits = kinds.flatMap((section) => stats[section].flatMap((row) => {
@@ -273,6 +301,8 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
               <div><h4>{playerName(row.playerId)}</h4><span className="book-muted">{teams.find((team) => team.id === row.teamId)?.name} · {categories[section].label}</span></div>
               <button type="button" disabled={saving} className="book-link" onClick={() => goToLine(section, id)}>Edit</button>
             </div>
+            {reviewNotes(section, row, patch).map((note) =>
+              <p key={note} className="book-notice text-amber-200">Check totals · {note}</p>)}
             {categories[section].fields.filter(([key]) => key in patch || key in errors).map(([key, label]) =>
               <div key={key} className="book-diff">
                 <span>{label}</span>
@@ -308,7 +338,7 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
                 <button type="button" aria-expanded={expanded} className="book-line"
                   onClick={() => {
                     setOpen(expanded ? null : id);
-                    if (!expanded) requestAnimationFrame(() => document.getElementById('stat-' + id)?.scrollIntoView({ block: 'nearest' }));
+                    if (!expanded) requestAnimationFrame(() => document.getElementById('stat-' + id)?.scrollIntoView({ block: 'start' }));
                   }}>
                   <span>{jersey(row.playerId) && <span className="book-number">{jersey(row.playerId)} </span>}
                     {playerName(row.playerId)}
@@ -324,13 +354,13 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
                   <legend className="sr-only">{playerName(row.playerId)} {category.label}</legend>
                   {fieldGroups[kind].map(([start, title], index) => <div key={title}>
                     <h4>{title}</h4>
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="book-field-grid">
                       {category.fields.slice(start, fieldGroups[kind][index + 1]?.[0]).map(([key, label]) => {
                         const inputId = id + '-' + key;
                         const changed = Object.hasOwn(draft, key);
                         const common = {
                           'aria-label': label,
-                          'aria-describedby': changed ? inputId : undefined,
+                          'aria-describedby': changed || key.startsWith('innings') ? inputId : undefined,
                           'aria-invalid': Boolean(errors[key]),
                           value: draft[key] ?? String(row[key] ?? ''),
                         };
@@ -346,7 +376,7 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
                             }} />}
                           {errors[key] ? <small id={inputId} className="text-red-200">{errors[key]}</small> :
                             changed ? <small id={inputId} className="text-amber-200">Was {display(row[key])}</small> :
-                            key.startsWith('innings') && <small className="book-muted">.1 or .2 for outs</small>}
+                            key.startsWith('innings') && <small id={inputId} className="book-muted">.1 or .2 for outs</small>}
                         </label>;
                       })}
                     </div>
