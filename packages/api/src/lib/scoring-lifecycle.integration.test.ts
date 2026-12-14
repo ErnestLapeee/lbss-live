@@ -528,125 +528,26 @@ if (!TEST_DB_URL) {
     }
   });
 
-  test('only administrators can preview or apply a recompute', async () => {
+  test('retired season preview and apply are unavailable even to administrators', async () => {
     const app = await buildApp();
     const fx = await createFixture();
     try {
-      for (const role of ['league_official', 'statistician'] as const) {
-        await db.update(users).set({ role }).where(eq(users.id, fx.adminUser.id));
-        for (const dryRun of [true, false]) {
-          const denied = await app.inject({
-            method: 'POST', url: '/api/admin/stats/recompute',
-            headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-            payload: { seasonId: fx.season.id, dryRun },
-          });
-          assert.equal(denied.statusCode, 403, role + ' ' + denied.body);
-        }
+      for (const dryRun of [true, false]) {
+        const response = await app.inject({
+          method: 'POST', url: '/api/admin/stats/recompute',
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
+          payload: { seasonId: fx.season.id, dryRun },
+        });
+        assert.equal(response.statusCode, 404, response.body);
       }
       const audits = await db.select().from(schema.statRecomputeAudits)
         .where(eq(schema.statRecomputeAudits.userId, fx.adminUser.id));
       assert.equal(audits.length, 0);
+      const backups = await db.select().from(schema.statRecomputeBackups)
+        .where(eq(schema.statRecomputeBackups.createdBy, fx.adminUser.id));
+      assert.equal(backups.length, 0);
     } finally {
       try { await fx.cleanup(); } finally { await app.close(); }
-    }
-  });
-
-  test('season recompute rolls back a failed second game and previews the same totals it commits', async () => {
-    const app = await buildApp();
-    const fx = await createFixture();
-    const home = fx.homePlayers[0], away = fx.awayPlayers[0];
-    const request = (dryRun: boolean, gameIds?: number[]) => app.inject({
-      method: 'POST', url: '/api/admin/stats/recompute',
-      headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-      payload: { seasonId: fx.season.id, dryRun, gameIds },
-    });
-    let secondId: number | undefined;
-    try {
-      const final = { status: 'final', homeScore: 0, awayScore: 1, isFinalized: true };
-      await db.update(games).set(final).where(eq(games.id, fx.game.id));
-      const [second] = await db.insert(games).values({
-        leagueId: fx.league.id, homeTeamId: fx.homeTeam.id, awayTeamId: fx.awayTeam.id,
-        scheduledAt: new Date(), ...final,
-      }).returning();
-      secondId = second.id;
-      for (const gameId of [fx.game.id, second.id]) {
-        await db.insert(gameLineups).values([
-          { gameId, teamId: fx.homeTeam.id, playerId: home, battingOrder: 1, position: 1 },
-          { gameId, teamId: fx.awayTeam.id, playerId: away, battingOrder: 1, position: 1 },
-        ]);
-        await db.insert(gameEvents).values([
-          { gameId, eventNumber: 1, inning: 1, half: 'top', eventType: 'home_run', pitcherId: home,
-            batterId: away, runsScored: 1, runnersScored: [away], rbi: 1 },
-          { gameId, eventNumber: 2, inning: 1, half: 'bot', eventType: 'ground_out', pitcherId: away,
-            batterId: home, outsRecorded: 1, putoutFielderIds: [away] },
-        ]);
-      }
-      // A stale fielder reference in JSON fails the derived fielding FK on game two.
-      const badPlay = and(eq(gameEvents.gameId, second.id), eq(gameEvents.eventNumber, 2));
-      await db.update(gameEvents).set({ putoutFielderIds: [2147483647] }).where(badPlay);
-      const failed = await request(false);
-      assert.equal(failed.statusCode, 500, failed.body);
-      assert.equal(failed.json().gameId, second.id);
-      for (const table of [playerGamePitching, playerGameBatting, playerGameFielding]) {
-        assert.equal((await db.select().from(table).where(eq(table.gameId, fx.game.id))).length, 0);
-      }
-      assert.equal((await db.select().from(schema.statRecomputeBackups)
-        .where(eq(schema.statRecomputeBackups.createdBy, fx.adminUser.id))).length, 0);
-      assert.equal((await db.select().from(standings).where(eq(standings.leagueId, fx.league.id))).length, 0);
-      await db.update(gameEvents).set({ putoutFielderIds: [away] }).where(badPlay);
-
-      const preview = await request(true);
-      assert.equal(preview.statusCode, 200, preview.body);
-      const expected = preview.json().seasons[0].after;
-      assert.equal(expected.er, 2);
-      assert.equal(expected.wins, 2);
-      assert.equal(expected.losses, 2);
-      assert.equal(expected.homeRunsAllowed, 2);
-      assert.equal(expected.putouts, 2);
-      assert.equal(expected.ip, 0.2);
-      assert.equal((await db.select().from(playerGamePitching).where(eq(playerGamePitching.gameId, fx.game.id))).length, 0);
-      const applied = await request(false);
-      assert.equal(applied.statusCode, 200, applied.body);
-      assert.ok(applied.json().backupId);
-      assert.deepEqual(applied.json().seasons[0].after, expected);
-      const stored = await db.select().from(playerSeasonPitching).where(eq(playerSeasonPitching.seasonId, fx.season.id));
-      assert.equal(stored.reduce((sum, p) => sum + (p.earnedRuns ?? 0), 0), expected.er);
-      assert.equal(stored.reduce((sum, p) => sum + (p.homeRunsAllowed ?? 0), 0), expected.homeRunsAllowed);
-      assert.equal(stored.reduce((sum, p) => sum + (p.wins ?? 0), 0), expected.wins);
-      assert.equal((await request(true)).json().games.length, 0);
-
-      // Each change below used to be invisible to the preview. Game two stays
-      // part of both season totals even though only game one will be rewritten.
-      await db.update(playerGameFielding).set({ putouts: 4 })
-        .where(and(eq(playerGameFielding.gameId, fx.game.id), eq(playerGameFielding.playerId, away)));
-      await db.update(playerGamePitching).set({ homeRunsAllowed: 0, decision: null })
-        .where(and(eq(playerGamePitching.gameId, fx.game.id), eq(playerGamePitching.playerId, home)));
-      const partial = await request(true, [fx.game.id]);
-      assert.equal(partial.statusCode, 200, partial.body);
-      const report = partial.json();
-      assert.equal(report.games.length, 1);
-      assert.deepEqual(report.seasons[0].after, expected);
-      const fields = report.games[0].players.flatMap((p: { changes: { field: string }[] }) => p.changes.map((c) => c.field));
-      for (const field of ['putouts', 'decision', 'homeRunsAllowed']) assert.ok(fields.includes(field), field);
-      const again = await request(false);
-      assert.equal(again.statusCode, 200, again.body);
-      assert.deepEqual(again.json().seasons[0].after, expected);
-      assert.equal(again.json().games.length, 1);
-      const [fielder] = await db.select().from(playerSeasonFielding).where(and(
-        eq(playerSeasonFielding.seasonId, fx.season.id), eq(playerSeasonFielding.playerId, away)));
-      assert.equal(fielder.putouts, expected.putouts);
-    } finally {
-      try {
-        await db.delete(schema.statRecomputeAudits).where(eq(schema.statRecomputeAudits.userId, fx.adminUser.id));
-        await db.delete(schema.statRecomputeBackups).where(eq(schema.statRecomputeBackups.createdBy, fx.adminUser.id));
-        if (secondId != null) {
-          for (const table of [playerGameFielding, playerGamePitching, playerGameBatting, gameEvents, gameLineups]) {
-            await db.delete(table).where(eq(table.gameId, secondId));
-          }
-          await db.delete(games).where(eq(games.id, secondId));
-        }
-        await fx.cleanup();
-      } finally { await app.close(); }
     }
   });
 }

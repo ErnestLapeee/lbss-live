@@ -4,7 +4,6 @@ import { apiGet } from '@/lib/api';
 import { useAdminSeason } from '@/context/AdminSeasonContext';
 import { useAuth } from '@/lib/auth';
 import { formatShortDateTime } from '@/lib/localeDisplay';
-import { RecomputeStatsCard } from './RecomputeStatsCard';
 
 function getApiBase(): string {
   const raw = typeof window !== 'undefined' ? (window as any).__LBSS_API_URL__ : undefined;
@@ -170,7 +169,6 @@ export function Dashboard() {
               {backupLoading ? 'Exporting…' : 'Download backup'}
             </button>
           </div>
-          <RecomputeStatsCard seasonId={selectedSeasonId} />
         </div>
       ) : (
         <p className="text-sm text-text-muted">Full backup is available to admin accounts only.</p>
