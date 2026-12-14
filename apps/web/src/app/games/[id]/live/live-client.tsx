@@ -1,9 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState, useMemo, useRef, type MouseEvent } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowUp, CirclePlay, List, ListOrdered } from 'lucide-react';
-import { PlayMark, PitchMark } from '@/components/game/play-marks';
 import { useGameSocket } from '@/hooks/useGameSocket';
 import { formatPlayByPlay } from '@/lib/format-play';
 import { buildReplayScript } from '@/components/game/game-replay';
@@ -567,11 +565,10 @@ export function LiveGameClient({
         currentAB = null; // close at-bat
       }
     }
-    // The live feed starts at the latest play. Replay reads from the first pitch down.
-    if (replayOn) return groups;
+    // Reverse: latest inning first, latest at-bat first within each inning
     for (const g of groups) g.atBats.reverse();
     return groups.reverse();
-  }, [events, m, replayOn]);
+  }, [events, m]);
 
   const replayScript = useMemo(() => replayOn ? buildReplayScript(events, game ? {
     homeTeamId: game.homeTeamId,
@@ -596,11 +593,6 @@ export function LiveGameClient({
     if (!replayOn || eventId == null) return;
     setReplayJump((previous) => ({ eventId, nonce: (previous?.nonce ?? 0) + 1 }));
   };
-
-  const jumpHandler = (eventId: number) => replayOn ? (event: MouseEvent<HTMLElement>) => {
-    event.stopPropagation();
-    jumpToReplay(eventId);
-  } : undefined;
 
   // Full batting lines from events (same rules as finalize-game / player_game_batting).
   const liveBattingMap = useMemo((): Record<number, PlayerGameBattingCounts> => {
@@ -1019,6 +1011,15 @@ export function LiveGameClient({
     );
   };
 
+  const pitchSymbol = (evt: GameEvent): 'B' | 'S' | 'F' | 'X' | 'P' => {
+    const detail = String(evt.eventDetail || '').toLowerCase();
+    if (detail === 'ball') return 'B';
+    if (detail === 'foul') return 'F';
+    if (detail === 'strike' || detail === 'called_strike' || detail === 'swinging_strike') return 'S';
+    if (detail === 'in_play') return 'X';
+    return 'P';
+  };
+
   const inningLabel = (half: string, inning: number) => halfFull(locale, half, inning);
 
   const runnerReasonTag = (eventType: string, fallback?: string | null) => {
@@ -1082,72 +1083,144 @@ export function LiveGameClient({
     return entries.length > 0 ? fill(m.game.runners, { notes: entries.join('; ') }) : '';
   };
 
-  const pitchLabel = (detail: string) => {
+  const PitchLetterStrip = ({ symbols, max = 24 }: { symbols: ('B' | 'S' | 'F' | 'X' | 'P')[]; max?: number }) => {
+    const truncated = symbols.length > max;
+    const slice = truncated ? symbols.slice(0, max) : symbols;
+    return (
+      <span className="font-mono text-xs tracking-wider text-text-muted">
+        {slice.join(' ')}
+        {truncated ? ' …' : ''}
+      </span>
+    );
+  };
+
+  const pitchLabel = (evt?: GameEvent | null) => {
+    const detail = String(evt?.eventDetail || '').toLowerCase();
     if (detail === 'ball') return m.game.ball;
     if (detail === 'called_strike') return m.game.calledStrike;
     if (detail === 'swinging_strike') return m.game.swingingStrike;
     if (detail === 'strike') return m.game.strike;
     if (detail === 'foul') return m.game.foul;
     if (detail === 'in_play') return m.game.inPlay;
+    if (!evt) return m.game.pitch;
     return detail ? detail.replace(/_/g, ' ') : m.game.pitch;
   };
 
   const derivePitchBreakdown = (ab: AtBat) => {
     const runnerEventsSorted = [...ab.betweenEvents].sort((a, b) => a.eventNumber - b.eventNumber);
     const pitchEventsSorted = [...ab.pitches].sort((a, b) => a.eventNumber - b.eventNumber);
-    const rows: {
-      eventId: number;
-      detail: string;
-      label: string;
-      count: string;
-      runnerNotes: { text: string; eventId: number }[];
-    }[] = [];
+    const rows: { pitchNo: number; label: string; count: string; eventId: number | null; runnerNotes: { text: string; eventId: number }[] }[] = [];
     let balls = 0;
     let strikes = 0;
-    for (const pitch of pitchEventsSorted) {
-      const detail = (pitch.eventDetail ?? '').toLowerCase();
-      if (detail === 'ball') balls++;
-      if (detail === 'foul') strikes = Math.min(2, strikes + 1);
-      if (['called_strike', 'swinging_strike', 'strike'].includes(detail)) strikes++;
+
+    for (let i = 0; i < pitchEventsSorted.length; i++) {
+      const pitchEvt = pitchEventsSorted[i];
+      const nextPitch = pitchEventsSorted[i + 1];
+      const d = String(pitchEvt.eventDetail || '').toLowerCase();
+      if (d === 'ball') balls = Math.min(3, balls + 1);
+      else if (d === 'foul') strikes = Math.min(2, strikes + 1);
+      else if (d === 'strike' || d === 'called_strike' || d === 'swinging_strike') strikes = Math.min(2, strikes + 1);
+
+      const runnerNotes = runnerEventsSorted
+        .filter(re => re.eventNumber > pitchEvt.eventNumber && (!nextPitch || re.eventNumber < nextPitch.eventNumber))
+        .map(re => ({ text: formatPlayByPlay(re, fmtPbpCtx).title, eventId: re.id }));
+
       rows.push({
-        eventId: pitch.id,
-        detail,
-        label: pitchLabel(detail),
-        count: `${balls}–${strikes}`,
-        runnerNotes: [],
+        pitchNo: i + 1,
+        label: pitchLabel(pitchEvt),
+        count: `${balls}-${strikes}`,
+        eventId: pitchEvt.id,
+        runnerNotes,
       });
     }
 
-    // The scorer stores the deciding pitch as a result. Only fold it into
-    // an older explicit terminal pitch when that pitch already ended the PA.
-    const result = ab.result;
-    if (result && rows.length) {
-      const type = result.eventType;
-      const last = rows[rows.length - 1];
-      const walk = type === 'walk' || type === 'intentional_walk';
-      const strikeout = type === 'strikeout_looking' || type === 'strikeout_swinging' || type === 'strikeout';
-      const detail = type === 'strikeout_looking' ? 'called_strike'
-        : type === 'strikeout_swinging' ? 'swinging_strike'
-        : strikeout ? 'strike' : walk ? 'ball'
-        : type === 'bunt_foul' || type === 'caught_foul_tip' ? 'foul'
-        : ['hit_by_pitch', 'catcher_interference', 'catcher_obstruction', 'dropped_third_strike',
-            'dropped_third_strike_out', 'wild_pitch_third_strike'].includes(type) ? 'result' : 'in_play';
-      const alreadyRecorded = last.detail === 'in_play' || (walk && balls >= 4) || (strikeout && strikes >= 3);
-      if (!alreadyRecorded) {
-        rows.push({
-          eventId: result.id, detail,
-          label: detail === 'result' ? formatPlayByPlay(result, fmtPbpCtx).title
-            : pitchLabel(detail),
-          count: '', runnerNotes: [],
-        });
-      }
+    if (!ab.result) {
+      return { rows, finalCount: `${balls}-${strikes}` };
     }
 
-    for (const re of runnerEventsSorted) {
-      const preceding = pitchEventsSorted.filter(p => p.eventNumber < re.eventNumber).length;
-      rows[preceding - 1]?.runnerNotes.push({ text: formatPlayByPlay(re, fmtPbpCtx).title, eventId: re.id });
+    const r = ab.result;
+    const title = formatPlayByPlay(r, fmtPbpCtx).title;
+    const resultType = r.eventType;
+    const n = pitchEventsSorted.length;
+
+    const walkLike = new Set(['walk', 'intentional_walk', 'hit_by_pitch', 'catcher_obstruction', 'catcher_interference']);
+    const strikeoutLike = new Set([
+      'strikeout', 'strikeout_swinging', 'strikeout_looking', 'caught_foul_tip', 'bunt_foul',
+      'dropped_third_strike_out', 'dropped_third_strike', 'wild_pitch_third_strike',
+    ]);
+    const hitLike = new Set([
+      'single', 'bunt_single', 'double', 'triple', 'home_run', 'inside_park_hr', 'ground_rule_double',
+    ]);
+    const inPlayOutLike = new Set([
+      'ground_out', 'fly_out', 'line_out', 'pop_out', 'bunt_out', 'foul_out', 'fielders_choice',
+      'sacrifice_fly', 'sacrifice_bunt', 'infield_fly', 'double_play', 'triple_play',
+      'error', 'sac_bunt_error', 'sac_fly_error', 'advance_on_error',
+      'hit_by_batted_ball', 'runner_interference_batter', 'offensive_interference_batter',
+      'batting_out_of_turn', 'fan_interference', 'thrown_bat', 'out_of_box', 'left_base_path_batter', 'other_out',
+    ]);
+
+    const replaceLastRow = (label: string, eventId: number) => {
+      if (rows.length === 0) return;
+      const last = rows[rows.length - 1];
+      rows[rows.length - 1] = { ...last, label, eventId };
+    };
+
+    const appendRow = (pitchNo: number, label: string, eventId: number | null) => {
+      rows.push({
+        pitchNo,
+        label,
+        count: `${balls}-${strikes}`,
+        eventId,
+        runnerNotes: [],
+      });
+    };
+
+    if (walkLike.has(resultType)) {
+      if (n === 0) {
+        appendRow(1, title, r.id);
+      } else {
+        const last = pitchEventsSorted[n - 1];
+        const d = String(last.eventDetail || '').toLowerCase();
+        const allBalls = pitchEventsSorted.every(p => String(p.eventDetail || '').toLowerCase() === 'ball');
+        if (d === 'ball') {
+          if (n === 3 && allBalls) {
+            appendRow(4, title, r.id);
+          } else {
+            replaceLastRow(title, r.id);
+          }
+        } else {
+          appendRow(n + 1, title, r.id);
+        }
+      }
+    } else if (strikeoutLike.has(resultType)) {
+      if (n === 0) {
+        appendRow(1, title, r.id);
+      } else {
+        const last = pitchEventsSorted[n - 1];
+        const d = String(last.eventDetail || '').toLowerCase();
+        if (d === 'foul' || d === 'ball') {
+          appendRow(n + 1, title, r.id);
+        } else {
+          replaceLastRow(title, r.id);
+        }
+      }
+    } else if (hitLike.has(resultType) || inPlayOutLike.has(resultType) || resultType === 'error') {
+      if (n === 0) {
+        appendRow(1, title, r.id);
+      } else {
+        const last = pitchEventsSorted[n - 1];
+        const d = String(last.eventDetail || '').toLowerCase();
+        if (d === 'in_play' || d === 'swinging_strike' || d === 'strike' || d === 'called_strike') {
+          replaceLastRow(title, r.id);
+        } else {
+          appendRow(n + 1, title, r.id);
+        }
+      }
+    } else {
+      appendRow(Math.max(1, n + 1), title, r.id);
     }
-    return rows;
+
+    return { rows, finalCount: `${balls}-${strikes}` };
   };
 
   const gameEra = (er: number, ipStr: string) => {
@@ -1471,8 +1544,8 @@ export function LiveGameClient({
         </div>
 
         {/* Tab bar */}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 border-y border-slate-200 px-2 sm:px-4">
-          <div className="flex min-w-0 flex-wrap gap-1">
+        <div className="flex flex-wrap items-end justify-between gap-x-3 border-t border-border px-2">
+          <div className="flex gap-1">
           {([
             { key: 'plays' as Tab, label: m.game.plays },
             { key: 'boxscore' as Tab, label: m.game.box },
@@ -1482,10 +1555,10 @@ export function LiveGameClient({
               key={t.key}
               type="button"
               onClick={() => setTab(t.key)}
-              className={`min-h-12 border-b-[3px] px-3 pt-1 text-sm font-semibold transition-colors ${
+              className={`px-4 py-2 text-sm border-b-2 ${
                 tab === t.key
-                  ? 'border-accent text-accent'
-                  : 'border-transparent text-slate-600 hover:text-slate-950'
+                  ? 'border-text font-semibold text-text'
+                  : 'border-transparent text-text-muted hover:text-text'
               }`}
             >
               {t.label}
@@ -1493,19 +1566,21 @@ export function LiveGameClient({
           ))}
           </div>
           {tab === 'plays' && (
-            <div className="flex flex-wrap items-center gap-2 py-2 text-xs font-semibold">
-              <div className="flex min-w-0 rounded-lg bg-slate-100 p-1">
-                {([
-                  ['compact', m.game.summary, List],
-                  ['expanded', m.game.pitchByPitch, ListOrdered],
-                ] as const).map(([mode, label, Icon]) => (
-                  <button type="button" key={mode} aria-pressed={playMode === mode} onClick={() => setPlayMode(mode)}
-                    className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-slate-600 hover:text-slate-950 aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow-sm sm:px-3">
-                    <Icon size={15} aria-hidden="true" className="hidden sm:block" />
-                    {label}
-                  </button>
-                ))}
-              </div>
+            <div className="flex gap-3 pb-2 pr-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setPlayMode('compact')}
+                className={playMode === 'compact' ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
+              >
+                {m.game.summary}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlayMode('expanded')}
+                className={playMode === 'expanded' ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
+              >
+                {m.game.pitchByPitch}
+              </button>
               <button
                 type="button"
                 aria-pressed={replayOn}
@@ -1516,19 +1591,19 @@ export function LiveGameClient({
                   }
                   setReplayOn(!replayOn);
                 }}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-accent transition-colors hover:border-accent aria-pressed:border-[#102339] aria-pressed:bg-[#102339] aria-pressed:text-white sm:px-3"
+                className={replayOn ? 'font-semibold text-text underline underline-offset-2' : 'text-text-muted hover:text-text'}
               >
-                <CirclePlay size={17} aria-hidden="true" /> {m.game.replay}
+                {m.game.replay}
               </button>
             </div>
           )}
         </div>
 
         {/* Tab content */}
-        <div className={tab === 'plays' ? 'p-2 sm:p-4' : 'p-4 sm:p-5'}>
+        <div className="p-4 sm:p-5">
           {/* PLAY-BY-PLAY */}
           {tab === 'plays' && (
-            <div className={replayOn && groupedAtBats.length ? 'grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(19rem,0.72fr)] lg:gap-4' : ''}>
+            <div>
               {replayScript && (
                 <GameReplayPanel
                   plays={replayScript.plays}
@@ -1539,146 +1614,195 @@ export function LiveGameClient({
                 />
               )}
               {groupedAtBats.length === 0 ? (
-                !replayOn && <p className="p-3 text-sm text-text-muted">{m.game.noPlays}</p>
+                <p className="text-sm text-text-muted">{m.game.noPlays}</p>
               ) : (
-                <div className={`min-w-0 overflow-hidden rounded-xl border border-slate-200 ${replayOn ? 'relative md:min-h-64' : ''}`}>
-                  <div
-                    ref={playListRef}
-                    data-replay-list=""
-                    className={replayOn ? 'max-h-[48dvh] overflow-y-auto overscroll-y-contain md:absolute md:inset-0 md:max-h-none' : undefined}
-                  >
-                    {groupedAtBats.map(group => {
-                      const top = group.half === 'top';
-                      const Direction = top ? ArrowUp : ArrowDown;
-                      const team = top ? game.awayTeamName : game.homeTeamName;
-                      const runs = (top ? awayLineScore : homeLineScore)[group.inning - 1];
-                      const chronological = replayOn ? group.atBats : [...group.atBats].reverse();
-                      let outs = 0;
-                      const cumOuts = chronological.map(ab => {
-                        outs += ab.result?.outsRecorded ?? 0;
-                        for (const re of ab.betweenEvents) outs += re.outsRecorded ?? 0;
-                        return outs;
-                      });
-                      if (!replayOn) cumOuts.reverse();
+                <div
+                  ref={playListRef}
+                  data-replay-list=""
+                  className={replayOn ? '-mx-4 max-h-[min(36rem,55vh)] overflow-y-auto overscroll-y-contain px-4 sm:-mx-5 sm:px-5' : undefined}
+                >
+                  {groupedAtBats.map(group => (
+                    <div key={group.key}>
+                      <div className="-mx-4 flex items-center gap-2 border-y border-border bg-surface-alt px-4 py-1.5 sm:-mx-5 sm:px-5">
+                        <span className="shrink-0 text-sm font-semibold text-text">
+                          {inningLabel(group.half, group.inning)}
+                        </span>
+                        <ScoreboardTeamLogo logoUrl={group.half === 'top' ? game.awayTeamLogoUrl : game.homeTeamLogoUrl} />
+                        <span className="text-sm text-text-muted">
+                          {group.half === 'top' ? game.awayTeamName : game.homeTeamName}
+                        </span>
+                      </div>
 
-                      return (
-                        <section key={group.key}>
-                          <h3 className="flex items-center gap-2 border-y border-slate-200 bg-slate-100 px-3 py-2.5 text-xs font-semibold text-slate-700 sm:px-4">
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[#19334c] px-2 py-1 text-white">
-                              <Direction size={13} strokeWidth={2.5} aria-hidden="true" />
-                              {inningLabel(group.half, group.inning)}
-                            </span>
-                            <ScoreboardTeamLogo logoUrl={top ? game.awayTeamLogoUrl : game.homeTeamLogoUrl} />
-                            <span className="truncate text-sm" title={team}>{team}</span>
-                            {typeof runs === 'number' && (
-                              <span className="ml-auto shrink-0 tabular-nums">{plural(locale, runs, m.game.runOne, m.game.runMany)}</span>
-                            )}
-                          </h3>
-                          {group.atBats.map((ab, abIdx) => {
-                              const result = ab.result;
-                              const outsAfter = cumOuts[abIdx] ?? 0;
-                              const formatted = result
-                                ? formatPlayByPlay(result, {
-                                    outsBefore: outsAfter - (result.outsRecorded ?? 0),
-                                    outsAfter,
-                                    ...fmtPbpCtx,
-                                  })
-                                : null;
-                              const stateEvt = result ?? ab.betweenEvents[ab.betweenEvents.length - 1] ?? ab.pitches[ab.pitches.length - 1] ?? null;
-                              const pitchRows = playMode === 'expanded' ? derivePitchBreakdown(ab) : [];
-                              const isSystemRow = result?.eventType === 'substitution' || result?.eventType === 'adjust_score' || result?.eventType === 'place_runner_second';
-                              const runsOnPlay = (result?.runsScored ?? 0) + ab.betweenEvents.reduce((sum, re) => sum + (re.runsScored ?? 0), 0);
-                              const scoring = runsOnPlay > 0;
-                              const title = formatted
-                                ? formatted.title
-                                : ab.pitches.length > 0
-                                  ? fill(m.game.atBat, { name: ab.batterName })
-                                  : stateEvt
-                                    ? formatPlayByPlay(stateEvt, fmtPbpCtx).title
-                                    : fill(m.game.play, { name: ab.batterName });
-                              const anchorId = result?.id ?? ab.betweenEvents[0]?.id ?? ab.pitches[0]?.id ?? null;
-                              const replayPlayId = anchorId != null ? replayScript?.playIdByEventId.get(anchorId) : undefined;
-                              const replayStartId = replayPlayId == null ? null : replayStarts.get(replayPlayId) ?? anchorId;
-                              const isCurrentPlay = Boolean(replayOn && replayPlayId && replayCursor?.playId === replayPlayId);
+                      <div>
+                        {(() => {
+                          const absChronological = [...group.atBats].reverse();
+                          const cumOuts: number[] = [];
+                          let runningOuts = 0;
+                          for (const ab of absChronological) {
+                            runningOuts += (ab.result?.outsRecorded ?? 0);
+                            for (const re of ab.betweenEvents) runningOuts += (re.outsRecorded ?? 0);
+                            cumOuts.push(runningOuts);
+                          }
+                          cumOuts.reverse();
 
-                              const canJump = replayOn && replayStartId != null;
-                              const runnerSummary = !pitchRows.length && (result || ab.pitches.length) ? compactRunnerSummary(ab) : '';
-                              return (
-                                <article key={anchorId ?? abIdx}
-                                  data-replay-play={replayPlayId}
-                                  data-replay-event={replayStartId ?? undefined}
-                                  className={`border-b border-slate-100 px-3 py-3 last:border-0 sm:px-4 ${
-                                    isCurrentPlay ? 'bg-sky-50 shadow-[inset_3px_0_0_#136cb2]' :
-                                    scoring ? 'bg-emerald-50/40' : 'bg-white'
-                                  } ${canJump ? 'cursor-pointer transition-colors hover:bg-sky-50' : ''}`}
-                                  onClick={canJump ? () => jumpToReplay(replayStartId) : undefined}>
-                                  <div className="flex items-start gap-2.5">
-                                    <PlayMark type={result?.eventType ?? (ab.pitches.length ? 'pitch' : stateEvt?.eventType ?? '')} active={isCurrentPlay} />
-                                    <div className="min-w-0 flex-1 self-center">
-                                      <div className={`text-sm leading-5 [overflow-wrap:anywhere] ${
-                                        isSystemRow ? 'italic text-slate-600' : isCurrentPlay ? 'font-semibold text-sky-900' :
-                                        scoring ? 'font-semibold text-slate-950' : 'font-medium text-slate-800'
-                                      }`}>
-                                        {canJump ? (
-                                          <button type="button" className="block w-full text-left hover:underline" aria-current={isCurrentPlay || undefined}
-                                            onClick={jumpHandler(replayStartId)}>
-                                            {title}
-                                          </button>
-                                        ) : title}
-                                      </div>
-                                      {scoring && <span className="mt-1 inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-900">
-                                        +{plural(locale, runsOnPlay, m.game.runOne, m.game.runMany)}
-                                      </span>}
-                                      {runnerSummary && (
-                                        <p className="mt-1 text-xs leading-5 text-slate-600">{runnerSummary.replace(/^[^:]+: /, '')}</p>
-                                      )}
-                                    </div>
-                                    {!isSystemRow && (
-                                      <div className="flex shrink-0 flex-col items-end gap-1 pt-0.5 text-[11px] font-medium tabular-nums text-slate-600">
-                                        <span aria-hidden="true" className="flex gap-1">
-                                          {[1, 2, 3].map(n => <span key={n} className={`size-2 rounded-full ${outsAfter >= n ? 'bg-rose-600' : 'border border-slate-300 bg-white'}`} />)}
-                                        </span>
-                                        {plural(locale, outsAfter, m.game.outOne, m.game.outMany)}
-                                      </div>
-                                    )}
+                          return group.atBats.map((ab, abIdx) => {
+                            const result = ab.result;
+                            const outsAfter = cumOuts[abIdx] ?? 0;
+                            const formatted = result
+                              ? formatPlayByPlay(result, {
+                                  outsBefore: outsAfter - (result.outsRecorded ?? 0),
+                                  outsAfter,
+                                  ...fmtPbpCtx,
+                                })
+                              : null;
+                            const stateEvt = result ?? ab.betweenEvents[ab.betweenEvents.length - 1] ?? ab.pitches[ab.pitches.length - 1] ?? null;
+                            const runnerSummary = compactRunnerSummary(ab);
+                            const pitchSymbols: ('B' | 'S' | 'F' | 'X' | 'P')[] = ab.pitches.map(pitchSymbol);
+                            if (result) {
+                              const walkLikeResult = ['walk', 'intentional_walk', 'hit_by_pitch', 'catcher_obstruction'].includes(result.eventType);
+                              const nP = ab.pitches.length;
+                              const lastPitch = nP > 0 ? ab.pitches[nP - 1] : null;
+                              const lastDetail = String(lastPitch?.eventDetail || '').toLowerCase();
+                              const allBalls = nP > 0 && ab.pitches.every(p => String(p.eventDetail || '').toLowerCase() === 'ball');
+                              if (walkLikeResult) {
+                                if (nP === 0) {
+                                  pitchSymbols.push('B');
+                                } else if (nP === 3 && allBalls) {
+                                  pitchSymbols.push('B');
+                                } else if (lastDetail === 'ball') {
+                                  /* Walk merged into last ball row in detail; strip already ends with B */
+                                } else {
+                                  pitchSymbols.push('B');
+                                }
+                              } else {
+                                if (nP === 0) {
+                                  pitchSymbols.push('X');
+                                } else if (lastDetail !== 'in_play') {
+                                  pitchSymbols.push('X');
+                                }
+                              }
+                            }
+                            const pitchBreakdown = derivePitchBreakdown(ab);
+                            const cardKey = `${group.key}-${abIdx}-${ab.result?.id ?? 'runner'}`;
+                            const isSystemRow = result?.eventType === 'substitution' || result?.eventType === 'adjust_score' || result?.eventType === 'place_runner_second';
+                            const scoring = (result?.runsScored ?? 0) > 0;
+                            const title = formatted
+                              ? formatted.title
+                              : ab.pitches.length > 0
+                                ? fill(m.game.atBat, { name: ab.batterName })
+                                : stateEvt
+                                  ? formatPlayByPlay(stateEvt, fmtPbpCtx).title
+                                  : fill(m.game.play, { name: ab.batterName });
+                            const anchorId = result?.id ?? ab.betweenEvents[0]?.id ?? ab.pitches[0]?.id ?? null;
+                            const replayPlayId = anchorId != null ? replayScript?.playIdByEventId.get(anchorId) : undefined;
+                            const replayStartId = replayPlayId == null ? null : replayStarts.get(replayPlayId) ?? anchorId;
+                            const isCurrentPlay = Boolean(replayOn && replayPlayId && replayCursor?.playId === replayPlayId);
+
+                            return (
+                              <div
+                                key={`ab-${abIdx}`}
+                                data-replay-play={replayPlayId ?? undefined}
+                                data-replay-event={replayStartId ?? undefined}
+                                onClick={replayOn && replayStartId != null ? () => jumpToReplay(replayStartId) : undefined}
+                                className={`border-b border-border-light py-2 ${replayOn && replayStartId != null ? 'cursor-pointer hover:bg-surface-alt' : ''} ${isCurrentPlay ? 'border-l-2 border-l-text bg-surface-alt pl-2' : ''}`}
+                              >
+                                <div className="flex items-baseline justify-between gap-4">
+                                  <div className={`min-w-0 text-sm leading-snug ${scoring ? 'font-semibold text-text' : isSystemRow ? 'italic text-text-muted' : 'text-text'}`}>
+                                    {replayOn && replayStartId != null ? (
+                                      <button type="button" className="text-left hover:underline" aria-current={isCurrentPlay || undefined}
+                                        onClick={(event) => { event.stopPropagation(); jumpToReplay(replayStartId); }}>
+                                        {title}
+                                      </button>
+                                    ) : title}
                                   </div>
-                                  {pitchRows.length > 0 && (
-                                    <div className="mt-2 space-y-0.5 border-l border-slate-200 pl-2 sm:ml-4">
-                                      {pitchRows.map((row, ri) => {
-                                        const current = replayOn && replayCursor?.eventId === row.eventId;
-                                        const Row = replayOn ? 'button' : 'div';
-                                        return (
-                                          <div key={row.eventId}>
-                                            <Row data-replay-event={row.eventId} aria-current={current || undefined}
-                                              onClick={jumpHandler(row.eventId)}
-                                              className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs tabular-nums ${
-                                                current ? 'bg-accent font-semibold text-white' : 'text-slate-600'
-                                              } ${replayOn ? 'min-h-10 hover:underline' : ''}`}>
-                                              <span className="w-4 shrink-0 text-right">{ri + 1}</span>
-                                              <PitchMark detail={row.detail} />
-                                              <span className="min-w-0 flex-1">{row.label}</span>
-                                              <span className="shrink-0 font-semibold">{row.count}</span>
-                                            </Row>
-                                            {row.runnerNotes.map(note => (
-                                              <Row key={note.eventId} data-replay-event={note.eventId}
-                                                aria-current={replayOn && replayCursor?.eventId === note.eventId || undefined}
-                                                onClick={jumpHandler(note.eventId)}
-                                                className="block w-full rounded-md py-1 pl-8 pr-2 text-left text-xs leading-5 text-slate-600 aria-[current=true]:bg-accent aria-[current=true]:text-white enabled:min-h-10 enabled:hover:underline">
-                                                {note.text}
-                                              </Row>
-                                            ))}
-                                          </div>
-                                        );
-                                      })}
+                                  {!isSystemRow && (
+                                    <div className="flex shrink-0 flex-col items-end gap-1 text-xs tabular-nums text-text-faint">
+                                      <span aria-hidden="true" className="flex gap-1">
+                                        {[1, 2, 3].map(n => (
+                                          <span key={n} className={`size-2 rounded-full ${outsAfter >= n ? 'bg-rose-600' : 'border border-slate-300 bg-white'}`} />
+                                        ))}
+                                      </span>
+                                      {plural(locale, outsAfter, m.game.outOne, m.game.outMany)}
                                     </div>
                                   )}
-                                </article>
-                              );
-                            })}
-                        </section>
-                      );
-                    })}
-                  </div>
+                                </div>
+                                {playMode === 'expanded' && pitchSymbols.length > 1 && (
+                                  <div className="mt-1">
+                                    <PitchLetterStrip symbols={pitchSymbols} />
+                                  </div>
+                                )}
+                                {pitchBreakdown.rows.length > 1 && playMode === 'expanded' && (
+                                  <div className="mt-1.5 space-y-1">
+                                    {pitchBreakdown.rows.map((row, ri) => {
+                                      const rowCurrent = Boolean(replayOn && row.eventId != null && replayCursor?.eventId === row.eventId);
+                                      return (
+                                      <div
+                                        key={`${cardKey}-pitch-${ri}`}
+                                        data-replay-event={row.eventId ?? undefined}
+                                        className={`text-xs ${rowCurrent ? 'font-medium text-text' : 'text-text-muted'}`}
+                                      >
+                                        {replayOn && row.eventId != null ? (
+                                          <button type="button" className="text-left hover:underline" aria-current={rowCurrent || undefined}
+                                            onClick={(event) => { event.stopPropagation(); jumpToReplay(row.eventId); }}>
+                                            <span className="tabular-nums text-text-faint">{row.pitchNo}.</span> {row.label}
+                                          </button>
+                                        ) : <><span className="tabular-nums text-text-faint">{row.pitchNo}.</span> {row.label}</>}
+                                        {row.runnerNotes.map((note, ni) => {
+                                          const noteCurrent = Boolean(replayOn && replayCursor?.eventId === note.eventId);
+                                          return (
+                                          <div
+                                            key={`${cardKey}-pitch-${ri}-runner-${ni}`}
+                                            data-replay-event={note.eventId}
+                                            className={`ml-4 ${noteCurrent ? 'font-medium text-text' : 'text-text-faint'}`}
+                                          >
+                                            {replayOn ? (
+                                              <button type="button" className="text-left hover:underline" aria-current={noteCurrent || undefined}
+                                                onClick={(event) => { event.stopPropagation(); jumpToReplay(note.eventId); }}>
+                                                {note.text}
+                                              </button>
+                                            ) : note.text}
+                                          </div>
+                                          );
+                                        })}
+                                      </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                                {playMode === 'compact' && runnerSummary && (
+                                  <div className="mt-0.5 text-xs text-text-muted">{runnerSummary.replace(/^[^:]+: /, '')}</div>
+                                )}
+                                {playMode === 'expanded' && ab.betweenEvents.length > 0 && pitchBreakdown.rows.length === 0 && (
+                                  <div className="mt-1 space-y-0.5">
+                                    {ab.betweenEvents.map((re, rei) => {
+                                      const reFormatted = formatPlayByPlay(re, fmtPbpCtx);
+                                      const noteCurrent = Boolean(replayOn && replayCursor?.eventId === re.id);
+                                      return (
+                                        <div
+                                          key={`re-${rei}`}
+                                          data-replay-event={re.id}
+                                          className={`text-xs ${noteCurrent ? 'font-medium text-text' : 'text-text-muted'}`}
+                                        >
+                                          {replayOn ? (
+                                            <button type="button" className="text-left hover:underline" aria-current={noteCurrent || undefined}
+                                              onClick={(event) => { event.stopPropagation(); jumpToReplay(re.id); }}>
+                                              {reFormatted.title}
+                                            </button>
+                                          ) : reFormatted.title}
+                                          {re.runsScored > 0 && <span> ({plural(locale, re.runsScored, m.game.runOne, m.game.runMany)})</span>}
+                                          {re.outsRecorded > 0 && <span> ({plural(locale, re.outsRecorded, m.game.outOne, m.game.outMany)})</span>}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          });
+                        })()}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
