@@ -419,7 +419,7 @@ export function StatsClient({
   const [activeLeagueId, setActiveLeagueId] = useState<number | null>(leagueId ?? null);
   const [battingStats, setBattingStats] = useState<BattingStat[]>(enrichBattingRates(initialBatting));
   const [pitchingStats, setPitchingStats] = useState<PitchingStat[]>(initialPitching);
-  const [fieldingStats, setFieldingStats] = useState<FieldingStat[]>(
+  const [allFielding, setAllFielding] = useState<FieldingStat[]>(
     initialFielding.map((f: any) => ({ ...f, sba: (f.catcherStolenBases || 0) + (f.catcherCaughtStealing || 0) }))
   );
   const [fieldingPosition, setFieldingPosition] = useState<string>('all');
@@ -428,6 +428,9 @@ export function StatsClient({
   const [pitchingCategory, setPitchingCategory] = useState<'basic' | 'hittype'>('basic');
   const [battingContactStats, setBattingContactStats] = useState<BattingContactStat[]>([]);
   const [pitchingContactStats, setPitchingContactStats] = useState<PitchingContactStat[]>([]);
+  const [filteredFielding, setFilteredFielding] = useState<FieldingStat[]>([]);
+  const showAllFielding = fieldingCategory === 'all' && fieldingPosition === 'all';
+  const fieldingStats = showAllFielding ? allFielding : filteredFielding;
   const [fieldingByPosLoading, setFieldingByPosLoading] = useState(false);
   const [battingLeaders, setBattingLeaders] = useState<LeadersData | null>(initialBattingLeaders);
   const [pitchingLeaders, setPitchingLeaders] = useState<LeadersData | null>(initialPitchingLeaders);
@@ -448,6 +451,12 @@ export function StatsClient({
     }
     const request = new AbortController();
     setLoading(true);
+    // Never leave the previous season under the new season's label.
+    setBattingStats([]);
+    setPitchingStats([]);
+    setAllFielding([]);
+    setBattingLeaders(null);
+    setPitchingLeaders(null);
 
     fetch(`/api/proxy/public/stats/overview?${seasonParam}`, { signal: request.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('overview failed'))))
@@ -455,9 +464,13 @@ export function StatsClient({
         batting?: unknown[];
         battingLeaders?: LeadersData | null;
         pitching?: unknown[];
+        fielding?: FieldingStat[];
         pitchingLeaders?: LeadersData | null;
       }) => {
         if (request.signal.aborted) return;
+        setAllFielding(Array.isArray(data.fielding) ? data.fielding.map(f => ({
+          ...f, sba: (f.catcherStolenBases || 0) + (f.catcherCaughtStealing || 0),
+        })) : []);
         const batting = data?.batting;
         const bLeaders = data?.battingLeaders;
         const pitching = data?.pitching;
@@ -474,30 +487,34 @@ export function StatsClient({
 
   // Fetch fielding stats by position/category when filter changes
   useEffect(() => {
-    if (tab !== 'fielding') return;
+    if (tab !== 'fielding' || showAllFielding) {
+      setFieldingByPosLoading(false);
+      return;
+    }
+    setFilteredFielding([]);
     const mapSba = (data: any[]) => Array.isArray(data) ? data.map((f: any) => ({
       ...f,
       sba: (f.catcherStolenBases || 0) + (f.catcherCaughtStealing || 0),
     })) : [];
     const path = fieldingCategory !== 'all'
       ? `fielding-by-position?${seasonParam}&category=${fieldingCategory}`
-      : fieldingPosition !== 'all'
-        ? `fielding-by-position?${seasonParam}&position=${fieldingPosition}`
-        : `fielding?${seasonParam}`;
+      : `fielding-by-position?${seasonParam}&position=${fieldingPosition}`;
     const request = new AbortController();
     setFieldingByPosLoading(true);
     fetch(`/api/proxy/public/stats/${path}`, { signal: request.signal })
       .then(r => r.json())
-      .then(data => { if (!request.signal.aborted) setFieldingStats(mapSba(data)); })
-      .catch(() => { if (!request.signal.aborted) setFieldingStats([]); })
+      .then(data => { if (!request.signal.aborted) setFilteredFielding(mapSba(data)); })
+      .catch(() => { if (!request.signal.aborted) setFilteredFielding([]); })
       .finally(() => { if (!request.signal.aborted) setFieldingByPosLoading(false); });
     return () => request.abort();
-  }, [fieldingPosition, fieldingCategory, seasonParam, tab]);
+  }, [showAllFielding, fieldingPosition, fieldingCategory, seasonParam, tab]);
 
   // Fetch batting/pitching contact when Hit type view is selected
   useEffect(() => {
+    const request = new AbortController();
     if (tab === 'batting' && battingCategory === 'hittype') {
-      fetch(`/api/proxy/public/stats/batting-contact?${seasonParam}`)
+      setBattingContactStats([]);
+      fetch(`/api/proxy/public/stats/batting-contact?${seasonParam}`, { signal: request.signal })
         .then(r => r.json())
         .then((data: BattingContactStat[]) => {
           const withPct = (Array.isArray(data) ? data : []).map(row => {
@@ -514,12 +531,13 @@ export function StatsClient({
               fbPct: bip > 0 ? (fb / bip).toFixed(3) : null,
             };
           });
-          setBattingContactStats(withPct);
+          if (!request.signal.aborted) setBattingContactStats(withPct);
         })
-        .catch(() => setBattingContactStats([]));
+        .catch(() => { if (!request.signal.aborted) setBattingContactStats([]); });
     }
     if (tab === 'pitching' && pitchingCategory === 'hittype') {
-      fetch(`/api/proxy/public/stats/pitching-contact?${seasonParam}`)
+      setPitchingContactStats([]);
+      fetch(`/api/proxy/public/stats/pitching-contact?${seasonParam}`, { signal: request.signal })
         .then(r => r.json())
         .then((data: PitchingContactStat[]) => {
           const withPct = (Array.isArray(data) ? data : []).map(row => {
@@ -536,10 +554,11 @@ export function StatsClient({
               fbPct: bip > 0 ? (fb / bip).toFixed(3) : null,
             };
           });
-          setPitchingContactStats(withPct);
+          if (!request.signal.aborted) setPitchingContactStats(withPct);
         })
-        .catch(() => setPitchingContactStats([]));
+        .catch(() => { if (!request.signal.aborted) setPitchingContactStats([]); });
     }
+    return () => request.abort();
   }, [tab, battingCategory, pitchingCategory, seasonParam]);
 
   // Reset fielding position/category when season changes

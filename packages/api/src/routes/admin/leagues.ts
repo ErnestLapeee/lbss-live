@@ -293,7 +293,7 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
         }
         return { league };
       });
-      if ('error' in result) return reply.status(result.status).send({ message: result.error });
+      if (result.status !== undefined) return reply.status(result.status).send({ message: result.error });
       const { league } = result;
       return reply.send(league);
     } catch (err) {
