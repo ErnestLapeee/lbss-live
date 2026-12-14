@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { randomBytes } from 'node:crypto';
 import { hash, argon2id } from 'argon2';
 import { z } from 'zod';
 import { db } from '../../db/index.js';
@@ -27,8 +28,10 @@ import {
   playoffSeries,
   teamLogos,
   playerAccolades,
+  statRecomputeBackups,
+  statRecomputeAudits,
 } from '../../db/schema/index.js';
-import { restoreFullBackup, type BackupPayload } from '../../services/backup-restore.js';
+import { InvalidBackup, restoreFullBackup, type BackupPayload } from '../../services/backup-restore.js';
 
 const BACKUP_VERSION = 3;
 
@@ -37,7 +40,7 @@ function jsonReplacer(_key: string, value: unknown): unknown {
   return value;
 }
 
-/** Only full admins may export/import full-database JSON (contains password hashes). */
+/** Only full admins may export/import full-database JSON (contains private records). */
 async function requireAdminForBackup(request: FastifyRequest, reply: FastifyReply) {
   if (request.user?.role !== 'admin') {
     return reply.status(403).send({
@@ -91,27 +94,29 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         playoffSeriesData,
         teamLogosData,
         playerAccoladesData,
-      ] = await Promise.all([
-        db.select().from(seasons),
-        db.select().from(leagues),
-        db.select().from(teams),
-        db.select().from(leagueTeams),
-        db.select().from(players),
-        db.select().from(playerSeasons),
-        db.select().from(games),
-        db.select().from(gameEvents),
-        db.select().from(gameLineups),
-        db.select().from(playerGameBatting),
-        db.select().from(playerGamePitching),
-        db.select().from(playerGameFielding),
-        db.select().from(playerSeasonBatting),
-        db.select().from(playerSeasonPitching),
-        db.select().from(playerSeasonFielding),
-        db.select().from(standings),
-        db.select().from(licenses),
-        db.select().from(payments),
-        db.select().from(articles),
-        db.select({
+        archivedBackups,
+        archivedAudits,
+      ] = await db.transaction(async (tx) => Promise.all([
+        tx.select().from(seasons),
+        tx.select().from(leagues),
+        tx.select().from(teams),
+        tx.select().from(leagueTeams),
+        tx.select().from(players),
+        tx.select().from(playerSeasons),
+        tx.select().from(games),
+        tx.select().from(gameEvents),
+        tx.select().from(gameLineups),
+        tx.select().from(playerGameBatting),
+        tx.select().from(playerGamePitching),
+        tx.select().from(playerGameFielding),
+        tx.select().from(playerSeasonBatting),
+        tx.select().from(playerSeasonPitching),
+        tx.select().from(playerSeasonFielding),
+        tx.select().from(standings),
+        tx.select().from(licenses),
+        tx.select().from(payments),
+        tx.select().from(articles),
+        tx.select({
           id: users.id,
           email: users.email,
           displayName: users.displayName,
@@ -120,11 +125,13 @@ export async function adminBackupRoutes(app: FastifyInstance) {
           isActive: users.isActive,
           createdAt: users.createdAt,
         }).from(users),
-        db.select().from(playoffs),
-        db.select().from(playoffSeries),
-        db.select().from(teamLogos),
-        db.select().from(playerAccolades),
-      ]);
+        tx.select().from(playoffs),
+        tx.select().from(playoffSeries),
+        tx.select().from(teamLogos),
+        tx.select().from(playerAccolades),
+        tx.select().from(statRecomputeBackups),
+        tx.select().from(statRecomputeAudits),
+      ]), { isolationLevel: 'repeatable read', accessMode: 'read only' });
 
       const backup = {
         exportedAt: new Date().toISOString(),
@@ -150,6 +157,8 @@ export async function adminBackupRoutes(app: FastifyInstance) {
           payments: paymentsData,
           articles: articlesData,
           users: usersData,
+          statRecomputeBackups: archivedBackups,
+          statRecomputeAudits: archivedAudits,
           playoffs: playoffsData,
           playoffSeries: playoffSeriesData,
           playerAccolades: playerAccoladesData,
@@ -173,13 +182,13 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         },
         'Admin backup exported',
       );
+      reply.header('Cache-Control', 'private, no-store');
       reply.header('Content-Type', 'application/json; charset=utf-8');
       reply.header('Content-Disposition', `attachment; filename=lbss-backup-${dateStr}.json`);
       return reply.send(Buffer.from(body, 'utf8'));
     } catch (err) {
       request.log.error(err);
-      const msg = err instanceof Error ? err.message : 'Failed to export backup';
-      return reply.status(500).send({ message: msg });
+      return reply.status(500).send({ message: 'Failed to export backup' });
     }
   });
 
@@ -196,12 +205,10 @@ export async function adminBackupRoutes(app: FastifyInstance) {
       const { backup: rawBackup } = parsed.data;
       const payload = rawBackup as unknown as BackupPayload;
 
-      const placeholderPasswordHash = await hash('__LBSS_IMPORT_PASSWORD_RESET_REQUIRED__', {
-        type: argon2id,
-      });
-
+      const adminId = request.user!.id;
+      const disabledHash = await hash(randomBytes(32), { type: argon2id });
       const result = await db.transaction(async (tx) => {
-        return restoreFullBackup(tx, payload, { placeholderPasswordHash });
+        return restoreFullBackup(tx, payload, { adminId, disabledHash });
       });
 
       return reply.send({
@@ -210,9 +217,10 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         rowCounts: result.rowCounts,
       });
     } catch (err) {
-      request.log.error(err);
-      const msg = err instanceof Error ? err.message : 'Import failed';
-      return reply.status(500).send({ message: msg });
+      if (err instanceof InvalidBackup) return reply.status(400).send({ message: err.message });
+      // Driver errors can contain private row data and credentials.
+      request.log.error({ userId: request.user?.id }, 'Backup import failed');
+      return reply.status(500).send({ message: 'Import failed. No changes were saved.' });
     }
   });
 }

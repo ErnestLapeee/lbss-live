@@ -25,6 +25,8 @@ import {
   playoffSeries,
   teamLogos,
   playerAccolades,
+  statRecomputeBackups,
+  statRecomputeAudits,
 } from '../db/schema/index.js';
 
 /** Payload shape from GET /admin/backup/export (version 2+). */
@@ -56,11 +58,15 @@ export interface BackupPayload {
     playoffSeries: Record<string, unknown>[];
     teamLogos?: Record<string, unknown>[];
     playerAccolades?: Record<string, unknown>[];
+    statRecomputeBackups?: Record<string, unknown>[];
+    statRecomputeAudits?: Record<string, unknown>[];
   };
 }
 
 const TRUNCATE_SQL = `
 TRUNCATE TABLE
+  stat_recompute_audits,
+  stat_recompute_backups,
   scoring_client_ops,
   game_events,
   game_lineups,
@@ -114,6 +120,8 @@ const SERIAL_TABLES = [
   'player_season_batting',
   'player_season_pitching',
   'player_season_fielding',
+  'stat_recompute_backups',
+  'stat_recompute_audits',
 ] as const;
 
 async function syncSequences(tx: BackupTx) {
@@ -200,6 +208,51 @@ export function orderSeasonRows(rows: Record<string, unknown>[]): Record<string,
   return ordered;
 }
 
+export class InvalidBackup extends Error {}
+
+export function validateBackupTables(payload: BackupPayload) {
+  if (![2, 3].includes(payload.version) || !payload.data || typeof payload.data !== 'object') {
+    throw new InvalidBackup('Expected an LBSS version 2 or 3 backup.');
+  }
+  const required = [
+    'seasons', 'leagues', 'teams', 'leagueTeams', 'players', 'playerSeasons', 'games',
+    'gameEvents', 'gameLineups', 'playerGameBatting', 'playerGamePitching', 'playerGameFielding',
+    'playerSeasonBatting', 'playerSeasonPitching', 'playerSeasonFielding', 'standings',
+    'licenses', 'payments', 'articles', 'users', 'playoffs', 'playoffSeries',
+  ] as const;
+  const optional = ['teamLogos', 'playerAccolades', 'statRecomputeBackups', 'statRecomputeAudits'] as const;
+  for (const key of [...required, ...optional.filter(key => key in payload.data)]) {
+    const rows = payload.data[key];
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+      throw new InvalidBackup('Missing or invalid backup table ' + key + '.');
+    }
+  }
+}
+
+type LocalAccount = Pick<typeof users.$inferSelect, 'id' | 'email' | 'role' | 'isActive' | 'passwordHash'>;
+
+// Never grant access based on a password, role change or stale activation in a file.
+export function restoredAccounts(
+  rows: Record<string, unknown>[], current: LocalAccount[], adminId: number, disabledHash: string,
+) {
+  const local = new Map(current.map(account => [account.id, account]));
+  const result = rows.map(row => {
+    const account = local.get(Number(row.id));
+    const matches = account && account.id === row.id && account.email === row.email
+      && account.role === row.role && account.isActive === true && row.isActive === true;
+    return {
+      ...row,
+      id: row.id, role: row.role,
+      isActive: Boolean(matches),
+      passwordHash: matches ? account.passwordHash : disabledHash,
+    };
+  });
+  if (!result.some(row => row.id === adminId && row.role === 'admin' && row.isActive)) {
+    throw new InvalidBackup('The backup must include your active administrator account with the same ID and email.');
+  }
+  return result;
+}
+
 type BackupTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 async function insertRows(
@@ -222,21 +275,16 @@ async function insertRows(
 export async function restoreFullBackup(
   tx: BackupTx,
   payload: BackupPayload,
-  options: { placeholderPasswordHash: string },
+  options: { adminId: number; disabledHash: string },
 ): Promise<{ rowCounts: Record<string, number> }> {
-  const v = payload.version;
-  if (v !== 2 && v !== 3) {
-    throw new Error(`Unsupported backup version: ${v} (expected 2 or 3)`);
-  }
-
+  validateBackupTables(payload);
   const d = payload.data;
-  if (!d || typeof d !== 'object') {
-    throw new Error('Invalid backup: missing data');
-  }
-
+  const current = await tx.select({
+    id: users.id, email: users.email, role: users.role, isActive: users.isActive,
+    passwordHash: users.passwordHash,
+  }).from(users).for('update');
+  const userRows = restoredAccounts(rowsForInsert(d.users), current, options.adminId, options.disabledHash);
   await tx.execute(sql.raw(TRUNCATE_SQL));
-
-  const ph = options.placeholderPasswordHash;
 
   await insertRows(tx, seasons, orderSeasonRows(rowsForInsert(d.seasons)));
   await insertRows(tx, teams, rowsForInsert(d.teams));
@@ -256,14 +304,9 @@ export async function restoreFullBackup(
   await insertRows(tx, players, rowsForInsert(d.players));
   await insertRows(tx, playerAccolades, rowsForInsert(d.playerAccolades));
 
-  const userRows = rowsForInsert(d.users).map((u) => ({
-    ...u,
-    passwordHash:
-      typeof u.passwordHash === 'string' && u.passwordHash.length > 0
-        ? u.passwordHash
-        : ph,
-  }));
   await insertRows(tx, users, userRows);
+  await insertRows(tx, statRecomputeBackups, rowsForInsert(d.statRecomputeBackups));
+  await insertRows(tx, statRecomputeAudits, rowsForInsert(d.statRecomputeAudits));
 
   await insertRows(tx, articles, rowsForInsert(d.articles));
   await insertRows(tx, playerSeasons, rowsForInsert(d.playerSeasons));

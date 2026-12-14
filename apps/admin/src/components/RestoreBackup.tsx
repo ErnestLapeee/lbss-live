@@ -57,7 +57,9 @@ export function RestoreBackup() {
       {open && (
         <div className="mt-4 max-w-xl rounded-xl border border-border bg-surface p-4">
           <p className="mb-4 text-sm text-text-muted">
-            Replaces the entire database with a file from Download backup. Every session is signed out.
+            Restoring replaces all data and signs everyone out. Older files may omit the statistics audit history.
+            Your active administrator ID and email must match the backup. Active accounts with matching IDs,
+            emails and roles keep their current passwords. Other restored accounts are disabled.
           </p>
           <div className="flex flex-col gap-3">
             <label className="block text-sm font-medium text-text">
