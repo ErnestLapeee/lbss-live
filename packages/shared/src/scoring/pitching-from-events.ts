@@ -13,6 +13,7 @@ import {
   HIT_EVENTS as SHARED_HIT_EVENTS,
   STRIKEOUT_EVENTS as SHARED_STRIKEOUT_EVENTS,
   isPlateAppearanceEvent,
+  isVacantLineupOut,
 } from '../constants/event-types.js';
 import { remapBasesForSubstitutionDetail } from '../game-engine/remap-bases-for-substitution.js';
 import { computeEarnedRunAllocations } from './earned-runs-rule-916.js';
@@ -349,6 +350,11 @@ export function aggregatePitchingStatsByPitcher(events: PitchingEventInput[]): M
   const countNonRunStats = (pitcherId: number, e: PitchingEventInput) => {
     const a = ensure(pitcherId);
     const t = e.eventType;
+    if (isVacantLineupOut(e)) {
+      a.outsRecorded += e.outsRecorded ?? 0;
+      firstPitchStrike.delete(pitcherId);
+      return;
+    }
     const currentPaFirstPitchStrike = firstPitchStrike.has(pitcherId) ? firstPitchStrike.get(pitcherId)! : null;
 
     if (t === 'pitch') {
@@ -418,6 +424,7 @@ export function aggregatePitchingStatsByPitcher(events: PitchingEventInput[]): M
     const key = `${e.inning}:${e.half}`;
     if (key !== halfKey) {
       halfKey = key;
+      firstPitchStrike.clear();
       bases = emptyBases();
       tracking = true;
       activePitcher = null;

@@ -9,7 +9,7 @@ import { useApiBase } from '@/lib/api-context';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 import { fill, halfFull, plural } from '@/lib/i18n/format';
 import { useI18n } from '@/lib/i18n/locale-context';
-import { aggregatePitchingStatsByPitcher, gamePitchingRatesFromOuts, opponentAverage, outsFromInnings, inningsFromOuts, boundsFromEvents, buildPublicLineScores, formatLineScoreCell, computePlayerGameBattingLinesFromEvents, type PlayerGameBattingCounts } from '@lbss/shared';
+import { aggregatePitchingStatsByPitcher, gamePitchingRatesFromOuts, isVacantLineupOut, opponentAverage, outsFromInnings, inningsFromOuts, boundsFromEvents, buildPublicLineScores, formatLineScoreCell, computePlayerGameBattingLinesFromEvents, type PlayerGameBattingCounts } from '@lbss/shared';
 import { formatGameDateLong } from '@/lib/game-datetime';
 import { normalizeGameEvents, tryExtractEventArray } from '@/lib/normalize-game-events';
 import { buildPositionMapsByEvent } from '@/lib/position-maps-by-event';
@@ -1174,7 +1174,7 @@ export function LiveGameClient({
       });
     }
 
-    if (!ab.result) {
+    if (!ab.result || isVacantLineupOut(ab.result)) {
       return { rows, finalCount: `${balls}-${strikes}` };
     }
 
@@ -1624,29 +1624,9 @@ export function LiveGameClient({
                             const stateEvt = result ?? ab.betweenEvents[ab.betweenEvents.length - 1] ?? ab.pitches[ab.pitches.length - 1] ?? null;
                             const runnerSummary = compactRunnerSummary(ab);
                             const pitchSymbols: ('B' | 'S' | 'F' | 'X' | 'P')[] = ab.pitches.map(pitchSymbol);
-                            if (result) {
-                              const walkLikeResult = ['walk', 'intentional_walk', 'hit_by_pitch', 'catcher_obstruction'].includes(result.eventType);
-                              const nP = ab.pitches.length;
-                              const lastPitch = nP > 0 ? ab.pitches[nP - 1] : null;
-                              const lastDetail = String(lastPitch?.eventDetail || '').toLowerCase();
-                              const allBalls = nP > 0 && ab.pitches.every(p => String(p.eventDetail || '').toLowerCase() === 'ball');
-                              if (walkLikeResult) {
-                                if (nP === 0) {
-                                  pitchSymbols.push('B');
-                                } else if (nP === 3 && allBalls) {
-                                  pitchSymbols.push('B');
-                                } else if (lastDetail === 'ball') {
-                                  /* Walk merged into last ball row in detail; strip already ends with B */
-                                } else {
-                                  pitchSymbols.push('B');
-                                }
-                              } else {
-                                if (nP === 0) {
-                                  pitchSymbols.push('X');
-                                } else if (lastDetail !== 'in_play') {
-                                  pitchSymbols.push('X');
-                                }
-                              }
+                            if (result && !isVacantLineupOut(result) && ab.pitches.at(-1)?.eventDetail?.toLowerCase() !== 'in_play') {
+                              const ball = ['walk', 'intentional_walk', 'hit_by_pitch', 'catcher_obstruction', 'catcher_interference'].includes(result.eventType);
+                              pitchSymbols.push(ball ? 'B' : 'X');
                             }
                             const pitchBreakdown = derivePitchBreakdown(ab);
                             const cardKey = `${group.key}-${abIdx}-${ab.result?.id ?? 'runner'}`;

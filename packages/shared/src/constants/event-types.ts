@@ -229,3 +229,8 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   interference: 'Interference',
   other: 'Other',
 };
+
+/** A vacant slot advances the lineup like a strikeout, without an actual pitch or batter. */
+export function isVacantLineupOut(event: { eventType: string; eventDetail?: string | null }): boolean {
+  return event.eventType === 'strikeout' && event.eventDetail?.toLowerCase() === 'automatic_out_empty_slot';
+}

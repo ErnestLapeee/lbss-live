@@ -1028,6 +1028,7 @@ export async function playersRoutes(app: FastifyInstance) {
 
       const battingIn: PlatoonBattingEventRow[] = (bRows as Record<string, unknown>[]).map((r) => ({
         eventType: String(r.event_type ?? ''),
+        eventDetail: r.event_detail as string | null | undefined,
         rbi: r.rbi as number | null | undefined,
         outsRecorded: r.outs_recorded as number | null | undefined,
         hitType: r.hit_type as string | null | undefined,
@@ -1037,6 +1038,7 @@ export async function playersRoutes(app: FastifyInstance) {
 
       const pitchingIn: PlatoonPitchingEventRow[] = (pRows as Record<string, unknown>[]).map((r) => ({
         eventType: String(r.event_type ?? ''),
+        eventDetail: r.event_detail as string | null | undefined,
         rbi: r.rbi as number | null | undefined,
         outsRecorded: r.outs_recorded as number | null | undefined,
         hitType: r.hit_type as string | null | undefined,
