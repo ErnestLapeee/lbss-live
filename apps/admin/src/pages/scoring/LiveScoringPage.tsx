@@ -2829,10 +2829,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
 
   return (
     <div className="scoring-app flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden bg-scoring-canvas text-white">
-      {(pendingPlays > 0 || uploadProblem) && (
+      {(pendingPlays >= 3 || uploadProblem) && (
         <div className="shrink-0 border-b border-amber-400/30 bg-amber-500/15 px-3 py-1.5 text-center text-[11px] font-semibold text-amber-100">
-          {pendingPlays > 0
-            ? `${pendingPlays} ${pendingPlays === 1 ? 'play' : 'plays'} saved on this phone. ${uploadProblem ? 'Upload paused.' : 'Waiting for upload.'}`
+          {pendingPlays >= 3
+            ? `${pendingPlays} plays saved on this phone. ${uploadProblem ? 'Upload paused.' : 'Waiting for upload.'}`
             : 'A saved play could not be uploaded.'}
           {uploadProblem ? ` ${uploadProblem}` : ''}
           {uploadProblem && (
