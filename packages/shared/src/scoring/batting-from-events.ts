@@ -9,6 +9,7 @@ import {
   isAtBatEvent,
   isPlateAppearanceEvent,
 } from '../constants/event-types.js';
+import { effectiveRunReason } from './earned-runs-rule-916.js';
 
 const STRIKEOUT_LOOKING = new Set(['strikeout_looking', 'caught_foul_tip', 'bunt_foul']);
 const STRIKEOUT_SWINGING = new Set([
@@ -27,12 +28,14 @@ const GROUND_BALL_OUTS = new Set(['ground_out', 'bunt_out']);
 const FLY_BALL_OUTS = new Set(['fly_out', 'line_out', 'pop_out', 'infield_fly', 'foul_out']);
 
 export interface BattingFromEventsRow {
-  id: number | null | undefined;
-  eventNumber: number | null | undefined;
+  id?: number | null;
+  eventNumber?: number | null;
   eventType: string;
-  half: string | null | undefined;
-  batterId: number | null | undefined;
+  half?: string | null;
+  batterId?: number | null;
   rbi?: number | null;
+  runsScored?: number | null;
+  runnerScoredReasons?: unknown;
   outsRecorded?: number | null;
   runnersScored?: unknown;
   runnerFirstId?: number | null;
@@ -83,6 +86,42 @@ function isPlateAppearance(t: string): boolean {
 
 function isAtBat(t: string): boolean {
   return isAtBatEvent(t);
+}
+
+/** Runs on these plays are not driven in by the batter. */
+const NO_RBI_EVENTS = new Set([
+  'passed_ball',
+  'wild_pitch',
+  'wild_pitch_third_strike',
+  'dropped_third_strike',
+  'dropped_third_strike_out',
+  'error',
+  'advance_on_error',
+  'sac_bunt_error',
+  'sac_fly_error',
+]);
+
+const NO_RBI_REASONS = new Set([
+  'passed_ball',
+  'wild_pitch',
+  'wild_pitch_third_strike',
+  'dropped_third_strike',
+  'dropped_third_strike_out',
+  'error',
+  'advance_on_error',
+]);
+
+export function creditedRbi(event: BattingFromEventsRow): number {
+  const claimed = event.rbi ?? 0;
+  if (claimed <= 0 || NO_RBI_EVENTS.has(event.eventType)) return 0;
+  const reasons = Array.isArray(event.runnerScoredReasons) ? event.runnerScoredReasons.map(String) : [];
+  if (reasons.length === 0) return claimed;
+  let eligible = 0;
+  for (const reason of reasons) {
+    const effective = effectiveRunReason(reason, event.eventType);
+    if (!NO_RBI_REASONS.has(effective) && !NO_RBI_REASONS.has((reason ?? '').trim())) eligible++;
+  }
+  return Math.min(claimed, eligible);
 }
 
 /** Infer the runner credited by the batting stats from events in scoring order. */
@@ -204,7 +243,7 @@ export function computePlayerGameBattingLinesFromEvents(
       const t = e.eventType;
       pa++;
       if (isAtBat(t)) ab++;
-      rbi += e.rbi ?? 0;
+      rbi += creditedRbi(e);
 
       if (HIT_EVENTS.has(t)) {
         hits++;

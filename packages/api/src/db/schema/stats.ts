@@ -7,12 +7,14 @@ import {
   boolean,
   timestamp,
   uniqueIndex,
+  jsonb,
 } from 'drizzle-orm/pg-core';
 import { games } from './games.js';
 import { players } from './players.js';
 import { teams } from './teams.js';
 import { seasons } from './seasons.js';
 import { leagues } from './leagues.js';
+import { users } from './users.js';
 
 export const playerGameBatting = pgTable(
   'player_game_batting',
@@ -354,3 +356,24 @@ export const standings = pgTable(
     ),
   ]
 );
+
+/** JSON backup of the stat tables a recompute is about to rewrite. No users, licenses, or passwords. */
+export const statRecomputeBackups = pgTable('stat_recompute_backups', {
+  id: serial('id').primaryKey(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  createdBy: integer('created_by').references(() => users.id),
+  scope: jsonb('scope').notNull(),
+  payload: jsonb('payload').notNull(),
+});
+
+/** Who ran a recompute, on what, and the season totals before and after. */
+export const statRecomputeAudits = pgTable('stat_recompute_audits', {
+  id: serial('id').primaryKey(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  userId: integer('user_id').references(() => users.id),
+  dryRun: boolean('dry_run').notNull(),
+  scope: jsonb('scope').notNull(),
+  totalsBefore: jsonb('totals_before').notNull(),
+  totalsAfter: jsonb('totals_after').notNull(),
+  backupId: integer('backup_id'),
+});
