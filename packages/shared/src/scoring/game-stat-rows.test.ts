@@ -1,0 +1,226 @@
+import {
+  aggregatePitchingStatsByPitcher,
+  buildGameStatRows,
+  computePlayerGameBattingLinesFromEvents,
+  creditedRbi,
+  eraFromEarnedRuns,
+  inningsFromOuts,
+  outsFromInnings,
+  pitchingInnings,
+  type GameStatEvent,
+  type PitchingEventInput,
+} from '../index.js';
+
+function assert(condition: unknown, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+function line(events: PitchingEventInput[], pitcherId: number) {
+  return aggregatePitchingStatsByPitcher(events).get(pitcherId);
+}
+
+const bases = {
+  runnerFirstId: null as number | null,
+  runnerSecondId: null as number | null,
+  runnerThirdId: null as number | null,
+  runnersScored: [] as number[],
+};
+
+assert(line([{
+  eventNumber: 1,
+  eventType: 'passed_ball',
+  inning: 1,
+  half: 'top',
+  pitcherId: 7,
+  runsScored: 1,
+  outsRecorded: 0,
+  ...bases,
+  runnerScoredReasons: ['passed_ball'],
+  runnersScored: [10],
+}], 7)?.earnedRuns === 0, 'a passed ball run is unearned');
+
+assert(line([{
+  eventNumber: 1,
+  eventType: 'error',
+  inning: 1,
+  half: 'top',
+  pitcherId: 7,
+  batterId: 10,
+  runsScored: 1,
+  outsRecorded: 0,
+  errorsOnPlay: 1,
+  ...bases,
+  runnerScoredReasons: ['on_play'],
+  runnersScored: [4],
+  runnerFirstId: 10,
+}], 7)?.earnedRuns === 0, 'a run on an error is unearned');
+
+assert(line([{
+  eventNumber: 1,
+  eventType: 'advance_on_error',
+  inning: 1,
+  half: 'top',
+  pitcherId: 7,
+  runsScored: 1,
+  outsRecorded: 0,
+  ...bases,
+  runnerScoredReasons: ['on_play'],
+  runnersScored: [10],
+}], 7)?.earnedRuns === 0, 'advance on error stays unearned when the tag is generic');
+
+assert(line([{
+  eventNumber: 1,
+  eventType: 'triple',
+  inning: 1,
+  half: 'top',
+  pitcherId: 7,
+  batterId: 10,
+  runsScored: 0,
+  outsRecorded: 0,
+  runnersScored: [],
+  runnerFirstId: null,
+  runnerSecondId: null,
+  runnerThirdId: 10,
+}, {
+  eventNumber: 2,
+  eventType: 'wild_pitch',
+  inning: 1,
+  half: 'top',
+  pitcherId: 7,
+  runsScored: 1,
+  outsRecorded: 0,
+  ...bases,
+  runnerScoredReasons: ['wild_pitch'],
+  runnersScored: [10],
+}], 7)?.earnedRuns === 1, 'a wild pitch run by a clean runner is earned');
+
+const inherited = aggregatePitchingStatsByPitcher([
+  {
+    eventNumber: 1,
+    eventType: 'triple',
+    inning: 1,
+    half: 'top',
+    pitcherId: 1,
+    batterId: 10,
+    runsScored: 0,
+    outsRecorded: 0,
+    runnersScored: [],
+    runnerFirstId: null,
+    runnerSecondId: null,
+    runnerThirdId: 10,
+  },
+  {
+    eventNumber: 2,
+    eventType: 'pitch',
+    inning: 1,
+    half: 'top',
+    pitcherId: 2,
+    eventDetail: 'ball',
+    runsScored: 0,
+    outsRecorded: 0,
+    runnersScored: [],
+    runnerFirstId: null,
+    runnerSecondId: null,
+    runnerThirdId: 10,
+  },
+  {
+    eventNumber: 3,
+    eventType: 'single',
+    inning: 1,
+    half: 'top',
+    pitcherId: 2,
+    batterId: 11,
+    runsScored: 1,
+    outsRecorded: 0,
+    runnerScoredReasons: ['on_play'],
+    runnersScored: [10],
+    runnerFirstId: 11,
+    runnerSecondId: null,
+    runnerThirdId: null,
+  },
+]);
+assert(inherited.get(1)?.runsAllowed === 1 && inherited.get(1)?.earnedRuns === 1, 'an inherited run is charged to the pitcher who put the runner on');
+assert((inherited.get(2)?.runsAllowed ?? 0) === 0 && (inherited.get(2)?.earnedRuns ?? 0) === 0, 'the reliever is not charged with the inherited run');
+assert((inherited.get(2)?.inheritedRunnersScored ?? 0) === 1, 'the reliever is credited with an inherited runner scoring');
+
+const extended = line([
+  { eventNumber: 1, eventType: 'strikeout_looking', inning: 1, half: 'top', pitcherId: 1, batterId: 1, runsScored: 0, outsRecorded: 1, runnersScored: [], runnerFirstId: null, runnerSecondId: null, runnerThirdId: null },
+  { eventNumber: 2, eventType: 'strikeout_looking', inning: 1, half: 'top', pitcherId: 1, batterId: 2, runsScored: 0, outsRecorded: 1, runnersScored: [], runnerFirstId: null, runnerSecondId: null, runnerThirdId: null },
+  { eventNumber: 3, eventType: 'error', inning: 1, half: 'top', pitcherId: 1, batterId: 3, runsScored: 0, outsRecorded: 0, errorsOnPlay: 1, runnersScored: [], runnerFirstId: 3, runnerSecondId: null, runnerThirdId: null },
+  { eventNumber: 4, eventType: 'single', inning: 1, half: 'top', pitcherId: 1, batterId: 4, runsScored: 1, outsRecorded: 0, runnerScoredReasons: ['on_play'], runnersScored: [3], runnerFirstId: 4, runnerSecondId: null, runnerThirdId: null },
+], 1);
+assert(extended?.runsAllowed === 1 && extended?.earnedRuns === 0, 'a run after the reconstructed third out is unearned');
+
+const reachedLater = line([
+  { eventNumber: 1, eventType: 'error', inning: 1, half: 'top', pitcherId: 1, batterId: 10, runsScored: 0, outsRecorded: 0, errorsOnPlay: 1, runnersScored: [], runnerFirstId: 10, runnerSecondId: null, runnerThirdId: null },
+  { eventNumber: 2, eventType: 'single', inning: 1, half: 'top', pitcherId: 1, batterId: 11, runsScored: 1, outsRecorded: 0, runnerScoredReasons: ['on_play'], runnersScored: [10], runnerFirstId: 11, runnerSecondId: null, runnerThirdId: null },
+], 1);
+assert(reachedLater?.earnedRuns === 0, 'a runner who reached on error is unearned when they score');
+
+assert(inningsFromOuts(6) === 2, 'six outs are two innings, not 5.0');
+assert(outsFromInnings(5) === 15 && outsFromInnings(2) === 6, 'baseball innings convert back to outs');
+assert(outsFromInnings(5) !== 6, '5.0 innings are not six outs');
+assert(eraFromEarnedRuns(3, 6) === 13.5, 'ERA uses outs, not the printed innings figure');
+
+const ipEvents: GameStatEvent[] = [
+  { eventNumber: 1, eventType: 'strikeout_looking', inning: 1, half: 'top', pitcherId: 9, batterId: 1, runsScored: 0, outsRecorded: 1 },
+  { eventNumber: 2, eventType: 'strikeout_looking', inning: 1, half: 'top', pitcherId: 9, batterId: 2, runsScored: 0, outsRecorded: 1 },
+  { eventNumber: 3, eventType: 'strikeout_looking', inning: 1, half: 'bot', pitcherId: 9, batterId: 3, runsScored: 0, outsRecorded: 1 },
+  { eventNumber: 4, eventType: 'ground_out', inning: 2, half: 'top', pitcherId: 9, batterId: 4, runsScored: 0, outsRecorded: 1 },
+  { eventNumber: 5, eventType: 'fly_out', inning: 2, half: 'top', pitcherId: 9, batterId: 5, runsScored: 0, outsRecorded: 1 },
+  { eventNumber: 6, eventType: 'line_out', inning: 2, half: 'top', pitcherId: 9, batterId: 6, runsScored: 0, outsRecorded: 1 },
+];
+const ipBuilt = buildGameStatRows({
+  events: ipEvents,
+  homeTeamId: 1,
+  awayTeamId: 2,
+  playerTeamMap: new Map([[9, 1]]),
+});
+assert(pitchingInnings(ipBuilt.pitching.get(9)!) === 2, 'the stat row innings equal outs divided by 3');
+
+assert(creditedRbi({ id: 1, eventNumber: 1, eventType: 'passed_ball', half: 'top', batterId: 4, rbi: 1 }) === 0, 'no RBI on a passed ball');
+assert(creditedRbi({ id: 2, eventNumber: 2, eventType: 'wild_pitch', half: 'top', batterId: 4, rbi: 1 }) === 0, 'no RBI on a wild pitch');
+assert(creditedRbi({ id: 3, eventNumber: 3, eventType: 'dropped_third_strike', half: 'top', batterId: 4, rbi: 1 }) === 0, 'no RBI on a dropped third strike');
+assert(creditedRbi({ id: 4, eventNumber: 4, eventType: 'error', half: 'top', batterId: 4, rbi: 1 }) === 0, 'no RBI on an error');
+assert(creditedRbi({
+  id: 5,
+  eventNumber: 5,
+  eventType: 'single',
+  half: 'top',
+  batterId: 4,
+  rbi: 2,
+  runnerScoredReasons: ['on_play', 'advance_on_error'],
+}) === 1, 'only the run that did not score on an error keeps an RBI');
+
+const rbiLines = computePlayerGameBattingLinesFromEvents({
+  events: [{ id: 1, eventNumber: 1, eventType: 'wild_pitch', half: 'top', batterId: 4, rbi: 1, runsScored: 1 }],
+  homeTeamId: 1,
+  awayTeamId: 2,
+  playerTeamMap: new Map([[4, 2]]),
+});
+assert(rbiLines.get(4)?.rbi === 0, 'batting lines drop RBI credited on a wild pitch');
+
+const sample: GameStatEvent[] = [
+  { eventNumber: 1, eventType: 'error', inning: 1, half: 'top', pitcherId: 1, batterId: 10, runsScored: 0, outsRecorded: 0, errorsOnPlay: 1, rbi: 0, runnersScored: [], runnerFirstId: 10, runnerSecondId: null, runnerThirdId: null },
+  { eventNumber: 2, eventType: 'single', inning: 1, half: 'top', pitcherId: 1, batterId: 11, runsScored: 1, outsRecorded: 0, rbi: 1, runnerScoredReasons: ['on_play'], runnersScored: [10], runnerFirstId: 11, runnerSecondId: null, runnerThirdId: null },
+  { eventNumber: 3, eventType: 'adjust_score', inning: 1, half: 'top', runsScored: 0, eventDetail: '{"homeDelta":1,"awayDelta":0}' },
+];
+const first = buildGameStatRows({
+  events: sample,
+  homeTeamId: 1,
+  awayTeamId: 2,
+  playerTeamMap: new Map([[1, 1], [10, 2], [11, 2]]),
+  storedScore: { home: 1, away: 1 },
+});
+const second = buildGameStatRows({
+  events: sample,
+  homeTeamId: 1,
+  awayTeamId: 2,
+  playerTeamMap: new Map([[1, 1], [10, 2], [11, 2]]),
+  storedScore: { home: 1, away: 1 },
+});
+assert(first.manualAdjustment && first.scoreMismatch, 'a manual score adjustment is flagged and does not replace the play-log score');
+assert(first.playScore.away === 1 && first.playScore.home === 0, 'play-log runs ignore the score adjustment');
+assert(JSON.stringify([...first.pitching]) === JSON.stringify([...second.pitching]), 'recomputing the same play log does not change pitching rows');
+assert(JSON.stringify([...first.batting]) === JSON.stringify([...second.batting]), 'recomputing the same play log does not change batting rows');
+assert(first.pitching.get(1)?.earnedRuns === second.pitching.get(1)?.earnedRuns, 'earned runs stay put on a second recompute');

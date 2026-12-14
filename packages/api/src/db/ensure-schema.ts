@@ -134,6 +134,28 @@ async function ensurePlayoffsTables(): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS player_accolades_player_id_idx ON player_accolades(player_id)`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS stat_recompute_backups (
+      id serial PRIMARY KEY,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      created_by integer REFERENCES users(id),
+      scope jsonb NOT NULL,
+      payload jsonb NOT NULL
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS stat_recompute_audits (
+      id serial PRIMARY KEY,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      user_id integer REFERENCES users(id),
+      dry_run boolean NOT NULL,
+      scope jsonb NOT NULL,
+      totals_before jsonb NOT NULL,
+      totals_after jsonb NOT NULL,
+      backup_id integer
+    )
+  `);
 }
 
 /** @deprecated Use ensureOptionalSchemaColumns */

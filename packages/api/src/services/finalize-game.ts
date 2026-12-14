@@ -15,8 +15,7 @@ import {
 } from '../db/schema/index.js';
 import { eq, and, sql, desc, inArray, notInArray } from 'drizzle-orm';
 import {
-  aggregatePitchingStatsByPitcher,
-  computePlayerGameBattingLinesFromEvents,
+  buildGameStatRows,
   inningsFromOuts,
   isNumberedFielder,
   pickoffCreditPlayerId,
@@ -197,7 +196,7 @@ function setPlayerPosition(current: EventPositionMap, teamId: number | undefined
   current.set(teamId, posMap);
 }
 
-function buildPositionMapsByEvent(events: any[], lineups: any[]): Map<number, EventPositionMap> {
+export function buildPositionMapsByEvent(events: any[], lineups: any[]): Map<number, EventPositionMap> {
   const playerTeam = new Map<number, number>();
   const current: EventPositionMap = new Map();
   for (const row of lineups) {
@@ -294,8 +293,39 @@ function scoreDeltasFromEvent(e: any): { home: number; away: number } {
    Main finalize function
    ═══════════════════════════════════════════════════════════════ */
 
+export function bookForStats<T extends { id: number; half: string; pitcherId: number | null }>(
+  events: T[],
+  lineups: Array<{ playerId: number | null; teamId: number; isActive: boolean | null; position?: number | null }>,
+  homeTeamId: number,
+  awayTeamId: number,
+) {
+  const playerTeamMap = new Map<number, number>();
+  for (const entry of lineups) {
+    if (!entry.isActive || entry.playerId == null) continue;
+    playerTeamMap.set(entry.playerId, entry.teamId);
+  }
+  for (const entry of lineups) {
+    if (entry.playerId == null) continue;
+    if (!playerTeamMap.has(entry.playerId)) playerTeamMap.set(entry.playerId, entry.teamId);
+  }
+  const positionMapsByEvent = buildPositionMapsByEvent(events, lineups);
+  const pitcherTeamById = new Map<number, number>();
+  const eventsForPitching = events.map((event) => {
+    const fieldingTeamId = event.half === 'top' ? homeTeamId : awayTeamId;
+    const inferredPitcherId = event.pitcherId ?? positionMapsByEvent.get(event.id)?.get(fieldingTeamId)?.get(1) ?? null;
+    if (inferredPitcherId) pitcherTeamById.set(inferredPitcherId, fieldingTeamId);
+    return { ...event, pitcherId: inferredPitcherId };
+  });
+  return { playerTeamMap, pitcherTeamById, eventsForPitching, positionMapsByEvent };
+}
+
 export type FinalizeGameOptions = {
   recompute?: boolean;
+  /**
+   * Batch recompute updates every game, then refreshes season totals once.
+   * A normal finalization still refreshes them before it returns.
+   */
+  skipAggregates?: boolean;
   /** Test-only hook invoked inside the transaction after derived rows & game lock, before season/standings recompute completes. */
   beforeCommitHook?: (conn: ScoringDbConnection) => Promise<void> | void;
 };
@@ -351,25 +381,23 @@ export async function finalizeGameInTransaction(
   await conn.delete(playerGamePitching).where(eq(playerGamePitching.gameId, gameId));
   await conn.delete(playerGameFielding).where(eq(playerGameFielding.gameId, gameId));
 
-  const playerTeamMap = new Map<number, number>();
-  for (const entry of lineups) {
-    if (!entry.isActive || entry.playerId == null) continue;
-    playerTeamMap.set(entry.playerId, entry.teamId);
-  }
-  for (const entry of lineups) {
-    if (entry.playerId == null) continue;
-    if (!playerTeamMap.has(entry.playerId)) playerTeamMap.set(entry.playerId, entry.teamId);
-  }
-  const positionMapsByEvent = buildPositionMapsByEvent(events, lineups);
-
-  /* ── Per-game BATTING stats ── */
-
-  const battingLines = computePlayerGameBattingLinesFromEvents({
+  const { playerTeamMap, pitcherTeamById, eventsForPitching, positionMapsByEvent } = bookForStats(
     events,
+    lineups,
+    game.homeTeamId,
+    game.awayTeamId,
+  );
+
+  /* ── Per-game BATTING + PITCHING from the shared stat engine ── */
+
+  const built = buildGameStatRows({
+    events: eventsForPitching,
     homeTeamId: game.homeTeamId,
     awayTeamId: game.awayTeamId,
     playerTeamMap,
+    storedScore: { home: game.homeScore ?? 0, away: game.awayScore ?? 0 },
   });
+  const battingLines = built.batting;
 
   for (const [batterId, line] of battingLines) {
     const {
@@ -481,37 +509,7 @@ export async function finalizeGameInTransaction(
 
   /* ── Per-game PITCHING stats ── */
 
-  const pitcherTeamById = new Map<number, number>();
-  const eventsForPitching = events.map((e) => {
-    const fieldingTeamId = e.half === 'top' ? game.homeTeamId : game.awayTeamId;
-    const inferredPitcherId =
-      e.pitcherId ??
-      positionMapsByEvent.get(e.id)?.get(fieldingTeamId)?.get(1) ??
-      null;
-    if (inferredPitcherId) pitcherTeamById.set(inferredPitcherId, fieldingTeamId);
-    return { ...e, pitcherId: inferredPitcherId };
-  });
-
-  const pitcherAgg = aggregatePitchingStatsByPitcher(
-    eventsForPitching.map(e => ({
-      eventNumber: e.eventNumber,
-      eventType: e.eventType,
-      inning: e.inning,
-      half: e.half,
-      pitcherId: e.pitcherId,
-      batterId: e.batterId,
-      runsScored: e.runsScored,
-      outsRecorded: e.outsRecorded,
-      runnerScoredReasons: e.runnerScoredReasons as string[] | null,
-      errorsOnPlay: e.errorsOnPlay,
-      eventDetail: e.eventDetail,
-      hitType: e.hitType,
-      runnerFirstId: e.runnerFirstId,
-      runnerSecondId: e.runnerSecondId,
-      runnerThirdId: e.runnerThirdId,
-      runnersScored: Array.isArray(e.runnersScored) ? e.runnersScored as number[] : [],
-    })),
-  );
+  const pitcherAgg = built.pitching;
 
   const pitcherIds = new Set([...pitcherAgg.keys()]);
   const coachPitch = await leagueUsesCoachPitch(conn, game.leagueId);
@@ -855,15 +853,17 @@ export async function finalizeGameInTransaction(
   );
   const seasonIdVal = firstRowFromExecute<{ id: number }>(seasonResult)?.id;
 
-  if (seasonIdVal) {
-    await recomputeSeasonBatting(seasonIdVal, conn);
-    await recomputeSeasonPitching(seasonIdVal, conn);
-    await recomputeSeasonFielding(seasonIdVal, conn);
-  } else {
-    throw new Error(`Could not find seasonId for leagueId=${game.leagueId}. Season stats were not recomputed.`);
-  }
+  if (!options?.skipAggregates) {
+    if (seasonIdVal) {
+      await recomputeSeasonBatting(seasonIdVal, conn);
+      await recomputeSeasonPitching(seasonIdVal, conn);
+      await recomputeSeasonFielding(seasonIdVal, conn);
+    } else {
+      throw new Error(`Could not find seasonId for leagueId=${game.leagueId}. Season stats were not recomputed.`);
+    }
 
-  await recomputeStandings(game.leagueId, conn);
+    await recomputeStandings(game.leagueId, conn);
+  }
 
   if (options?.beforeCommitHook) {
     await options.beforeCommitHook(conn);

@@ -15,7 +15,7 @@ import {
   isPlateAppearanceEvent,
 } from '../constants/event-types.js';
 import { remapBasesForSubstitutionDetail } from '../game-engine/remap-bases-for-substitution.js';
-import { computeEarnedRunsByEventNumber } from './earned-runs-rule-916.js';
+import { computeEarnedRunAllocations } from './earned-runs-rule-916.js';
 
 const HIT_EVENTS = new Set<string>(SHARED_HIT_EVENTS);
 
@@ -282,7 +282,15 @@ function postBasesFromEvent(
  * state is present; otherwise they stay on `pitcherId`.
  */
 export function aggregatePitchingStatsByPitcher(events: PitchingEventInput[]): Map<number, PitchingAggregate> {
-  const earnedByEvent = computeEarnedRunsByEventNumber(events);
+  const allocations = computeEarnedRunAllocations(events);
+  const earnedByEvent = new Map<number, number>();
+  for (const [eventNumber, allocation] of allocations) earnedByEvent.set(eventNumber, allocation.earned);
+  const flagsForEvent = (e: PitchingEventInput): boolean[] => {
+    const runs = Math.max(0, e.runsScored ?? 0);
+    const allocation = allocations.get(e.eventNumber);
+    if (allocation && allocation.flags.length === runs) return allocation.flags;
+    return earnedFlagsForRuns(e, allocation?.earned ?? 0);
+  };
   const out = new Map<number, PitchingAggregate>();
   const firstPitchStrike = new Map<number, boolean | null>();
 
@@ -308,7 +316,7 @@ export function aggregatePitchingStatsByPitcher(events: PitchingEventInput[]): M
   const chargeByResponsibility = (pitcherId: number, e: PitchingEventInput, bases: BaseChargeState) => {
     const runs = e.runsScored ?? 0;
     if (runs <= 0) return;
-    const flags = earnedFlagsForRuns(e, earnedByEvent.get(e.eventNumber) ?? 0);
+    const flags = flagsForEvent(e);
     const scored = scoredRunnerIds(e);
     const transfer = inheritedRunnerRetiredOnFielderChoice(bases, e);
     for (let i = 0; i < runs; i++) {
