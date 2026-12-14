@@ -2776,6 +2776,52 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     );
   };
 
+  const renderSideRole = (side: 'home' | 'away') => {
+    const battingHere = battingSide === side;
+    if (battingHere) {
+      return (
+        <div className="mb-2 shrink-0 rounded-lg border border-white/5 bg-scoring-card px-3 py-2">
+          <div className="mb-0.5 text-[9px] font-bold uppercase tracking-wider text-white/30">At Bat</div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!currentBatter) return;
+              setSubTeamId(battingTeamId ?? null);
+              setSubPosition(null);
+              setSubBattingSlot(battingOrderSlot);
+              setStep('sub_offense');
+            }}
+            className="flex w-full items-center gap-2 text-left text-sm font-bold text-white transition-colors hover:text-amber-300"
+          >
+            <JerseyBadge value={currentBatter ? jerseyFor(currentBatter.playerId) : ''} active />
+            <span className="min-w-0 truncate">
+              {currentBatter ? `${currentBatter.firstName} ${currentBatter.lastName}` : <span className="italic text-red-400/60">(empty slot)</span>}
+            </span>
+          </button>
+        </div>
+      );
+    }
+    if (!currentPitcher) return null;
+    return (
+      <div className="mb-2 shrink-0 rounded-lg border border-white/5 bg-scoring-card px-3 py-2">
+        <div className="mb-0.5 text-[9px] font-bold uppercase tracking-wider text-white/30">Pitching</div>
+        <button
+          type="button"
+          onClick={() => { setSubTeamId(fieldingTeamId ?? null); setSubPosition(1); setStep('sub_defense'); }}
+          className="flex w-full items-center gap-2 text-left text-sm font-bold text-white transition-colors hover:text-amber-300"
+        >
+          <JerseyBadge value={jerseyFor(currentPitcher.playerId)} />
+          <span className="min-w-0 truncate">{currentPitcher.firstName} {currentPitcher.lastName}</span>
+        </button>
+        <div className="mt-1.5 flex items-center gap-3 font-mono text-xs">
+          <div className="text-white/50">P <span className="font-bold text-white">{getCurrentPitcherPitches(currentPitcher.playerId)}</span></div>
+          <div className="text-green-400/60">B <span className="font-bold text-green-400">{getCurrentPitcherBalls(currentPitcher.playerId)}</span></div>
+          <div className="text-yellow-400/60">S <span className="font-bold text-yellow-400">{getCurrentPitcherStrikes(currentPitcher.playerId)}</span></div>
+        </div>
+      </div>
+    );
+  };
+
   const inningCount = Math.max(gameState.homeLineScore.length, gameState.awayLineScore.length, 1);
 
   return (
@@ -2908,15 +2954,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
               </thead>
               <tbody>
                 <tr>
-                  <td className="py-0.5 pr-1 text-left text-white/45">{game.homeTeamName?.slice(0, 4)}</td>
-                  {Array.from({ length: inningCount }, (_, i) => (
-                    <td key={i} className="text-center">{gameState.homeLineScore[i] ?? ''}</td>
-                  ))}
-                  <td className="pl-1 text-center font-bold text-white">{gameState.homeScore}</td>
-                  <td className="text-center text-white/40">{boxHitsErrors.homeHits}</td>
-                  <td className="text-center text-white/40">{boxHitsErrors.homeErrors}</td>
-                </tr>
-                <tr>
                   <td className="py-0.5 pr-1 text-left text-white/45">{game.awayTeamName?.slice(0, 4)}</td>
                   {Array.from({ length: inningCount }, (_, i) => (
                     <td key={i} className="text-center">{gameState.awayLineScore[i] ?? ''}</td>
@@ -2924,6 +2961,15 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                   <td className="pl-1 text-center font-bold text-white">{gameState.awayScore}</td>
                   <td className="text-center text-white/40">{boxHitsErrors.awayHits}</td>
                   <td className="text-center text-white/40">{boxHitsErrors.awayErrors}</td>
+                </tr>
+                <tr>
+                  <td className="py-0.5 pr-1 text-left text-white/45">{game.homeTeamName?.slice(0, 4)}</td>
+                  {Array.from({ length: inningCount }, (_, i) => (
+                    <td key={i} className="text-center">{gameState.homeLineScore[i] ?? ''}</td>
+                  ))}
+                  <td className="pl-1 text-center font-bold text-white">{gameState.homeScore}</td>
+                  <td className="text-center text-white/40">{boxHitsErrors.homeHits}</td>
+                  <td className="text-center text-white/40">{boxHitsErrors.homeErrors}</td>
                 </tr>
               </tbody>
             </table>
@@ -2935,47 +2981,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row ${isWizardFocus ? 'max-w-none' : 'max-w-6xl'}`}>
         {/* ── Lineups sidebar (hidden during wizards on desktop) ── */}
         <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-r border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
-          <div className="mb-3 grid grid-cols-1 gap-2">
-          {/* Current batter highlight */}
-          <div className="bg-scoring-card rounded-lg px-3 py-2 border border-white/5 lg:mb-0">
-            <div className="text-[9px] text-white/30 font-bold uppercase tracking-wider mb-0.5">At Bat</div>
-            <button onClick={() => {
-              if (!currentBatter) return;
-              setSubTeamId(battingTeamId ?? null);
-              setSubPosition(null);
-              setSubBattingSlot(battingOrderSlot);
-              setStep('sub_offense');
-            }}
-              className="flex w-full items-center gap-2 text-left text-sm font-bold text-white transition-colors hover:text-amber-300">
-              <JerseyBadge value={currentBatter ? jerseyFor(currentBatter.playerId) : ''} active />
-              <span className="min-w-0">
-                <span className="mr-1 font-mono text-xs text-amber-200">BO {battingOrderSlot}</span>
-                {currentBatter ? (
-                  <span className="truncate">{currentBatter.firstName} {currentBatter.lastName}</span>
-                ) : (
-                  <span className="italic text-red-400/60">(empty slot)</span>
-                )}
-              </span>
-            </button>
-          </div>
-
-          {/* Pitcher info with pitch count */}
-          {currentPitcher && (
-            <div className="bg-scoring-card rounded-lg px-3 py-2 border border-white/5 lg:mb-0">
-              <div className="text-[9px] text-white/30 font-bold uppercase tracking-wider mb-0.5">Pitching</div>
-              <button onClick={() => { setSubTeamId(fieldingTeamId ?? null); setSubPosition(1); setStep('sub_defense'); }}
-                className="flex w-full items-center gap-2 text-left text-sm font-bold text-white transition-colors hover:text-amber-300">
-                <JerseyBadge value={jerseyFor(currentPitcher.playerId)} />
-                <span className="min-w-0 truncate">{currentPitcher.firstName} {currentPitcher.lastName}</span>
-              </button>
-              <div className="flex items-center gap-3 mt-1.5 font-mono text-xs">
-                <div className="text-white/50">P <span className="text-white font-bold">{getCurrentPitcherPitches(currentPitcher.playerId)}</span></div>
-                <div className="text-green-400/60">B <span className="text-green-400 font-bold">{getCurrentPitcherBalls(currentPitcher.playerId)}</span></div>
-                <div className="text-yellow-400/60">S <span className="text-yellow-400 font-bold">{getCurrentPitcherStrikes(currentPitcher.playerId)}</span></div>
-              </div>
-            </div>
-          )}
-          </div>
+          {renderSideRole('home')}
 
           <div className="min-h-0 flex-1 overflow-hidden">
             {renderClubLineup('home')}
@@ -4568,7 +4574,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         </div>
 
         <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-l border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
-          {renderClubLineup('away')}
+          {renderSideRole('away')}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {renderClubLineup('away')}
+          </div>
         </div>
       </div>
 
