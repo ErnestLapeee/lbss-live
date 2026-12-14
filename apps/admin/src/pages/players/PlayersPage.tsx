@@ -78,7 +78,7 @@ const BATS_OPTIONS = ['R', 'L', 'S'];
 const THROWS_OPTIONS = ['R', 'L', 'S'];
 
 export function PlayersPage() {
-  const { selectedSeasonId, selectedSeason } = useAdminSeason();
+  const { selectedSeasonId } = useAdminSeason();
   const [players, setPlayers] = useState<Player[]>([]);
   const [payment, setPayment] = useState<Map<number, SeasonPayment>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -263,11 +263,6 @@ export function PlayersPage() {
           onChange={e => setSearch(e.target.value)}
           className="w-full max-w-sm px-3 py-2 border border-border rounded-lg bg-surface text-sm focus:outline-none focus:ring-2 focus:ring-accent"
         />
-        <p className="text-xs text-text-muted">
-          {selectedSeason
-            ? `Paid or unpaid for ${selectedSeason.name}, from the team rosters.`
-            : 'Choose a season at the top to see who has paid.'}
-        </p>
       </div>
 
       {error && (
