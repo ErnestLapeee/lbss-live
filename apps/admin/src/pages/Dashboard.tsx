@@ -159,11 +159,7 @@ export function Dashboard() {
       {isAdmin ? (
         <div className="space-y-6">
           <div className="bg-surface rounded-xl border border-border p-6">
-            <h2 className="font-heading text-lg font-semibold mb-2">Data backup</h2>
-            <p className="text-sm text-text-muted mb-4 max-w-2xl">
-              Download a full JSON snapshot of seasons, teams, games, and events. Passwords are not included, so
-              people sign in again with a reset after a restore. Keep the file private. Large databases may take a minute.
-            </p>
+            <h2 className="font-heading text-lg font-semibold mb-4">Data backup</h2>
             <button
               type="button"
               onClick={() => void handleBackup()}
@@ -172,13 +168,6 @@ export function Dashboard() {
             >
               {backupLoading ? 'Exporting…' : 'Download backup'}
             </button>
-            <p className="mt-4 text-sm text-text-muted">
-              Replacing the database from a file is on the{' '}
-              <Link to="/users" className="font-medium text-text-muted underline hover:text-text">
-                Users
-              </Link>{' '}
-              page.
-            </p>
           </div>
         </div>
       ) : (
