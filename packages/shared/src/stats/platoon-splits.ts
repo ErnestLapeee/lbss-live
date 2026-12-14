@@ -9,6 +9,7 @@ import {
   STRIKEOUT_EVENTS as SHARED_STRIKEOUT_EVENTS,
   isAtBatEvent,
   isPlateAppearanceEvent,
+  isVacantLineupOut,
 } from '../constants/event-types.js';
 
 const HIT_EVENTS = new Set<string>(SHARED_HIT_EVENTS);
@@ -32,6 +33,7 @@ export type PitchingPlatoonBucket = 'vsRhb' | 'vsLhb';
 /** Raw PA row from game_events (batting perspective: this player is the batter). */
 export interface PlatoonBattingEventRow {
   eventType: string;
+  eventDetail?: string | null;
   rbi?: number | null;
   outsRecorded?: number | null;
   hitType?: string | null;
@@ -43,6 +45,7 @@ export interface PlatoonBattingEventRow {
 /** Raw PA row (pitching perspective: this player is the pitcher). */
 export interface PlatoonPitchingEventRow {
   eventType: string;
+  eventDetail?: string | null;
   rbi?: number | null;
   outsRecorded?: number | null;
   hitType?: string | null;
@@ -164,7 +167,7 @@ function finalizeFirstPitch(line: FirstPitchLine): FirstPitchLine {
 
 function applyPaToLine(line: PlatoonBattingLine, e: PlatoonBattingEventRow | PlatoonPitchingEventRow): void {
   const t = e.eventType;
-  if (!isPlateAppearance(t)) return;
+  if (!isPlateAppearance(t) || isVacantLineupOut(e)) return;
 
   line.plateAppearances++;
   if (isAtBat(t)) line.atBats++;
@@ -296,6 +299,10 @@ function aggregateFirstPitch(rows: CountSplitEventRow[]): FirstPitchLine {
       continue;
     }
 
+    if (isVacantLineupOut(row)) {
+      pendingFirstPitch = null;
+      continue;
+    }
     const firstPitch = pendingFirstPitch ?? inferFirstPitchFromPa(row);
     if (firstPitch) {
       line.total++;

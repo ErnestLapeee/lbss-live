@@ -1,5 +1,6 @@
 import {
   aggregatePitchingStatsByPitcher,
+  aggregatePitchingCountSplits,
   buildGameStatRows,
   computePlayerGameBattingLinesFromEvents,
   creditedRbi,
@@ -284,4 +285,24 @@ assert(line([
   for (const field of ['innings', 'inningsPitched']) {
     assert(parseManualStatValue(field, '999.2').ok && !parseManualStatValue(field, '1000').ok, 'game IP fits numeric(4,1)');
   }
+}
+
+{
+  const empty = { eventType: 'strikeout', eventDetail: 'automatic_out_empty_slot', eventNumber: 1,
+    inning: 1, half: 'top', outsRecorded: 1, pitcherId: 7, batterId: null, balls: 0, strikes: 0 };
+  const pitcher = line([empty], 7)!;
+  assert(pitcher.outsRecorded === 1 && pitcher.battersFaced === 0, 'a vacancy still counts as an out');
+  assert(pitcher.pitchesThrown === 0 && pitcher.strikes === 0 && pitcher.firstPitchTotal === 0, 'no invented pitch');
+  assert(pitcher.strikeouts === 0 && pitcher.strikeoutsSwinging === 0, 'a vacancy is not a pitcher strikeout');
+  const splits = aggregatePitchingCountSplits([empty]);
+  assert(splits.firstPitch.total === 0 && [...splits.counts, ...splits.reachedCounts].every(r => r.plateAppearances === 0),
+    'vacant slots cannot inflate pitch or count splits');
+  const real = line([{ ...empty, eventDetail: null, batterId: 8 }], 7)!;
+  assert(real.strikeouts === 1 && real.battersFaced === 1, 'keep actual legacy strikeouts');
+  const after = line([
+    { ...empty, eventType: 'pitch', eventDetail: 'ball', outsRecorded: 0, batterId: 8 },
+    { ...empty, eventNumber: 2, eventType: 'caught_stealing', eventDetail: null, batterId: 8 },
+    { ...empty, eventNumber: 3, inning: 2, eventType: 'single', eventDetail: null, batterId: 9, outsRecorded: 0 },
+  ], 7)!;
+  assert(after.firstPitchStrikes === 1, 'an unfinished count cannot carry into the next half inning');
 }
