@@ -4596,7 +4596,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           )}
         </div>
 
-        <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-l border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
+        <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-l border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex lg:items-start'}`}>
           {renderSideRole('home')}
           <div className="min-h-0 flex-1 overflow-hidden">
             {renderClubLineup('home')}
