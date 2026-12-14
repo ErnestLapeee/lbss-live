@@ -164,7 +164,7 @@ if (!TEST_DB_URL) {
       const prematureStart = await app.inject({
         method: 'POST',
         url: `/api/admin/scoring/${fx.game.id}/start`,
-        headers: { cookie: fx.cookie },
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
       });
       assert.equal(prematureStart.statusCode, 400);
 
@@ -172,7 +172,7 @@ if (!TEST_DB_URL) {
       const bypassFinal = await app.inject({
         method: 'PUT',
         url: `/api/admin/games/${fx.game.id}`,
-        headers: { cookie: fx.cookie },
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
         payload: { status: 'final' },
       });
       assert.equal(bypassFinal.statusCode, 409);
@@ -185,7 +185,7 @@ if (!TEST_DB_URL) {
         const lineupRes = await app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/lineup`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: {
             teamId,
             lineup: playerIds.slice(0, 9).map((playerId, i) => ({ playerId, battingOrder: i + 1, position: i + 1 })),
@@ -198,7 +198,7 @@ if (!TEST_DB_URL) {
       const startRes = await app.inject({
         method: 'POST',
         url: `/api/admin/scoring/${fx.game.id}/start`,
-        headers: { cookie: fx.cookie },
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
         payload: { umpire: 'Test umpire', officialScorer: 'Test scorer' },
       });
       assert.equal(startRes.statusCode, 200);
@@ -206,14 +206,14 @@ if (!TEST_DB_URL) {
       const pauseRes = await app.inject({
         method: 'POST',
         url: `/api/admin/scoring/${fx.game.id}/pause`,
-        headers: { cookie: fx.cookie },
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
       });
       assert.equal(pauseRes.statusCode, 200);
 
       const resumeRes = await app.inject({
         method: 'POST',
         url: `/api/admin/scoring/${fx.game.id}/resume`,
-        headers: { cookie: fx.cookie },
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
       });
       assert.equal(resumeRes.statusCode, 200);
 
@@ -223,7 +223,7 @@ if (!TEST_DB_URL) {
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/event`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: {
             clientOpId: opId,
             inning: 1,
@@ -237,7 +237,7 @@ if (!TEST_DB_URL) {
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/event`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: {
             clientOpId: opId,
             inning: 1,
@@ -259,7 +259,7 @@ if (!TEST_DB_URL) {
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/event`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: {
             clientOpId: `op-p1-${Date.now()}`,
             inning: 1,
@@ -273,7 +273,7 @@ if (!TEST_DB_URL) {
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/event`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: {
             clientOpId: `op-p2-${Date.now()}`,
             inning: 1,
@@ -293,13 +293,13 @@ if (!TEST_DB_URL) {
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/undo`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: { clientOpId: `op-undo-1-${Date.now()}`, targetEventNumber: 3 },
         }),
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/undo`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: { clientOpId: `op-undo-2-${Date.now()}`, targetEventNumber: 3 },
         }),
       ]);
@@ -314,13 +314,13 @@ if (!TEST_DB_URL) {
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/redo`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: { clientOpId: redoOpId, targetEventNumber: 3 },
         }),
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/redo`,
-          headers: { cookie: fx.cookie },
+          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: { clientOpId: redoOpId, targetEventNumber: 3 },
         }),
       ]);
@@ -353,21 +353,21 @@ if (!TEST_DB_URL) {
       const finRes = await app.inject({
         method: 'POST',
         url: `/api/admin/scoring/${fx.game.id}/finalize`,
-        headers: { cookie: fx.cookie },
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
       });
       assert.equal(finRes.statusCode, 200);
 
       const finAgain = await app.inject({
         method: 'POST',
         url: `/api/admin/scoring/${fx.game.id}/finalize`,
-        headers: { cookie: fx.cookie },
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
       });
       assert.equal(finAgain.statusCode, 409);
 
       const saved = await app.inject({
         method: 'PUT',
         url: `/api/admin/scoring/${fx.game.id}/event/${eventsAfterDup[0].id}`,
-        headers: { cookie: fx.cookie },
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
         payload: { eventType: 'double', runnerFirstId: null, runnerSecondId: fx.awayPlayers[0] },
       });
       assert.equal(saved.statusCode, 200, saved.body);
@@ -379,7 +379,7 @@ if (!TEST_DB_URL) {
 
       const manual = (kind: string, playerId: number, payload: Record<string, unknown>) => app.inject({
         method: 'PUT', url: `/api/admin/games/${fx.game.id}/stats/${kind}/${playerId}`,
-        headers: { cookie: fx.cookie }, payload,
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload,
       });
       for (const value of ['', -1, 1.5, 'not a number', false]) {
         const invalid = await manual('batting', fx.awayPlayers[0], { doubles: 2, runs: value });
@@ -437,7 +437,7 @@ if (!TEST_DB_URL) {
         },
       ]).returning();
       const base = `/api/admin/scoring/${fx.game.id}`;
-      const headers = { cookie: fx.cookie };
+      const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
 
       const context = await app.inject({ method: 'GET', url: `${base}/state-at/2`, headers });
       assert.equal(context.statusCode, 200);
@@ -506,7 +506,7 @@ if (!TEST_DB_URL) {
         },
       ]).returning();
       const url = `/api/admin/scoring/${fx.game.id}/event/${reach.id}`;
-      const headers = { cookie: fx.cookie };
+      const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
 
       const reassigned = await app.inject({
         method: 'PUT', url, headers,
