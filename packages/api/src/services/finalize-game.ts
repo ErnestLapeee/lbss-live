@@ -330,7 +330,7 @@ export type GameLines = {
 /** Build the actual persisted values once, including fielding stints and decisions.
  * Both callers supply active events in event-number order.
  */
-export function prepareGameLines(
+function prepareGameLines(
   game: StatGame,
   events: (typeof gameEvents.$inferSelect)[],
   lineups: (typeof gameLineups.$inferSelect)[],
@@ -588,7 +588,7 @@ export function prepareGameLines(
 }
 
 /** Caller owns the scoring lock and transaction. Each list has a single row per player. */
-export async function replaceGameLines(conn: ScoringDbConnection, gameId: number, lines: GameLines) {
+async function replaceGameLines(conn: ScoringDbConnection, gameId: number, lines: GameLines) {
   await conn.delete(playerGameBatting).where(eq(playerGameBatting.gameId, gameId));
   await conn.delete(playerGamePitching).where(eq(playerGamePitching.gameId, gameId));
   await conn.delete(playerGameFielding).where(eq(playerGameFielding.gameId, gameId));
@@ -599,11 +599,6 @@ export async function replaceGameLines(conn: ScoringDbConnection, gameId: number
 
 export type FinalizeGameOptions = {
   recompute?: boolean;
-  /**
-   * Batch recompute updates every game, then refreshes season totals once.
-   * A normal finalization still refreshes them before it returns.
-   */
-  skipAggregates?: boolean;
   /** Test-only hook invoked inside the transaction after derived rows & game lock, before season/standings recompute completes. */
   beforeCommitHook?: (conn: ScoringDbConnection) => Promise<void> | void;
 };
@@ -680,17 +675,15 @@ export async function finalizeGameInTransaction(
   );
   const seasonIdVal = firstRowFromExecute<{ id: number }>(seasonResult)?.id;
 
-  if (!options?.skipAggregates) {
-    if (seasonIdVal) {
-      await recomputeSeasonBatting(seasonIdVal, conn);
-      await recomputeSeasonPitching(seasonIdVal, conn);
-      await recomputeSeasonFielding(seasonIdVal, conn);
-    } else {
-      throw new Error(`Could not find seasonId for leagueId=${game.leagueId}. Season stats were not recomputed.`);
-    }
-
-    await recomputeStandings(game.leagueId, conn);
+  if (seasonIdVal) {
+    await recomputeSeasonBatting(seasonIdVal, conn);
+    await recomputeSeasonPitching(seasonIdVal, conn);
+    await recomputeSeasonFielding(seasonIdVal, conn);
+  } else {
+    throw new Error(`Could not find seasonId for leagueId=${game.leagueId}. Season stats were not recomputed.`);
   }
+
+  await recomputeStandings(game.leagueId, conn);
 
   if (options?.beforeCommitHook) {
     await options.beforeCommitHook(conn);

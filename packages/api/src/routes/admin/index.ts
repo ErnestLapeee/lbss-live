@@ -11,7 +11,6 @@ import { adminArticlesRoutes } from './articles.js';
 import { adminUsersRoutes } from './users.js';
 import { adminScoringRoutes } from './scoring.js';
 import { adminBackupRoutes } from './backup.js';
-import { adminStatsRoutes } from './stats.js';
 import { adminPlayoffsRoutes } from './playoffs.js';
 
 export async function adminRoutes(app: FastifyInstance) {
@@ -53,5 +52,4 @@ export async function adminRoutes(app: FastifyInstance) {
   await app.register(adminUsersRoutes, { prefix: '/users' });
   await app.register(adminScoringRoutes, { prefix: '/scoring' });
   await app.register(adminBackupRoutes, { prefix: '/backup' });
-  await app.register(adminStatsRoutes, { prefix: '/stats' });
 }
