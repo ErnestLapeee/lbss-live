@@ -1,12 +1,22 @@
 import type { FastifyInstance } from 'fastify';
-import { verify } from 'argon2';
+import { hash, verify, argon2id } from 'argon2';
 import { nanoid } from 'nanoid';
 import { db } from '../../db/index.js';
 import { users, sessions } from '../../db/schema/index.js';
-import { eq, and, gt, lt } from 'drizzle-orm';
+import { eq, and, gt, lt, sql } from 'drizzle-orm';
 import { loginAttemptAllowed, noteLoginFailure } from '../../lib/login-rate-limit.js';
 
 const SESSION_DAYS = 7;
+let timingHash: Promise<string> | null = null;
+
+function timingHashPromise(): Promise<string> {
+  timingHash ??= hash('lbss-login-timing', { type: argon2id });
+  return timingHash;
+}
+
+function loginKey(email: string, ip: string): string {
+  return `${email.trim().toLowerCase()}|${ip || 'unknown'}`;
+}
 
 export async function authRoutes(app: FastifyInstance) {
   // POST /login - accepts {email, password}
@@ -19,8 +29,9 @@ export async function authRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'Email and password required' });
       }
 
+      const normalizedEmail = email.trim().toLowerCase();
       const ip = request.ip || 'unknown';
-      const rl = loginAttemptAllowed(ip);
+      const rl = loginAttemptAllowed(loginKey(normalizedEmail, ip));
       if (!rl.ok) {
         return reply
           .status(429)
@@ -33,17 +44,18 @@ export async function authRoutes(app: FastifyInstance) {
       const [user] = await db
         .select()
         .from(users)
-        .where(eq(users.email, email))
+        .where(sql`lower(${users.email}) = ${normalizedEmail}`)
         .limit(1);
 
       if (!user || !user.isActive) {
-        noteLoginFailure(ip);
+        await verify(await timingHashPromise(), password).catch(() => undefined);
+        noteLoginFailure(loginKey(normalizedEmail, ip));
         return reply.status(401).send({ message: 'Invalid credentials' });
       }
 
       const valid = await verify(user.passwordHash, password);
       if (!valid) {
-        noteLoginFailure(ip);
+        noteLoginFailure(loginKey(normalizedEmail, ip));
         return reply.status(401).send({ message: 'Invalid credentials' });
       }
       if (!['admin', 'league_official', 'statistician'].includes(user.role ?? '')) {
@@ -63,7 +75,7 @@ export async function authRoutes(app: FastifyInstance) {
 
       reply.setCookie('session', sessionId, {
         httpOnly: true,
-        sameSite: 'none',
+        sameSite: 'lax',
         secure: true,
         path: '/',
         expires: expiresAt,
@@ -90,7 +102,7 @@ export async function authRoutes(app: FastifyInstance) {
       if (sessionId) {
         await db.delete(sessions).where(eq(sessions.id, sessionId));
       }
-      reply.clearCookie('session', { path: '/', sameSite: 'none', secure: true });
+      reply.clearCookie('session', { path: '/', sameSite: 'lax', secure: true });
       return reply.send({ message: 'Logged out' });
     } catch (err) {
       request.log.error(err);

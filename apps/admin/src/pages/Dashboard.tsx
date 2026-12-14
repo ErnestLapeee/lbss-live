@@ -161,8 +161,8 @@ export function Dashboard() {
           <div className="bg-surface rounded-xl border border-border p-6">
             <h2 className="font-heading text-lg font-semibold mb-2">Data backup</h2>
             <p className="text-sm text-text-muted mb-4 max-w-2xl">
-              Download a full JSON snapshot (seasons, teams, games, events, users with password hashes). Keep this file
-              private. Large databases may take a minute to export.
+              Download a full JSON snapshot of seasons, teams, games, and events. Passwords are not included, so
+              people sign in again with a reset after a restore. Keep the file private. Large databases may take a minute.
             </p>
             <button
               type="button"

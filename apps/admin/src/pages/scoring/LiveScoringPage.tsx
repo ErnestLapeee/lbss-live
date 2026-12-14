@@ -5,6 +5,7 @@ import { apiGet, apiPost, apiPut, apiPatch, apiDelete, isUnreachableError } from
 import { useAuth } from '@/lib/auth';
 import { eventMatchesLogFilter, eventsInLogGroup, groupScoringLog, matchesLogQuery, normalizeLogHalf, pitchLabel, pitchMark, SCORER_NON_AB_EVENTS, type LogFilter, type LogGroup } from '@/lib/scoring-log';
 import { displayEventType } from '@/lib/scoring-play-edit';
+import { lineScoreHitsErrors } from '@/lib/line-score-totals';
 import { PlayEditor, PlayStateCards, usePlayContext } from './PlayEditor';
 import { ManualStatsPanel } from './ManualStatsPanel';
 import {
@@ -535,6 +536,10 @@ export function LiveScoringPage() {
   const maxLineupSlots = youthGame ? 30 : 10;
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [events, setEvents] = useState<GameEvent[]>([]);
+  const boxHitsErrors = useMemo(
+    () => lineScoreHitsErrors(events),
+    [events],
+  );
   const [homeLineup, setHomeLineup] = useState<LineupEntry[]>([]);
   const [awayLineup, setAwayLineup] = useState<LineupEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -3677,7 +3682,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                                 answerRunner('safe', dest, 'advance_on_error');
                               }
                             } });
-                            options.push({ key: 'stolen_base', label: 'STOLEN BASE', action: () => answerRunner('safe', dest, 'stolen_base') });
                             options.push({ key: 'error', label: 'ERROR', action: () => {
                               if (needsRunnerAdvanceErrorFieldingPrompt('error', selectedEvent)) {
                                 setRunnerAdvanceErrorPending({ reason: 'error', dest });
@@ -3687,8 +3691,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                                 answerRunner('safe', dest, 'error');
                               }
                             } });
-                            options.push({ key: 'passed_ball', label: 'PASSED BALL', action: () => answerRunner('safe', dest, 'passed_ball') });
-                            options.push({ key: 'wild_pitch', label: 'WILD PITCH', action: () => answerRunner('safe', dest, 'wild_pitch') });
                             options.push({ key: 'defensive_indifference', label: 'DEF. INDIFFERENCE', action: () => answerRunner('safe', dest, 'defensive_indifference') });
                             options.push({ key: 'on_throw', label: 'ON THE THROW', action: () => answerRunner('safe', dest, 'on_throw') });
                             if (dest === 'home') {
@@ -4589,11 +4591,11 @@ function needsRunnerAdvanceErrorFieldingPrompt(
             <tbody>
               <tr><td className="text-white/50">{game.awayTeamName?.slice(0,4)}</td>
                 {gameState.awayLineScore.map((s,i) => <td key={i} className="text-center text-white/50">{s}</td>)}
-                <td className="text-center font-bold text-white pl-1">{gameState.awayScore}</td><td className="text-center text-white/30">-</td><td className="text-center text-white/30">-</td>
+                <td className="text-center font-bold text-white pl-1">{gameState.awayScore}</td><td className="text-center text-white/30">{boxHitsErrors.awayHits}</td><td className="text-center text-white/30">{boxHitsErrors.awayErrors}</td>
               </tr>
               <tr><td className="text-white/50">{game.homeTeamName?.slice(0,4)}</td>
                 {gameState.homeLineScore.map((s,i) => <td key={i} className="text-center text-white/50">{s}</td>)}
-                <td className="text-center font-bold text-white pl-1">{gameState.homeScore}</td><td className="text-center text-white/30">-</td><td className="text-center text-white/30">-</td>
+                <td className="text-center font-bold text-white pl-1">{gameState.homeScore}</td><td className="text-center text-white/30">{boxHitsErrors.homeHits}</td><td className="text-center text-white/30">{boxHitsErrors.homeErrors}</td>
               </tr>
             </tbody>
           </table>

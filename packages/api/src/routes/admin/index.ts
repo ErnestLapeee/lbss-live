@@ -19,6 +19,14 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.addHook('onRequest', requireAuth);
 
+  // A cross-site form cannot set this header. The admin app sends it on every request.
+  app.addHook('preHandler', async (request, reply) => {
+    const method = request.method;
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
+    if (request.headers['x-lbss-csrf'] === '1') return;
+    return reply.status(403).send({ message: 'This request was blocked.' });
+  });
+
   /** Scorers (statistician): read-only on most of admin; may only mutate via /games and /scoring. */
   app.addHook('preHandler', async (request, reply) => {
     const method = request.method;

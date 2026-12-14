@@ -1668,6 +1668,47 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           if (!eventValidation.ok) {
             throw new ScoringAbortReply(400, eventValidation.message);
           }
+          const requestedRbi = Number(body.rbi ?? 0);
+          if (!Number.isInteger(requestedRbi) || requestedRbi < 0 || requestedRbi > runNorm.runsScored) {
+            throw new ScoringAbortReply(400, 'RBI cannot be negative or greater than the runs scored on the play');
+          }
+          const candidate = toSharedGameEvent({
+            id: 0,
+            gameId,
+            eventNumber: 0,
+            inning: body.inning,
+            half: normalizeHalf(body.half),
+            batterId: body.batterId ?? null,
+            pitcherId: body.pitcherId ?? null,
+            eventType: body.eventType,
+            runsScored: runNorm.runsScored,
+            outsRecorded,
+            runnerFirstId: body.runnerFirstId ?? null,
+            runnerSecondId: body.runnerSecondId ?? null,
+            runnerThirdId: body.runnerThirdId ?? null,
+            runnersScored: runNorm.runnersScored,
+            balls: body.balls ?? 0,
+            strikes: body.strikes ?? 0,
+            isDeleted: false,
+            createdAt: new Date().toISOString(),
+            createdBy: user?.id ?? null,
+          });
+          const unavailable = unavailableRunners(candidate, priorState);
+          if (unavailable.length > 0) {
+            throw new ScoringAbortReply(400, `A runner recorded on this play (player ID ${unavailable[0]}) is not on base`);
+          }
+          if (candidate.runnersScored.some((id) => [candidate.runnerFirstId, candidate.runnerSecondId, candidate.runnerThirdId].includes(id))) {
+            throw new ScoringAbortReply(400, 'A runner who scored is still listed on base after the play');
+          }
+          const pitchContext = new Set(['stolen_base', 'caught_stealing', 'wild_pitch', 'passed_ball', 'balk', 'defensive_indifference']);
+          const previous = [...priorEvents].reverse().find((row) => row.eventType !== 'substitution');
+          if (previous && pitchContext.has(body.eventType)) {
+            const sameHalf = previous.inning === Number(body.inning)
+              && normalizeHalf(previous.half ?? undefined) === normalizeHalf(body.half);
+            if (sameHalf && isPlateAppearanceEvent(previous.eventType)) {
+              throw new ScoringAbortReply(400, 'A stolen base, wild pitch, passed ball, balk, or defensive indifference cannot follow a batted ball');
+            }
+          }
 
           const [maxEvt] = await tx
             .select({ maxNum: max(gameEvents.eventNumber) })
@@ -1687,7 +1728,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
               pitcherId: body.pitcherId ?? null,
               eventType: body.eventType,
               eventDetail: body.eventDetail ?? null,
-              rbi: body.rbi ?? 0,
+              rbi: requestedRbi,
               runsScored: runNorm.runsScored,
               outsRecorded,
               errorsOnPlay: eventValidation.normalizedErrorsOnPlay,

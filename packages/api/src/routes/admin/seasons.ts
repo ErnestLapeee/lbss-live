@@ -520,6 +520,9 @@ export async function adminSeasonsRoutes(app: FastifyInstance) {
       if (isNaN(id)) {
         return reply.status(400).send({ message: 'Invalid season id' });
       }
+      if (request.user?.role !== 'admin') {
+        return reply.status(403).send({ message: 'Only an admin can delete a season.' });
+      }
 
       const deleted = await db.transaction(async (tx) => {
         // Find all leagues in this season

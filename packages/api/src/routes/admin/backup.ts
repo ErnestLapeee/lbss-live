@@ -114,7 +114,6 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         db.select({
           id: users.id,
           email: users.email,
-          passwordHash: users.passwordHash,
           displayName: users.displayName,
           role: users.role,
           playerId: users.playerId,

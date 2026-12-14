@@ -10,7 +10,10 @@ function getApiBase(): string {
 }
 
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = { ...options?.headers as Record<string, string> };
+  const headers: Record<string, string> = {
+    'X-LBSS-CSRF': '1',
+    ...options?.headers as Record<string, string>,
+  };
   if (options?.body) {
     headers['Content-Type'] = 'application/json';
   }
