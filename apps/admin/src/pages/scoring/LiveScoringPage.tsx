@@ -522,14 +522,14 @@ function materializeOp(draft: ScoringDraft, live: ScoringSnapshot): ScoringOp {
   return { id, kind: 'adjust-score', body: draft.body };
 }
 
-function snapshotFrom(game: GameData, events: GameEvent[], homeLineup: LineupEntry[], awayLineup: LineupEntry[], homeRoster: Player[], awayRoster: Player[]): ScoringSnapshot {
+function snapshotFrom(game: GameData, events: GameEvent[], homeLineup: LineupEntry[], awayLineup: LineupEntry[], homeRoster: ScoringSnapshot['homeRoster'], awayRoster: ScoringSnapshot['awayRoster']): ScoringSnapshot {
   return {
     game: game as unknown as ScoringSnapshot['game'],
     events: events as ScoringSnapshot['events'],
     homeLineup: homeLineup as ScoringSnapshot['homeLineup'],
     awayLineup: awayLineup as ScoringSnapshot['awayLineup'],
-    homeRoster: homeRoster as ScoringSnapshot['homeRoster'],
-    awayRoster: awayRoster as ScoringSnapshot['awayRoster'],
+    homeRoster,
+    awayRoster,
   };
 }
 

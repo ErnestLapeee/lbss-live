@@ -483,9 +483,9 @@ let scoringGate: Promise<void> = Promise.resolve();
 
 /** One upload at a time. A timer and a button can both try to send the same play. */
 export function withScoringLock<T>(fn: () => Promise<T>, gameId?: number): Promise<T> {
-  const runExclusive = () => {
+  const runExclusive = async (): Promise<T> => {
     if (gameId !== undefined && typeof navigator !== 'undefined' && navigator.locks) {
-      return navigator.locks.request(`lbss-scoring:${gameId}`, fn);
+      return await navigator.locks.request(`lbss-scoring:${gameId}`, fn);
     }
     return fn();
   };
