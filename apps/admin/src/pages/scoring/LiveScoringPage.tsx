@@ -8,6 +8,8 @@ import { displayEventType } from '@/lib/scoring-play-edit';
 import { lineScoreHitsErrors } from '@/lib/line-score-totals';
 import { PlayEditor, PlayStateCards, usePlayContext } from './PlayEditor';
 import { ManualStatsPanel } from './ManualStatsPanel';
+import { addPitch, BATTED_BALL_EVENTS, type PitchLines } from '@/lib/pitch-stats';
+import { PitchBreakdown } from './PitchBreakdown';
 import {
   discardBook,
   dropLastPending,
@@ -237,14 +239,13 @@ const SUB_LIST = 'min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px
 
 const MOBILE_TOOLBAR_ACTIONS = [
   { key: 'exit', label: 'Exit', onClick: 'exit' as const },
-  { key: 'undo', label: 'Undo', onClick: 'undo' as const },
   { key: 'redo', label: 'Redo', onClick: 'redo' as const },
   { key: 'reset', label: 'Reset', onClick: 'reset' as const },
   { key: 'misc', label: 'Misc', onClick: 'misc' as const },
 ] as const;
 
-const MOBILE_PITCH_BTN =
-  'min-h-[3.25rem] rounded-xl border text-sm font-bold text-white transition-all active:scale-[0.98] disabled:opacity-30 sm:min-h-0 sm:rounded-lg sm:py-4 sm:text-base';
+const PITCH_BUTTON =
+  'flex min-h-[3.25rem] touch-manipulation items-center justify-center gap-1.5 rounded-xl border text-xs font-bold tracking-wide text-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:brightness-125 disabled:opacity-40 sm:text-sm lg:text-xs';
 const OUT_EVENTS = ['ground_out','fly_out','line_out','pop_out','strikeout_swinging','strikeout_looking','sacrifice_fly','sacrifice_bunt','bunt_out','infield_fly','dropped_third_strike_out','caught_foul_tip','bunt_foul','hit_by_batted_ball','runner_interference_batter','offensive_interference_batter','batting_out_of_turn','fan_interference','thrown_bat','out_of_box','left_base_path_batter','other_out'];
 
 const SAFE_OUTCOMES_P1 = [
@@ -326,18 +327,10 @@ const PITCH_COUNT_RUNNER_EVENTS = new Set([
   'left_base_early', 'left_base_path', 'offensive_interference', 'passed_runner', 'hesitation', 'double_play',
   'triple_play', 'end_half_inning', 'illegal_pitch', 'place_runner_second',
 ]);
-const PITCH_COUNT_WALK_TYPES = new Set(['walk', 'intentional_walk']);
 
 /* ── (Field positions are defined inline in the SVG) ── */
 
 type ScoringStep = 'pitch' | 'strikeout_type' | 'out_type' | 'safe_type' | 'fielding' | 'hit_location' | 'runner' | 'batter_advance' | 'runner_out_detail' | 'runner_out_fielding' | 'runner_advance_error_fielding' | 'runner_action' | 'sub_defense' | 'sub_offense' | 'swap_position' | 'swap_position_pick' | 'misc' | 'misc_runner_second' | 'adjust_score';
-
-const BATTED_BALL_EVENTS = new Set([
-  'single', 'double', 'triple', 'home_run', 'inside_park_hr', 'ground_rule_double',
-  'ground_out', 'fly_out', 'line_out', 'pop_out', 'bunt_out', 'bunt_single',
-  'sacrifice_fly', 'sacrifice_bunt', 'infield_fly', 'fielders_choice',
-  'error', 'sac_bunt_error', 'sac_fly_error',
-]);
 
 interface RunnerQuestion {
   base: 'first' | 'second' | 'third';
@@ -631,9 +624,10 @@ export function LiveScoringPage() {
 
   // Per-pitcher pitch count derived from events. When scorer had no P in the lineup, events often have
   // pitcherId null — infer fielding pitcher per half from active lineup P + pitching-change subs so counts match reality.
-  const pitcherPitchCounts = useMemo(() => {
-    const counts: Record<number, { total: number; balls: number; strikes: number }> = {};
-    if (!game) return counts;
+  const { pitcherPitchCounts, batterPitchCounts } = useMemo(() => {
+    const pitcherPitchCounts: PitchLines = {};
+    const batterPitchCounts: PitchLines = {};
+    if (!game) return { pitcherPitchCounts, batterPitchCounts };
     const activePitcherId = (lineup: LineupEntry[]) =>
       lineup.find((l) => l.isActive && l.position === 1 && l.playerId != null)?.playerId ?? null;
     const isTopHalf = (half: string | undefined) => {
@@ -665,29 +659,17 @@ export function LiveScoringPage() {
 
       const fieldingP = isTopHalf(e.half) ? homeP : awayP;
       const pid = e.pitcherId ?? fieldingP;
-      if (!pid) continue;
-
       if (e.pitcherId) {
         if (isTopHalf(e.half)) homeP = e.pitcherId;
         else awayP = e.pitcherId;
       }
 
-      if (!counts[pid]) counts[pid] = { total: 0, balls: 0, strikes: 0 };
-      if (e.eventType === 'pitch') {
-        counts[pid].total++;
-        const d = (e.eventDetail || '').toLowerCase();
-        if (d === 'ball') counts[pid].balls++;
-        else counts[pid].strikes++;
-      } else if (!PITCH_COUNT_RUNNER_EVENTS.has(e.eventType)) {
-        counts[pid].total++;
-        if (PITCH_COUNT_WALK_TYPES.has(e.eventType) || e.eventType === 'hit_by_pitch' || e.eventType === 'catcher_obstruction' || e.eventType === 'catcher_interference') {
-          counts[pid].balls++;
-        } else {
-          counts[pid].strikes++;
-        }
-      }
+      if (PITCH_COUNT_RUNNER_EVENTS.has(e.eventType) || e.eventType === 'adjust_score' ||
+          e.eventDetail === 'automatic_out_empty_slot') continue;
+      addPitch(pitcherPitchCounts, pid, e);
+      addPitch(batterPitchCounts, e.batterId, e);
     }
-    return counts;
+    return { pitcherPitchCounts, batterPitchCounts };
   }, [events, game, homeLineup, awayLineup]);
 
   const applyLocalBook = useCallback((view: ScoringView) => {
@@ -1244,17 +1226,17 @@ export function LiveScoringPage() {
     finally { setSubmitting(false); }
   };
 
-  const handleStrike = async () => {
+  const handleStrike = async (detail: 'called_strike' | 'swinging_strike') => {
     if (submitting || !currentBatter || currentBatter.playerId == null || !gameState) return;
     if ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide) return;
-    if (strikes + 1 >= 3) {
-      // Strike 3 → show strikeout type menu
-      setStep('strikeout_type');
+    if (strikes >= 2) {
+      // The plate appearance result already counts as the final pitch.
+      selectOutcome(detail === 'called_strike' ? 'strikeout_looking' : 'strikeout_swinging');
       return;
     }
     setStrikes(strikes + 1);
     setSubmitting(true);
-    try { await submitPitchEvent('strike'); await loadState(); }
+    try { await submitPitchEvent(detail); await loadState(); }
     catch (err: any) { alert(err.message); setStrikes(strikes); }
     finally { setSubmitting(false); }
   };
@@ -1265,63 +1247,52 @@ export function LiveScoringPage() {
     if (strikes < 2) setStrikes(strikes + 1);
     setSubmitting(true);
     try { await submitPitchEvent('foul'); await loadState(); }
-    catch (err: any) { alert(err.message); }
+    catch (err: any) { alert(err.message); setStrikes(strikes); }
     finally { setSubmitting(false); }
   };
 
-  /** Pitch hotkeys are active only on the pitch step, outside the corrections drawer and inputs. */
-  const pitchHotkeyRef = useRef({
-    phase,
-    step,
-    submitting,
-    showEventTimeline,
-    currentBatter,
-    gameState,
-    switchBatSide,
-    handleBall,
-    handleStrike,
-    handleFoul,
-  });
-  pitchHotkeyRef.current = {
-    phase,
-    step,
-    submitting,
-    showEventTimeline,
-    currentBatter,
-    gameState,
-    switchBatSide,
-    handleBall,
-    handleStrike,
-    handleFoul,
-  };
+  const currentPitches = useMemo(() => {
+    if (!gameState || (!gameState.balls && !gameState.strikes)) return [];
+    const pitches: string[] = [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      const evt = events[i];
+      if (evt.isDeleted) continue;
+      if (evt.inning !== gameState.inning || normalizeLogHalf(evt.half) !== normalizeLogHalf(gameState.half) ||
+          !SCORER_NON_AB_EVENTS.has(evt.eventType) || evt.eventType === 'end_half_inning') break;
+      if (evt.eventType === 'pitch') pitches.push(evt.eventDetail ?? '');
+    }
+    return pitches.reverse();
+  }, [events, gameState]);
+
+  const pitchDisabled = submitting || historyBusy ||
+    ((currentBatter?.bats || '').trim().toUpperCase() === 'S' && !switchBatSide);
+  const pitchActions = [
+    { label: 'BALL', key: 'B', run: handleBall, tone: 'border-emerald-500/60 bg-emerald-800 hover:bg-emerald-700' },
+    { label: 'LOOKING', key: 'L', run: () => handleStrike('called_strike'), tone: 'border-violet-400/60 bg-violet-800 hover:bg-violet-700' },
+    { label: 'SWINGING', key: 'S', run: () => handleStrike('swinging_strike'), tone: 'border-rose-400/60 bg-rose-800 hover:bg-rose-700' },
+    { label: 'FOUL', key: 'F', run: handleFoul, tone: 'border-amber-400/60 bg-amber-800 hover:bg-amber-700' },
+  ];
+
+  const pitchHotkeyRef = useRef(pitchActions);
+  pitchHotkeyRef.current = pitchActions;
+  const hotkeysEnabled = phase === 'scoring' && step === 'pitch' && !pitchDisabled &&
+    !loading && !showEventTimeline && !mobileLineupOpen && !lineupAdjustOpen && !addRosterOpen &&
+    currentBatter?.playerId != null && !!gameState;
 
   useEffect(() => {
+    if (!hotkeysEnabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const s = pitchHotkeyRef.current;
-      if (s.phase !== 'scoring' || s.step !== 'pitch' || s.submitting || s.showEventTimeline) return;
-      if (!s.currentBatter || s.currentBatter.playerId == null || !s.gameState) return;
-      if ((s.currentBatter.bats || '').trim().toUpperCase() === 'S' && !s.switchBatSide) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target as HTMLElement | null;
-      if (el) {
-        const tag = el.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return;
-      }
-      const k = e.key.length === 1 ? e.key.toLowerCase() : '';
-      if (k === 'b') {
-        e.preventDefault();
-        void s.handleBall();
-      } else if (k === 's') {
-        e.preventDefault();
-        void s.handleStrike();
-      } else if (k === 'f') {
-        e.preventDefault();
-        void s.handleFoul();
-      }
+      if (el?.isContentEditable || el?.closest('input, textarea, select, [role="dialog"]')) return;
+      const action = pitchHotkeyRef.current.find(({ key }) => key === e.key.toUpperCase());
+      if (!action) return;
+      e.preventDefault();
+      void action.run();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [hotkeysEnabled]);
 
   const handleOut = () => {
     if (currentBatter && (currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide) return;
@@ -2748,7 +2719,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
 
   const handleMobileToolbar = (action: (typeof MOBILE_TOOLBAR_ACTIONS)[number]['onClick']) => {
     if (action === 'exit') navigate('/games');
-    else if (action === 'undo') void handleUndo();
     else if (action === 'redo') void handleRedo();
     else if (action === 'reset') cancelWizard();
     else if (action === 'misc') setStep('misc');
@@ -3173,30 +3143,13 @@ function needsRunnerAdvanceErrorFieldingPrompt(
               </div>
             )}
 
-            {/* STRIKEOUT TYPE (strike 3 popup - like iScore) */}
+            {/* Less common third-strike outcomes */}
             {step === 'strikeout_type' && (
               <div className={WIZARD_SHELL}>
-                <div className="shrink-0 px-4 py-3 border-b border-white/5 text-center">
-                  <div className="flex justify-center gap-1 mb-2">
-                    {(['out', 'safe', 'quick'] as const).map(t => (
-                      <button key={t} disabled={t !== 'out'}
-                        className={`px-4 py-1.5 text-xs font-bold rounded-full ${t === 'out' ? 'bg-white/10 text-white' : 'text-white/20'}`}>
-                        {t.charAt(0).toUpperCase() + t.slice(1)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <h3 className="shrink-0 border-b border-white/10 px-4 py-3 text-center text-sm font-bold text-white">
+                  Other third strike
+                </h3>
                 <div className={`${WIZARD_OPTIONS_BODY} space-y-2`}>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => selectOutcome('strikeout_looking')} disabled={submitting}
-                      className="py-4 bg-scoring-tile hover:bg-scoring-tile-hover text-white text-sm font-bold rounded-lg uppercase transition-colors border border-white/10">
-                      STRIKEOUT LOOKING
-                    </button>
-                    <button onClick={() => selectOutcome('strikeout_swinging')} disabled={submitting}
-                      className="py-4 bg-scoring-tile hover:bg-scoring-tile-hover text-white text-sm font-bold rounded-lg uppercase transition-colors border border-white/10">
-                      STRIKEOUT SWINGING
-                    </button>
-                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button onClick={() => selectOutcome('caught_foul_tip')} disabled={submitting}
                       className="py-3 bg-scoring-tile hover:bg-scoring-tile-hover text-white text-xs font-bold rounded-lg uppercase transition-colors border border-white/10">
@@ -3215,6 +3168,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                     <button onClick={() => selectOutcome('dropped_third_strike')} disabled={submitting}
                       className="py-3 bg-[#3a5a2a] hover:bg-[#4a6a3a] text-white text-xs font-bold rounded-lg uppercase transition-colors border border-[#4a6a3a]/50">
                       DROPPED 3RD STRIKE (SAFE)
+                    </button>
+                    <button onClick={() => selectOutcome('wild_pitch_third_strike')} disabled={submitting}
+                      className="col-span-2 rounded-lg border border-white/10 bg-scoring-tile py-3 text-xs font-bold text-white hover:bg-scoring-tile-hover">
+                      WILD PITCH THIRD STRIKE (SAFE)
                     </button>
                   </div>
                 </div>
@@ -4412,12 +4369,12 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           {isStandardPitchMode && (
           <div className="shrink-0 border-t border-white/10 px-2 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] lg:hidden">
             <p className="mb-2 text-center text-[10px] font-bold uppercase tracking-wide text-white/25">More</p>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               {MOBILE_TOOLBAR_ACTIONS.map((action) => (
                 <button
                   key={action.key}
                   type="button"
-                  disabled={action.onClick === 'undo' || action.onClick === 'redo' ? historyBusy : false}
+                  disabled={action.onClick === 'redo' && (historyBusy || submitting)}
                   onClick={() => handleMobileToolbar(action.onClick)}
                   className="min-h-[44px] rounded-lg border border-white/10 bg-white/[0.06] px-2 text-[11px] font-bold uppercase tracking-wide text-white/75 active:bg-white/12"
                 >
@@ -4437,7 +4394,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           </div>
           </div>
 
-          {/* Pitch action dock — BALL/STRIKE/FOUL/OUT + IN PLAY pinned at bottom on phone */}
+          {/* Keep the six primary actions in fixed positions at every count. */}
           {isStandardPitchMode && currentBatter && currentBatter.playerId != null && (
             <div className="shrink-0 border-t border-white/10 bg-scoring-footer/95 px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-3">
               {(currentBatter.bats || '').trim().toUpperCase() === 'S' && (
@@ -4464,50 +4421,41 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-2 lg:grid-cols-5 lg:gap-1.5">
-                <button
-                  onClick={handleBall}
-                  disabled={submitting || ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide)}
-                  className={`${MOBILE_PITCH_BTN} border-[#20804a]/50 bg-[#1a6b3a] hover:bg-[#20804a]`}
-                >
-                  BALL
+              <div className="mb-1.5 flex h-10 items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                  <span className="hidden shrink-0 text-[11px] font-bold uppercase tracking-wider text-white/65 sm:inline">At bat</span>
+                  {currentPitches.length > 4 && <span className="text-xs text-white/60">+{currentPitches.length - 4}</span>}
+                  <span className="flex shrink-0"><PitchMarks details={currentPitches.slice(-4)} /></span>
+                  {!currentPitches.length && <span className="text-xs text-white/55">First pitch</span>}
+                </div>
+                {strikes >= 2 && (
+                  <button type="button" disabled={pitchDisabled} onClick={() => setStep('strikeout_type')}
+                    className="h-10 shrink-0 rounded-lg bg-white/10 px-2 text-xs font-semibold text-sky-100 hover:bg-white/15 disabled:opacity-40">
+                    Other strike 3 ›
+                  </button>
+                )}
+                <button type="button" disabled={historyBusy || submitting} onClick={handleUndo}
+                  className="h-10 shrink-0 rounded-lg px-2 text-xs font-semibold text-sky-100 hover:bg-white/10 disabled:opacity-40 lg:hidden">
+                  Undo
                 </button>
-                <button
-                  onClick={handleStrike}
-                  disabled={submitting || ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide)}
-                  className={`${MOBILE_PITCH_BTN} border-[#a02828]/50 bg-[#8b2020] hover:bg-[#a02828]`}
-                >
-                  STRIKE
-                </button>
-                <button
-                  onClick={handleFoul}
-                  disabled={submitting || ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide)}
-                  className={`${MOBILE_PITCH_BTN} border-[#a08428]/50 bg-[#8b7020] hover:bg-[#a08428]`}
-                >
-                  FOUL
-                </button>
-                <button
-                  onClick={handleOut}
-                  disabled={submitting || ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide)}
-                  className={`${MOBILE_PITCH_BTN} border-[#237548]/50 bg-[#1a5c3a] hover:bg-[#237548]`}
-                >
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 lg:grid-cols-6">
+                {pitchActions.map(({ label, key, run, tone }) => (
+                  <button key={key} type="button" onClick={run} disabled={pitchDisabled}
+                    aria-keyshortcuts={key} title={`${label} (${key})`} className={`${PITCH_BUTTON} ${tone}`}>
+                    {label}
+                    <kbd aria-hidden="true" className="hidden rounded bg-black/25 px-1.5 py-0.5 font-mono text-[11px] xl:inline">{key}</kbd>
+                  </button>
+                ))}
+                <button type="button" onClick={handleOut} disabled={pitchDisabled}
+                  className={`${PITCH_BUTTON} border-slate-400/50 bg-slate-700 hover:bg-slate-600`}>
                   OUT
                 </button>
-                <button
-                  onClick={handleInPlay}
-                  disabled={submitting || ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide)}
-                  className={`${MOBILE_PITCH_BTN} hidden border-[#2248a0]/50 bg-[#1a3a8b] hover:bg-[#2248a0] lg:block`}
-                >
+                <button type="button" onClick={handleInPlay} disabled={pitchDisabled}
+                  className={`${PITCH_BUTTON} border-sky-400/60 bg-sky-800 hover:bg-sky-700`}>
                   IN PLAY
                 </button>
               </div>
-              <button
-                onClick={handleInPlay}
-                disabled={submitting || ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide)}
-                className={`${MOBILE_PITCH_BTN} mt-2 w-full border-[#2248a0]/50 bg-[#1a3a8b] hover:bg-[#2248a0] lg:hidden`}
-              >
-                IN PLAY
-              </button>
             </div>
           )}
 
@@ -4515,8 +4463,8 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           <div className="hidden shrink-0 border-t border-white/10 bg-scoring-footer px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-3 lg:block lg:py-1.5">
             <div className="flex flex-nowrap items-center justify-between gap-0">
               <button type="button" onClick={() => navigate('/games')} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Exit</button>
-              <button type="button" onClick={handleUndo} disabled={historyBusy} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white disabled:opacity-30 lg:min-h-0">Undo</button>
-              <button type="button" onClick={handleRedo} disabled={historyBusy} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white disabled:opacity-30 lg:min-h-0">Redo</button>
+              <button type="button" onClick={handleUndo} disabled={historyBusy || submitting} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white disabled:opacity-30 lg:min-h-0">Undo</button>
+              <button type="button" onClick={handleRedo} disabled={historyBusy || submitting} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white disabled:opacity-30 lg:min-h-0">Redo</button>
               <button type="button" aria-label="Game Log" onClick={() => setShowEventTimeline(v => !v)} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Log</button>
               <button type="button" onClick={cancelWizard} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Reset</button>
               <button type="button" onClick={() => setStep('misc')} className="min-h-[44px] rounded px-3 py-2 text-[10px] font-bold uppercase text-white/40 hover:text-white lg:min-h-0">Misc</button>
@@ -4643,6 +4591,8 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           gameId={gameId}
           game={game}
           events={events.filter((evt) => !evt.isDeleted)}
+          pitchers={pitcherPitchCounts}
+          hitters={batterPitchCounts}
           homeLineup={homeLineup}
           awayLineup={awayLineup}
           homeRoster={homeRoster}
@@ -4820,15 +4770,17 @@ function PitchMarks({ details }: { details: Array<string | null | undefined> }) 
     <span className="inline-flex flex-wrap items-center gap-1">
       {details.map((detail, index) => {
         const mark = pitchMark(detail);
-        const tone = mark === 'B'
-          ? 'bg-emerald-950 text-emerald-200'
-          : mark === 'S'
-            ? 'bg-red-950 text-red-200'
-            : mark === 'F'
-              ? 'bg-amber-950 text-amber-100'
-              : 'bg-white/10 text-white/70';
+        const tone = {
+          B: 'bg-emerald-950 text-emerald-200',
+          L: 'bg-violet-950 text-violet-200',
+          Sw: 'bg-rose-950 text-rose-200',
+          S: 'bg-red-950 text-red-200',
+          F: 'bg-amber-950 text-amber-100',
+          P: 'bg-white/10 text-white/70',
+        }[mark];
         return (
-          <span key={`${mark}-${index}`} className={`inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px] font-bold ${tone}`}>
+          <span key={index} title={pitchLabel(detail)} aria-label={pitchLabel(detail)}
+            className={`inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px] font-bold ${tone}`}>
             {mark}
           </span>
         );
@@ -4838,6 +4790,8 @@ function PitchMarks({ details }: { details: Array<string | null | undefined> }) 
 }
 
 interface TimelinePanelProps {
+  pitchers: PitchLines;
+  hitters: PitchLines;
   gameId: number;
   game: GameData;
   events: GameEvent[];
@@ -4861,16 +4815,16 @@ function InlinePlayState({ gameId, eventNumber, playerName }: { gameId: number; 
 }
 
 function EventTimelinePanel({
-  gameId, game, events, homeLineup, awayLineup, homeRoster, awayRoster, canEditStats, uploadsPending, readOnly, onClose, onRefresh,
+  pitchers, hitters, gameId, game, events, homeLineup, awayLineup, homeRoster, awayRoster, canEditStats, uploadsPending, readOnly, onClose, onRefresh,
 }: TimelinePanelProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [previewNumber, setPreviewNumber] = useState<number | null>(null);
   const [removeEvent, setRemoveEvent] = useState<GameEvent | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<'log' | 'stats'>('log');
+  const [mode, setMode] = useState<'log' | 'pitches' | 'stats'>('log');
   const [statsStatus, setStatsStatus] = useState({ dirty: 0, saving: false });
-  const [leaveStats, setLeaveStats] = useState<'log' | 'close' | null>(null);
+  const [leaveStats, setLeaveStats] = useState<'log' | 'pitches' | 'close' | null>(null);
   const onStatsStatus = useCallback((dirty: number, saving: boolean) => setStatsStatus({ dirty, saving }), []);
   const [logQuery, setLogQuery] = useState('');
   const [logFilter, setLogFilter] = useState<LogFilter>('all');
@@ -4947,8 +4901,12 @@ function EventTimelinePanel({
   }, [visibleLogGroups, logHalves]);
 
   useEffect(() => {
-    if (mode !== 'log' || editingId != null) return;
+    if (editingId != null) return;
     const el = logListRef.current;
+    if (mode !== 'log') {
+      if (el) el.scrollTop = 0;
+      return;
+    }
     if (!el) return;
     if (filtered) el.scrollTop = 0;
     else if (followLatest.current) el.scrollTop = el.scrollHeight;
@@ -4968,7 +4926,7 @@ function EventTimelinePanel({
     return 'text-white/40';
   };
 
-  const leavePanel = (destination: 'log' | 'close', discard = false) => {
+  const leavePanel = (destination: 'log' | 'pitches' | 'close', discard = false) => {
     if (busy || statsStatus.saving) return;
     if (!discard && mode === 'stats' && statsStatus.dirty) {
       setLeaveStats(destination);
@@ -4979,7 +4937,7 @@ function EventTimelinePanel({
       setLeaveStats(null);
       setStatsStatus({ dirty: 0, saving: false });
       setPreviewNumber(null);
-      setMode('log');
+      setMode(destination);
     }
   };
 
@@ -5050,7 +5008,7 @@ function EventTimelinePanel({
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 ref={logHeadingRef} tabIndex={-1} className="text-lg font-bold text-white outline-none">
-              {mode === 'log' ? 'Game Log' : canEditStats ? 'Manual Stats' : 'Game Stats'}
+              {mode === 'log' ? 'Game Log' : mode === 'pitches' ? 'Pitch breakdown' : canEditStats ? 'Manual Stats' : 'Game Stats'}
             </h2>
             <div className="flex gap-1">
               <button
@@ -5060,6 +5018,14 @@ function EventTimelinePanel({
                 className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
               >
                 Plays
+              </button>
+              <button
+                type="button"
+                onClick={() => leavePanel('pitches')}
+                aria-pressed={mode === 'pitches'} disabled={busy || statsStatus.saving || removeEvent != null || leaveStats != null}
+                className={`${logButton} aria-pressed:bg-sky-500/20 aria-pressed:text-sky-100`}
+              >
+                Pitches
               </button>
               <button
                 type="button"
@@ -5243,6 +5209,7 @@ function EventTimelinePanel({
             </>
           )}
 
+          {mode === 'pitches' && <PitchBreakdown pitchers={pitchers} hitters={hitters} playerName={playerName} />}
           {mode === 'stats' && <ManualStatsPanel gameId={gameId} playerName={playerName} canEdit={canEditStats && canCorrect && !leaveStats}
             teams={[{ id: game.awayTeamId, name: game.awayTeamName }, { id: game.homeTeamId, name: game.homeTeamName }]}
             onStatus={onStatsStatus} onRefresh={onRefresh} />}
@@ -5252,6 +5219,7 @@ function EventTimelinePanel({
         <div className="shrink-0 border-t border-white/10 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs text-white/60">
           {mode === 'log'
             ? `${visibleLogGroups.filter((group) => group.kind === 'pa').length} plate appearances · ${events.length} events`
+            : mode === 'pitches' ? 'Calculated from this game’s pitch and play records'
             : statsStatus.dirty ? `${statsStatus.dirty} unsaved ${statsStatus.dirty === 1 ? 'stat line' : 'stat lines'}` : 'No unsaved stat edits'}
         </div>
         </div>

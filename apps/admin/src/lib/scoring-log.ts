@@ -97,6 +97,7 @@ export function matchesLogQuery(events: LogEvent[], query: string, playerName: (
     return [
       event.eventType, event.eventDetail,
       event.eventType === 'pitch' ? pitchLabel(event.eventDetail) : '',
+      event.eventType === 'pitch' && event.eventDetail === 'called_strike' ? 'looking' : '',
       ...ids.map((id) => id == null ? '' : playerName(id)),
     ].join(' ');
   }).join(' '));
@@ -108,11 +109,13 @@ export function normalizeLogHalf(half: string | null | undefined): 'top' | 'bot'
   return h === 'bottom' || h === 'bot' ? 'bot' : 'top';
 }
 
-export function pitchMark(detail: string | null | undefined): 'B' | 'S' | 'F' | 'P' {
+export function pitchMark(detail: string | null | undefined): 'B' | 'L' | 'Sw' | 'S' | 'F' | 'P' {
   const d = String(detail ?? '').toLowerCase();
   if (d === 'ball') return 'B';
   if (d === 'foul' || d.includes('foul')) return 'F';
-  if (d === 'strike' || d === 'called_strike' || d === 'swinging_strike' || d.includes('strike')) return 'S';
+  if (d === 'called_strike') return 'L';
+  if (d === 'swinging_strike') return 'Sw';
+  if (d.includes('strike')) return 'S';
   return 'P';
 }
 
