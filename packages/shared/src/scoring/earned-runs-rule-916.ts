@@ -5,9 +5,8 @@
  * 1. When `runnerScoredReasons` has one entry per run, trust a specific tag. The generic
  *    `on_play` tag is what the scorer saves when no reason was chosen, so a passed ball,
  *    error, or advance on error still makes that run unearned.
- * 2. Otherwise infer using errorsOnPlay and event type, and the inning-reconstruction
- *    cutoff: plays strictly after the point where the defense would have recorded three outs
- *    absent prolonging errors score no earned runs.
+ * 2. Replay recorded and missed outs together. The play reaching the third
+ *    reconstructed out and all later plays in that half have no earned runs.
  *
  * This replaces simpler heuristics while staying compatible with existing event fields.
  */
@@ -107,30 +106,8 @@ function earnedRunsFromPlayFallback(
   return Math.max(0, runsScored - Math.min(runsScored, errs));
 }
 
-/**
- * First event number in this half-inning at which reconstructed outs reach 3
- * (pitch / substitution events skipped). Used for “would the inning have ended?”
- */
-function thirdOutCutoffEventNumber(hi: EventLike916[]): number | null {
-  let outsSim = 0;
-  const sorted = [...hi].sort((a, b) => a.eventNumber - b.eventNumber);
-  for (const e of sorted) {
-    if (e.eventType === 'pitch' || e.eventType === 'substitution') continue;
-
-    let delta = (e.outsRecorded ?? 0) + (e.errorsOnPlay ?? 0);
-    if (ERROR_EVENT_TYPES.has(e.eventType) && (e.errorsOnPlay ?? 0) === 0 && (e.outsRecorded ?? 0) === 0) {
-      delta += 1;
-    }
-    outsSim += delta;
-    if (outsSim >= 3) return e.eventNumber;
-  }
-  return null;
-}
-
-function earnedRunsOneEvent(
-  e: EventLike916,
-  cutoff: number | null,
-): number {
+/** Estimate runs for older plays that don't identify everyone who scored. */
+function earnedRunsOneEvent(e: EventLike916): number {
   const runs = e.runsScored ?? 0;
   if (runs <= 0) return 0;
 
@@ -143,13 +120,8 @@ function earnedRunsOneEvent(
     for (let i = 0; i < runs; i++) {
       if (!runIsUnearned(reasons[i], e.eventType)) earned++;
     }
-    // After reconstruction third out, no runs can be earned (inning over without the mistake chain).
-    if (cutoff != null && e.eventNumber > cutoff) return 0;
     return earned;
   }
-
-  // Inning would already be over in clean reconstruction before this play’s runs
-  if (cutoff != null && e.eventNumber > cutoff) return 0;
 
   // Batter reached only on error — runs scored on this PA are unearned unless fully tagged above
   if (ERROR_EVENT_TYPES.has(e.eventType)) {
@@ -180,16 +152,31 @@ function snapshotProvided(e: EventLike916): boolean {
   return e.runnerFirstId !== undefined || e.runnerSecondId !== undefined || e.runnerThirdId !== undefined;
 }
 
-/** A reached-on-error (or sac bunt error) with no out recorded should have been an out. */
+/** A real out and a missed chance can belong to different runners.
+ * A fielding error count alone doesn't say how many outs were missed.
+ */
 function missedOuts(e: EventLike916): number {
-  const outs = e.outsRecorded ?? 0;
-  if (outs === 0 && (e.eventType === 'error' || e.eventType === 'sac_bunt_error')) return 1;
-  return 0;
+  const hasOut = (e.outsRecorded ?? 0) > 0;
+  if (e.eventType === 'dropped_third_strike') {
+    // Older books also used this code for a catcher-to-first putout.
+    if (!hasOut || !snapshotProvided(e)) return 1;
+    const batterSafe = e.batterId != null && (
+      [e.runnerFirstId, e.runnerSecondId, e.runnerThirdId].includes(e.batterId)
+      || e.runnersScored?.includes(e.batterId)
+    );
+    return batterSafe ? 1 : 0;
+  }
+  if (e.eventType === 'error' || e.eventType === 'sac_bunt_error') return 1;
+  if (!hasOut || !(e.errorsOnPlay && e.errorsOnPlay > 0)) return 0;
+  // A mixed play can also be logged under the out (e.g. a fielder's choice).
+  // Avoid inventing an additional out when nobody reached or scored.
+  return !snapshotProvided(e) || e.runnerFirstId || e.runnerSecondId || e.runnerThirdId || e.runsScored ? 1 : 0;
 }
 
 function reachedUnearnedOnPlay(e: EventLike916): boolean {
   return e.eventType === 'error'
     || e.eventType === 'sac_bunt_error'
+    || e.eventType === 'dropped_third_strike'
     || e.eventType === 'catcher_interference'
     || e.eventType === 'catcher_obstruction';
 }
@@ -261,12 +248,6 @@ function remapTracked(bases: TrackedBases, eventDetail: string | null | undefine
   };
 }
 
-function markUnearned(bases: TrackedBases): void {
-  if (bases.first) bases.first.earned = false;
-  if (bases.second) bases.second.earned = false;
-  if (bases.third) bases.third.earned = false;
-}
-
 function removeScored(bases: TrackedBases, ids: number[]): TrackedBases {
   const gone = new Set(ids);
   const keep = (runner: TrackedRunner | null) => (runner && gone.has(runner.id) ? null : runner);
@@ -290,6 +271,8 @@ function reconstructHalf(hi: EventLike916[]): Map<number, boolean[]> {
       continue;
     }
 
+    if (e.eventType === 'pitch') continue;
+    reconOuts += (e.outsRecorded ?? 0) + missedOuts(e);
     const inningOver = reconOuts >= 3;
     const scored = scoredRunnerIds(e);
     if (scored) {
@@ -303,31 +286,15 @@ function reconstructHalf(hi: EventLike916[]): Map<number, boolean[]> {
         return !runIsUnearned(e.runnerScoredReasons?.[index], e.eventType);
       });
       out.set(e.eventNumber, flags);
+    } else if (e.runsScored) {
+      out.set(e.eventNumber, flagsFromCount(e.runsScored, inningOver ? 0 : earnedRunsOneEvent(e)));
     }
 
-    reconOuts += (e.outsRecorded ?? 0) + missedOuts(e);
     if (snapshotProvided(e)) bases = adoptSnapshot(bases, e, inningOver);
     else if (scored) bases = removeScored(bases, scored);
-    if (reconOuts >= 3) markUnearned(bases);
   }
 
   return out;
-}
-
-function legacyEarnedByEvent(events: EventLike916[]): Map<number, number> {
-  const result = new Map<number, number>();
-  const byHalf = new Map<string, EventLike916[]>();
-  for (const e of events) {
-    const key = `${e.inning}:${e.half}`;
-    const arr = byHalf.get(key);
-    if (arr) arr.push(e);
-    else byHalf.set(key, [e]);
-  }
-  for (const hi of byHalf.values()) {
-    const cutoff = thirdOutCutoffEventNumber(hi);
-    for (const e of hi) result.set(e.eventNumber, earnedRunsOneEvent(e, cutoff));
-  }
-  return result;
 }
 
 /**
@@ -336,7 +303,6 @@ function legacyEarnedByEvent(events: EventLike916[]): Map<number, number> {
  */
 export function computeEarnedRunAllocations(events: EventLike916[]): Map<number, EarnedRunAllocation> {
   const list = [...events].sort((a, b) => a.eventNumber - b.eventNumber);
-  const legacy = legacyEarnedByEvent(list);
   const byHalf = new Map<string, EventLike916[]>();
   for (const e of list) {
     const key = `${e.inning}:${e.half}`;
@@ -351,15 +317,8 @@ export function computeEarnedRunAllocations(events: EventLike916[]): Map<number,
 
   const result = new Map<number, EarnedRunAllocation>();
   for (const e of list) {
-    const runs = Math.max(0, e.runsScored ?? 0);
-    const replay = reconstructed.get(e.eventNumber);
-    const flags = replay && replay.length === runs
-      ? replay
-      : flagsFromCount(runs, legacy.get(e.eventNumber) ?? 0);
+    const flags = reconstructed.get(e.eventNumber) ?? [];
     result.set(e.eventNumber, { earned: flags.filter(Boolean).length, flags });
-  }
-  for (const e of list) {
-    if (!result.has(e.eventNumber)) result.set(e.eventNumber, { earned: 0, flags: [] });
   }
   return result;
 }

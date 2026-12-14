@@ -319,68 +319,24 @@ export function bookForStats<T extends { id: number; half: string; pitcherId: nu
   return { playerTeamMap, pitcherTeamById, eventsForPitching, positionMapsByEvent };
 }
 
-export type FinalizeGameOptions = {
-  recompute?: boolean;
-  /**
-   * Batch recompute updates every game, then refreshes season totals once.
-   * A normal finalization still refreshes them before it returns.
-   */
-  skipAggregates?: boolean;
-  /** Test-only hook invoked inside the transaction after derived rows & game lock, before season/standings recompute completes. */
-  beforeCommitHook?: (conn: ScoringDbConnection) => Promise<void> | void;
+type StatGame = Pick<typeof games.$inferSelect, 'id' | 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore'>;
+
+export type GameLines = {
+  batting: Omit<typeof playerGameBatting.$inferSelect, 'id'>[];
+  pitching: Omit<typeof playerGamePitching.$inferSelect, 'id'>[];
+  fielding: Omit<typeof playerGameFielding.$inferSelect, 'id'>[];
 };
 
-export async function finalizeGame(gameId: number, userId?: number, options?: FinalizeGameOptions) {
-  return db.transaction(async (tx) => {
-    await lockScoringGame(tx, gameId);
-    return finalizeGameInTransaction(tx, gameId, userId, options);
-  });
-}
-
-export async function finalizeGameInTransaction(
-  conn: ScoringDbConnection,
-  gameId: number,
-  userId?: number,
-  options?: FinalizeGameOptions,
+/** Build the actual persisted values once, including fielding stints and decisions.
+ * Both callers supply active events in event-number order.
+ */
+export function prepareGameLines(
+  game: StatGame,
+  events: (typeof gameEvents.$inferSelect)[],
+  lineups: (typeof gameLineups.$inferSelect)[],
+  coachPitch: boolean,
 ) {
-  const [game] = await conn
-    .select(finalizeGameRowSelect)
-    .from(games)
-    .where(eq(games.id, gameId))
-    .limit(1);
-  if (!game) throw new FinalizeGameError(404, 'Game not found');
-
-  if (options?.recompute) {
-    if (!game.isFinalized) {
-      throw new FinalizeGameError(409, 'Cannot recompute an unfinalized game');
-    }
-  } else {
-    const transitionError = gameTransitionError({
-      currentStatus: game.status,
-      targetStatus: 'final',
-      isFinalized: game.isFinalized,
-      source: 'finalize',
-    });
-    if (transitionError) {
-      throw new FinalizeGameError(409, transitionError);
-    }
-  }
-
-  const events: Array<typeof gameEvents.$inferSelect> = await conn
-    .select()
-    .from(gameEvents)
-    .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
-    .orderBy(gameEvents.eventNumber);
-
-  const lineups: Array<typeof gameLineups.$inferSelect> = await conn
-    .select()
-    .from(gameLineups)
-    .where(eq(gameLineups.gameId, gameId));
-
-  await conn.delete(playerGameBatting).where(eq(playerGameBatting.gameId, gameId));
-  await conn.delete(playerGamePitching).where(eq(playerGamePitching.gameId, gameId));
-  await conn.delete(playerGameFielding).where(eq(playerGameFielding.gameId, gameId));
-
+  const gameId = game.id;
   const { playerTeamMap, pitcherTeamById, eventsForPitching, positionMapsByEvent } = bookForStats(
     events,
     lineups,
@@ -397,217 +353,29 @@ export async function finalizeGameInTransaction(
     playerTeamMap,
     storedScore: { home: game.homeScore ?? 0, away: game.awayScore ?? 0 },
   });
-  const battingLines = built.batting;
-
-  for (const [batterId, line] of battingLines) {
-    const {
-      teamId,
-      plateAppearances: pa,
-      atBats: ab,
-      hits,
-      singles,
-      doubles,
-      triples,
-      homeRuns,
-      rbi,
-      runs,
-      walks,
-      strikeouts,
-      hitByPitch,
-      sacrificeFlies,
-      sacrificeBunts,
-      stolenBases,
-      caughtStealing,
-      groundOuts,
-      flyOuts,
-      groundedIntoDoublePlays,
-      intentionalWalks,
-      reachedOnError,
-      totalBases,
-      buntSingles,
-      strikeoutsLooking,
-      strikeoutsSwinging,
-      pickedOff,
-      fieldersChoice,
-      catcherInterference,
-      groundedIntoTriplePlay,
-    } = line;
-
-    await conn
-      .insert(playerGameBatting)
-      .values({
-        gameId,
-        playerId: batterId,
-        teamId,
-        plateAppearances: pa,
-        atBats: ab,
-        hits,
-        singles,
-        doubles,
-        triples,
-        homeRuns,
-        rbi,
-        runs,
-        walks,
-        strikeouts,
-        hitByPitch,
-        sacrificeFlies,
-        sacrificeBunts,
-        stolenBases,
-        caughtStealing,
-        errors: 0,
-        groundOuts,
-        flyOuts,
-        groundedIntoDoublePlays,
-        intentionalWalks,
-        reachedOnError,
-        totalBases,
-        buntSingles,
-        strikeoutsLooking,
-        strikeoutsSwinging,
-        pickedOff,
-        fieldersChoice,
-        catcherInterference,
-        groundedIntoTriplePlay,
-      })
-      .onConflictDoUpdate({
-        target: [playerGameBatting.gameId, playerGameBatting.playerId],
-        set: {
-          plateAppearances: pa,
-          atBats: ab,
-          hits,
-          singles,
-          doubles,
-          triples,
-          homeRuns,
-          rbi,
-          runs,
-          walks,
-          strikeouts,
-          hitByPitch,
-          sacrificeFlies,
-          sacrificeBunts,
-          stolenBases,
-          caughtStealing,
-          errors: 0,
-          groundOuts,
-          flyOuts,
-          groundedIntoDoublePlays,
-          intentionalWalks,
-          reachedOnError,
-          totalBases,
-          buntSingles,
-          strikeoutsLooking,
-          strikeoutsSwinging,
-          pickedOff,
-          fieldersChoice,
-          catcherInterference,
-          groundedIntoTriplePlay,
-        },
-      });
+  const lines: GameLines = { batting: [], pitching: [], fielding: [] };
+  for (const [playerId, line] of built.batting) {
+    lines.batting.push({ gameId, playerId, ...line, errors: 0 });
   }
 
-  /* ── Per-game PITCHING stats ── */
-
-  const pitcherAgg = built.pitching;
-
-  const pitcherIds = new Set([...pitcherAgg.keys()]);
-  const coachPitch = await leagueUsesCoachPitch(conn, game.leagueId);
-
-  if (!coachPitch) for (const pitcherId of pitcherIds) {
-    const a = pitcherAgg.get(pitcherId);
-    if (!a) continue;
-    const pitcherEvent = eventsForPitching.find((e) => e.pitcherId === pitcherId);
-    const teamId =
-      playerTeamMap.get(pitcherId) ??
-      pitcherTeamById.get(pitcherId) ??
-      (pitcherEvent?.half === 'bot' ? game.awayTeamId : game.homeTeamId);
-
-    const outsRecorded = a.outsRecorded;
-    const hitsAllowed = a.hitsAllowed;
-    const runsAllowed = a.runsAllowed;
-    const earnedRuns = a.earnedRuns;
-    const walksAllowed = a.walksAllowed;
-    const pStrikeouts = a.strikeouts;
-    const homeRunsAllowed = a.homeRunsAllowed;
-    const hitBatters = a.hitBatters;
-    const wildPitches = a.wildPitches;
-    const totalPitches = a.pitchesThrown;
-    const pBalls = a.balls;
-    const pStrikes = a.strikes;
-    const firstPitchStrikes = a.firstPitchStrikes;
-    const firstPitchTotal = a.firstPitchTotal;
-    const battersFaced = a.battersFaced;
-    const pBalks = a.balks;
-    const pIntentionalWalks = a.intentionalWalks;
-    const pGroundOuts = a.groundOuts;
-    const pFlyOuts = a.flyOuts;
-    const pStrikeoutsLooking = a.strikeoutsLooking;
-    const pStrikeoutsSwinging = a.strikeoutsSwinging;
-    const inheritedRunners = a.inheritedRunners;
-    const inheritedRunnersScored = a.inheritedRunnersScored;
-
-    const ip = inningsFromOuts(outsRecorded);
-
-    const isStarter = lineups.some(l => l.playerId === pitcherId && l.isStarter && l.position === 1);
-    const gameScoreVal = 50 + outsRecorded - 2 * (hitsAllowed + walksAllowed) - earnedRuns + pStrikeouts;
-
-    await conn
-      .insert(playerGamePitching)
-      .values({
-        gameId, playerId: pitcherId, teamId,
-        inningsPitched: String(ip),
-        hitsAllowed, runsAllowed, earnedRuns, walksAllowed,
-        strikeouts: pStrikeouts, homeRunsAllowed, hitBatters, wildPitches,
-        pitchesThrown: totalPitches || null,
-        balls: pBalls,
-        strikes: pStrikes,
-        firstPitchStrikes,
-        firstPitchTotal,
-        isStarter,
-        decision: null,
-        battersFaced, balks: pBalks,
-        intentionalWalks: pIntentionalWalks,
-        groundOuts: pGroundOuts, flyOuts: pFlyOuts,
-        strikeoutsLooking: pStrikeoutsLooking,
-        strikeoutsSwinging: pStrikeoutsSwinging,
-        inheritedRunners,
-        inheritedRunnersScored,
-        qualityStarts: 0,
-        shutouts: 0,
-        completeGames: 0,
-        gameScore: Math.max(0, Math.round(gameScoreVal)),
-      })
-      .onConflictDoUpdate({
-        target: [playerGamePitching.gameId, playerGamePitching.playerId],
-        set: {
-          inningsPitched: String(ip),
-          hitsAllowed, runsAllowed, earnedRuns, walksAllowed,
-          strikeouts: pStrikeouts, homeRunsAllowed, hitBatters, wildPitches,
-          pitchesThrown: totalPitches || null,
-          balls: pBalls,
-          strikes: pStrikes,
-          firstPitchStrikes,
-          firstPitchTotal,
-          isStarter,
-          battersFaced, balks: pBalks,
-          intentionalWalks: pIntentionalWalks,
-          groundOuts: pGroundOuts, flyOuts: pFlyOuts,
-          strikeoutsLooking: pStrikeoutsLooking,
-          strikeoutsSwinging: pStrikeoutsSwinging,
-          inheritedRunners,
-          inheritedRunnersScored,
-          qualityStarts: 0,
-          shutouts: 0,
-          completeGames: 0,
-          gameScore: Math.max(0, Math.round(gameScoreVal)),
-        },
-      });
-  }
-
-  /* ── Pitcher Win / Loss decisions ── */
   if (!coachPitch) {
-    await assignPitcherDecisions(conn, gameId, game, eventsForPitching, lineups, pitcherAgg, playerTeamMap);
+    const decisions = pitcherDecisions(game, eventsForPitching, lineups, built.pitching, playerTeamMap);
+    for (const [playerId, line] of built.pitching) {
+      const { outsRecorded, ...counts } = line;
+      const teamId = playerTeamMap.get(playerId) ?? pitcherTeamById.get(playerId)
+        ?? (eventsForPitching.find((e) => e.pitcherId === playerId)?.half === 'bot' ? game.awayTeamId : game.homeTeamId);
+      const gameScore = 50 + outsRecorded - 2 * (line.hitsAllowed + line.walksAllowed) - line.earnedRuns + line.strikeouts;
+      lines.pitching.push({
+        gameId, playerId, teamId, ...counts,
+        inningsPitched: inningsFromOuts(outsRecorded).toFixed(1),
+        pitchesThrown: line.pitchesThrown || null,
+        isStarter: lineups.some((l) => l.playerId === playerId && l.isStarter && l.position === 1),
+        decision: decisions.get(playerId) ?? null,
+        holds: 0, saveOpportunities: 0, blownSaves: 0,
+        qualityStarts: 0, shutouts: 0, completeGames: 0,
+        gameScore: Math.max(0, Math.round(gameScore)),
+      });
+    }
   }
 
   /* ── Per-game FIELDING stats ── */
@@ -810,28 +578,87 @@ export async function finalizeGameInTransaction(
       inningsVal = 0;
     }
 
-    await conn
-      .insert(playerGameFielding)
-      .values({
-        gameId, playerId: pid, teamId,
-        position: lineupEntry?.position ?? null,
-        innings: String(inningsVal),
-        putouts, assists, errors: errCount,
-        doublePlays, triplePlays, passedBalls,
-        catcherStolenBases, catcherCaughtStealing, pickoffs,
-      })
-      .onConflictDoUpdate({
-        target: [playerGameFielding.gameId, playerGameFielding.playerId],
-        set: {
-          teamId,
-          position: lineupEntry?.position ?? null,
-          innings: String(inningsVal),
-          putouts, assists, errors: errCount,
-          doublePlays, triplePlays, passedBalls,
-          catcherStolenBases, catcherCaughtStealing, pickoffs,
-        },
-      });
+    lines.fielding.push({
+      gameId, playerId: pid, teamId, position: lineupEntry?.position ?? null,
+      innings: inningsVal.toFixed(1), putouts, assists, errors: errCount,
+      doublePlays, triplePlays, passedBalls, catcherStolenBases, catcherCaughtStealing, pickoffs,
+    });
   }
+  return { lines, playScore: built.playScore, manualAdjustment: built.manualAdjustment, scoreMismatch: built.scoreMismatch };
+}
+
+/** Caller owns the scoring lock and transaction. Each list has a single row per player. */
+export async function replaceGameLines(conn: ScoringDbConnection, gameId: number, lines: GameLines) {
+  await conn.delete(playerGameBatting).where(eq(playerGameBatting.gameId, gameId));
+  await conn.delete(playerGamePitching).where(eq(playerGamePitching.gameId, gameId));
+  await conn.delete(playerGameFielding).where(eq(playerGameFielding.gameId, gameId));
+  if (lines.batting.length) await conn.insert(playerGameBatting).values(lines.batting);
+  if (lines.pitching.length) await conn.insert(playerGamePitching).values(lines.pitching);
+  if (lines.fielding.length) await conn.insert(playerGameFielding).values(lines.fielding);
+}
+
+export type FinalizeGameOptions = {
+  recompute?: boolean;
+  /**
+   * Batch recompute updates every game, then refreshes season totals once.
+   * A normal finalization still refreshes them before it returns.
+   */
+  skipAggregates?: boolean;
+  /** Test-only hook invoked inside the transaction after derived rows & game lock, before season/standings recompute completes. */
+  beforeCommitHook?: (conn: ScoringDbConnection) => Promise<void> | void;
+};
+
+export async function finalizeGame(gameId: number, userId?: number, options?: FinalizeGameOptions) {
+  return db.transaction(async (tx) => {
+    await lockScoringGame(tx, gameId);
+    return finalizeGameInTransaction(tx, gameId, userId, options);
+  });
+}
+
+export async function finalizeGameInTransaction(
+  conn: ScoringDbConnection,
+  gameId: number,
+  userId?: number,
+  options?: FinalizeGameOptions,
+) {
+  const [game] = await conn
+    .select(finalizeGameRowSelect)
+    .from(games)
+    .where(eq(games.id, gameId))
+    .limit(1);
+  if (!game) throw new FinalizeGameError(404, 'Game not found');
+
+  if (options?.recompute) {
+    if (!game.isFinalized) {
+      throw new FinalizeGameError(409, 'Cannot recompute an unfinalized game');
+    }
+  } else {
+    const transitionError = gameTransitionError({
+      currentStatus: game.status,
+      targetStatus: 'final',
+      isFinalized: game.isFinalized,
+      source: 'finalize',
+    });
+    if (transitionError) {
+      throw new FinalizeGameError(409, transitionError);
+    }
+  }
+
+  const events: Array<typeof gameEvents.$inferSelect> = await conn
+    .select()
+    .from(gameEvents)
+    .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
+    .orderBy(gameEvents.eventNumber);
+
+  const lineups: Array<typeof gameLineups.$inferSelect> = await conn
+    .select()
+    .from(gameLineups)
+    .where(eq(gameLineups.gameId, gameId))
+    .orderBy(gameLineups.id);
+
+  const coachPitch = await leagueUsesCoachPitch(conn, game.leagueId);
+  const { lines } = prepareGameLines(game, events, lineups, coachPitch);
+  await replaceGameLines(conn, gameId, lines);
 
   /* ── Lock game before aggregate recompute so this game is included in season totals. ── */
   if (!options?.recompute) {
@@ -925,23 +752,17 @@ async function leagueUsesCoachPitch(conn: ScoringDbConnection, leagueId: number 
   return row?.coachPitch === true;
 }
 
-async function assignPitcherDecisions(
-  conn: ScoringDbConnection,
-  gameId: number,
-  game: any,
-  events: any[],
-  lineups: any[],
+function pitcherDecisions(
+  game: StatGame,
+  events: (typeof gameEvents.$inferSelect)[],
+  lineups: (typeof gameLineups.$inferSelect)[],
   pitcherAgg: Map<number, { outsRecorded: number }>,
   playerTeamMap: Map<number, number>,
 ) {
   const homeScore = game.homeScore ?? 0;
   const awayScore = game.awayScore ?? 0;
-  if (homeScore === awayScore) return; // tie, no decision
-
-  // Clear any previous decisions for this game (important when re-finalizing / backfilling).
-  await conn.update(playerGamePitching)
-    .set({ decision: null })
-    .where(eq(playerGamePitching.gameId, gameId));
+  const decisions = new Map<number, 'W' | 'L'>();
+  if (homeScore === awayScore) return decisions;
 
   const winningTeamId = homeScore > awayScore ? game.homeTeamId : game.awayTeamId;
   const losingTeamId = homeScore > awayScore ? game.awayTeamId : game.homeTeamId;
@@ -1033,22 +854,9 @@ async function assignPitcherDecisions(
     playerTeamMap,
   );
 
-  if (winPitcherId) {
-    await conn.update(playerGamePitching)
-      .set({ decision: 'W' })
-      .where(and(
-        eq(playerGamePitching.gameId, gameId),
-        eq(playerGamePitching.playerId, winPitcherId)
-      ));
-  }
-  if (losePitcherId) {
-    await conn.update(playerGamePitching)
-      .set({ decision: 'L' })
-      .where(and(
-        eq(playerGamePitching.gameId, gameId),
-        eq(playerGamePitching.playerId, losePitcherId)
-      ));
-  }
+  if (winPitcherId) decisions.set(winPitcherId, 'W');
+  if (losePitcherId) decisions.set(losePitcherId, 'L');
+  return decisions;
 }
 
 /* ═══════════════════════════════════════════════════════════════

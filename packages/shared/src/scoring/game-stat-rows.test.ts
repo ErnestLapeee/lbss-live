@@ -224,3 +224,46 @@ assert(first.playScore.away === 1 && first.playScore.home === 0, 'play-log runs 
 assert(JSON.stringify([...first.pitching]) === JSON.stringify([...second.pitching]), 'recomputing the same play log does not change pitching rows');
 assert(JSON.stringify([...first.batting]) === JSON.stringify([...second.batting]), 'recomputing the same play log does not change batting rows');
 assert(first.pitching.get(1)?.earnedRuns === second.pitching.get(1)?.earnedRuns, 'earned runs stay put on a second recompute');
+
+const half = { ...bases, inning: 1, half: 'top', pitcherId: 7, runsScored: 0, outsRecorded: 0 };
+const score = { ...half, eventNumber: 2, eventType: 'single', batterId: 11,
+  runnerFirstId: 11, runsScored: 1, runnersScored: [10], runnerScoredReasons: ['on_play'] };
+for (const [type, er] of [['dropped_third_strike', 0], ['wild_pitch_third_strike', 1]] as const) {
+  const reach = { ...half, eventNumber: 1, eventType: type, batterId: 10, runnerFirstId: 10 };
+  const later = line([reach, score], 7);
+  assert(later?.runsAllowed === 1 && later.earnedRuns === er, type + ' carries the correct status when the batter scores later');
+  const cutoff = line([
+    { ...half, eventNumber: 0, eventType: 'double_play', outsRecorded: 2 },
+    reach,
+    { ...score, eventType: 'home_run', runnerFirstId: null, runsScored: 2, runnersScored: [10, 11] },
+  ], 7);
+  assert(cutoff?.earnedRuns === er * 2, type + ' determines whether the following batter can still score an earned run');
+}
+
+const mixed = { ...half, eventNumber: 1, eventType: 'error', outsRecorded: 1,
+  errorsOnPlay: 1, batterId: 10, runnerFirstId: 10 };
+const nextHomer = { ...score, eventType: 'home_run', runnerFirstId: null, runsScored: 2, runnersScored: [10, 11] };
+assert(line([mixed, nextHomer], 7)?.earnedRuns === 1, 'one out plus a missed out is two outs, not three');
+for (const eventType of ['error', 'fielders_choice']) {
+  const afterMixed = line([
+    { ...half, eventNumber: 0, eventType: 'ground_out', outsRecorded: 1 },
+    { ...mixed, eventType },
+    nextHomer,
+  ], 7);
+  assert(afterMixed?.runsAllowed === 2 && afterMixed.earnedRuns === 0, 'an out plus an error ends the reconstructed inning on ' + eventType);
+}
+for (const named of [true, false]) {
+  const onThirdOut = line([
+    { ...half, eventNumber: 1, eventType: 'triple', batterId: 10, runnerThirdId: 10 },
+    { ...half, eventNumber: 2, eventType: 'error', batterId: 12, runnerFirstId: 12, runnerThirdId: 10 },
+    { ...half, eventNumber: 3, eventType: 'strikeout_looking', outsRecorded: 1, runnerFirstId: 12, runnerThirdId: 10 },
+    { ...score, eventNumber: 4, eventType: 'sacrifice_fly', outsRecorded: 1, runnerFirstId: 12,
+      runnersScored: named ? [10] : [] },
+  ], 7);
+  assert(onThirdOut?.runsAllowed === 1 && onThirdOut.earnedRuns === 0, 'the reconstructed third out includes its own play, named=' + named);
+}
+assert(line([
+  { ...half, eventNumber: 0, eventType: 'ground_out', outsRecorded: 1 },
+  { ...half, eventNumber: 1, eventType: 'dropped_third_strike', outsRecorded: 1, batterId: 10 },
+  { ...nextHomer, runsScored: 1, runnersScored: [11] },
+], 7)?.earnedRuns === 1, 'a dropped strike thrown out at first counts as one actual out');

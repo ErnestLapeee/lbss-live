@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { recomputeStoredStats } from '../../services/recompute-stats.js';
+import { RecomputeFailure, recomputeStoredStats } from '../../services/recompute-stats.js';
 
 const bodySchema = z.object({
   seasonId: z.number().int().positive().optional(),
-  gameIds: z.array(z.number().int().positive()).max(5000).optional(),
+  gameIds: z.array(z.number().int().positive()).min(1).max(5000).optional(),
   dryRun: z.boolean().optional(),
 });
 
@@ -31,8 +31,11 @@ export async function adminStatsRoutes(app: FastifyInstance) {
       });
       return report;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not recompute stats';
-      return reply.status(500).send({ message });
+      request.log.error(err);
+      if (err instanceof RecomputeFailure) {
+        return reply.status(500).send({ message: err.message, gameId: err.gameId });
+      }
+      return reply.status(500).send({ message: 'Recompute failed. No stat changes were committed. Preview the season again.' });
     }
   });
 }

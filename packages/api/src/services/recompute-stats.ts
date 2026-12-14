@@ -1,21 +1,8 @@
-/**
- * Admin recompute of stored batter and pitcher lines from the play log.
- * The rows come from buildGameStatRows, the same function finalization uses.
- * A dry run writes nothing except an audit entry. Apply backs up the stat
- * tables it is about to rewrite, then finalizes each changed game in its own
- * transaction.
- */
-
-import { and, eq, inArray, sql } from 'drizzle-orm';
-import {
-  buildGameStatRows,
-  eraFromEarnedRuns,
-  inningsFromOuts,
-  outsFromInnings,
-  type PitchingAggregate,
-} from '@lbss/shared';
+/** Rebuild each finalized scorebook once. The diff and Apply use the same rows. */
+import { and, eq, inArray } from 'drizzle-orm';
+import { eraFromEarnedRuns, inningsFromOuts, outsFromInnings } from '@lbss/shared';
 import { db } from '../db/index.js';
-import { rowsFromExecute } from '../lib/pg-result.js';
+import { lockScoringGame } from '../lib/scoring-game-lock.js';
 import {
   gameEvents,
   gameLineups,
@@ -35,13 +22,19 @@ import {
   teams,
 } from '../db/schema/index.js';
 import {
-  bookForStats,
-  finalizeGame,
-  recomputeSeasonBatting,
-  recomputeSeasonFielding,
-  recomputeSeasonPitching,
-  recomputeStandings,
+  prepareGameLines, replaceGameLines, type GameLines,
+  recomputeSeasonBatting, recomputeSeasonFielding, recomputeSeasonPitching, recomputeStandings,
 } from './finalize-game.js';
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Input = { seasonId?: number | null; gameIds?: number[] | null; dryRun: boolean; userId: number | null };
+type Value = number | string | boolean | null;
+interface LineChange {
+  category: keyof GameLines;
+  field: string;
+  before: Value;
+  after: Value;
+}
 
 export interface StatTotals {
   er: number;
@@ -52,11 +45,25 @@ export interface StatTotals {
   bb: number;
   k: number;
   rbi: number;
+  homeRunsAllowed: number;
+  wins: number;
+  losses: number;
+  fieldingInnings: number;
+  putouts: number;
+  assists: number;
+  errors: number;
+  doublePlays: number;
+  triplePlays: number;
+  passedBalls: number;
+  catcherStolenBases: number;
+  catcherCaughtStealing: number;
+  pickoffs: number;
 }
 
 export interface RecomputePlayerDiff {
   playerId: number;
   name: string;
+  changes: LineChange[];
   before: StatTotals;
   after: StatTotals;
 }
@@ -100,68 +107,131 @@ interface GameRow {
   seasonId: number;
   seasonYear: number;
   seasonName: string;
+  seasonKind: string;
+  playoffSeriesId: number | null;
 }
 
 function emptyTotals(): StatTotals {
-  return { er: 0, era: 0, ip: 0, r: 0, h: 0, bb: 0, k: 0, rbi: 0 };
-}
-
-function totalsFrom(er: number, outs: number, r: number, h: number, bb: number, k: number, rbi: number): StatTotals {
   return {
-    er,
-    era: eraFromEarnedRuns(er, outs),
-    ip: inningsFromOuts(outs),
-    r,
-    h,
-    bb,
-    k,
-    rbi,
+    er: 0, era: 0, ip: 0, r: 0, h: 0, bb: 0, k: 0, rbi: 0, homeRunsAllowed: 0, wins: 0, losses: 0,
+    fieldingInnings: 0, putouts: 0, assists: 0, errors: 0, doublePlays: 0, triplePlays: 0,
+    passedBalls: 0, catcherStolenBases: 0, catcherCaughtStealing: 0, pickoffs: 0,
   };
 }
 
-function sameTotals(a: StatTotals, b: StatTotals): boolean {
-  return a.er === b.er && a.era === b.era && a.ip === b.ip && a.r === b.r && a.h === b.h && a.bb === b.bb && a.k === b.k && a.rbi === b.rbi;
+function addTotals(total: StatTotals, part: StatTotals) {
+  const outs = outsFromInnings(total.ip) + outsFromInnings(part.ip);
+  const fieldingOuts = outsFromInnings(total.fieldingInnings) + outsFromInnings(part.fieldingInnings);
+  for (const key of Object.keys(total) as (keyof StatTotals)[]) {
+    if (key !== 'ip' && key !== 'fieldingInnings' && key !== 'era') total[key] += part[key];
+  }
+  total.ip = inningsFromOuts(outs);
+  total.fieldingInnings = inningsFromOuts(fieldingOuts);
+  total.era = eraFromEarnedRuns(total.er, outs);
+  return total;
 }
 
-function addInto(target: { er: number; outs: number; r: number; h: number; bb: number; k: number; rbi: number }, line: PitchingAggregate, rbi: number) {
-  target.er += line.earnedRuns;
-  target.outs += line.outsRecorded;
-  target.r += line.runsAllowed;
-  target.h += line.hitsAllowed;
-  target.bb += line.walksAllowed;
-  target.k += line.strikeouts;
-  target.rbi += rbi;
+type PlayerLines = { [K in keyof GameLines]?: GameLines[K][number] };
+function totals({ pitching: p, batting: b, fielding: f }: PlayerLines): StatTotals {
+  const er = p?.earnedRuns ?? 0;
+  const ip = Number(p?.inningsPitched ?? 0);
+  return {
+    er, ip, era: eraFromEarnedRuns(er, outsFromInnings(ip)),
+    r: p?.runsAllowed ?? 0, h: p?.hitsAllowed ?? 0, bb: p?.walksAllowed ?? 0, k: p?.strikeouts ?? 0,
+    rbi: b?.rbi ?? 0, homeRunsAllowed: p?.homeRunsAllowed ?? 0,
+    wins: Number(p?.decision === 'W'), losses: Number(p?.decision === 'L'),
+    fieldingInnings: Number(f?.innings ?? 0), putouts: f?.putouts ?? 0, assists: f?.assists ?? 0,
+    errors: f?.errors ?? 0, doublePlays: f?.doublePlays ?? 0, triplePlays: f?.triplePlays ?? 0,
+    passedBalls: f?.passedBalls ?? 0, catcherStolenBases: f?.catcherStolenBases ?? 0,
+    catcherCaughtStealing: f?.catcherCaughtStealing ?? 0, pickoffs: f?.pickoffs ?? 0,
+  };
 }
 
-function num(value: unknown): number {
-  const parsed = Number(value ?? 0);
-  return Number.isFinite(parsed) ? parsed : 0;
+function byPlayer(lines: GameLines) {
+  const players = new Map<number, PlayerLines>();
+  for (const category of ['batting', 'pitching', 'fielding'] as const) {
+    for (const row of lines[category]) {
+      players.set(row.playerId, { ...players.get(row.playerId), [category]: row });
+    }
+  }
+  return players;
 }
 
-export async function recomputeStoredStats(input: {
-  seasonId?: number | null;
-  gameIds?: number[] | null;
-  dryRun: boolean;
-  userId: number | null;
-}): Promise<RecomputeReport> {
+function compareLines(previous: PlayerLines, next: PlayerLines): LineChange[] {
+  const changes: LineChange[] = [];
+  for (const category of ['batting', 'pitching', 'fielding'] as const) {
+    const a: Record<string, Value> | undefined = previous[category];
+    const b: Record<string, Value> | undefined = next[category];
+    if (!a && !b) continue;
+    if (!a || !b) changes.push({ category, field: 'line', before: !!a, after: !!b });
+    for (const field of Object.keys(b ?? a!)) {
+      if (field === 'id' || field === 'playerId' || field === 'gameId') continue;
+      const before = a?.[field] ?? null;
+      const after = b?.[field] ?? null;
+      if (before === after) continue;
+      if ((field === 'innings' || field === 'inningsPitched') && before != null && after != null && Number(before) === Number(after)) continue;
+      if ((!a || !b) && (before ?? after) === 0) continue;
+      changes.push({ category, field, before, after });
+    }
+  }
+  return changes;
+}
+
+function byGame<T extends { gameId: number }>(rows: T[]) {
+  const map = new Map<number, T[]>();
+  for (const row of rows) {
+    const list = map.get(row.gameId);
+    if (list) list.push(row);
+    else map.set(row.gameId, [row]);
+  }
+  return map;
+}
+
+export class RecomputeFailure extends Error {
+  constructor(public readonly gameId: number, cause: unknown) {
+    super(`Could not rebuild game #${gameId}. No stat changes were committed.`, { cause });
+  }
+}
+
+export async function recomputeStoredStats(input: Input): Promise<RecomputeReport> {
+  try {
+    // All requested seasons share one transaction. This also keeps the backup
+    // and successful audit on the same snapshot as the rows being replaced.
+    return await db.transaction((tx) => run(tx, input), {
+      isolationLevel: input.dryRun ? 'repeatable read' : 'serializable',
+    });
+  } catch (error) {
+    // Record a failed attempt only after the transaction (including any backup)
+    // has rolled back. An audit failure must not mask the original game error.
+    if (!input.dryRun) {
+      await db.insert(statRecomputeAudits).values({
+        userId: input.userId, dryRun: false, backupId: null,
+        scope: { seasonId: input.seasonId, gameIds: input.gameIds, applyFailed: true,
+          failedGameId: error instanceof RecomputeFailure ? error.gameId : null },
+        totalsBefore: {}, totalsAfter: {},
+      }).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+async function run(tx: Tx, input: Input): Promise<RecomputeReport> {
   const seasonId = input.seasonId ?? null;
-  const gameIds = input.gameIds?.length ? input.gameIds : null;
+  const gameIds = input.gameIds ?? null;
+  const selected = gameIds ? new Set(gameIds) : null;
   const conditions = [eq(games.isFinalized, true)];
   if (seasonId != null) conditions.push(eq(leagues.seasonId, seasonId));
-  if (gameIds) conditions.push(inArray(games.id, gameIds));
+  // A game filter limits writes, never the other games contributing to totals.
+  if (gameIds) conditions.push(inArray(leagues.seasonId,
+    tx.select({ seasonId: leagues.seasonId }).from(games).innerJoin(leagues, eq(games.leagueId, leagues.id))
+      .where(and(eq(games.isFinalized, true), inArray(games.id, gameIds)))));
 
-  const gameRows: GameRow[] = await db
+  const gameRows: GameRow[] = await tx
     .select({
-      id: games.id,
-      homeTeamId: games.homeTeamId,
-      awayTeamId: games.awayTeamId,
-      homeScore: games.homeScore,
-      awayScore: games.awayScore,
-      leagueId: games.leagueId,
-      coachPitch: leagues.coachPitch,
-      seasonId: leagues.seasonId,
-      seasonYear: seasons.year,
-      seasonName: seasons.name,
+      id: games.id, homeTeamId: games.homeTeamId, awayTeamId: games.awayTeamId,
+      homeScore: games.homeScore, awayScore: games.awayScore, leagueId: games.leagueId,
+      coachPitch: leagues.coachPitch, seasonId: leagues.seasonId, seasonYear: seasons.year,
+      seasonName: seasons.name, seasonKind: seasons.seasonKind, playoffSeriesId: games.playoffSeriesId,
     })
     .from(games)
     .innerJoin(leagues, eq(games.leagueId, leagues.id))
@@ -170,378 +240,158 @@ export async function recomputeStoredStats(input: {
     .orderBy(games.id);
 
   const ids = gameRows.map((game) => game.id);
-  const seasonMeta = new Map<number, { year: number; name: string }>();
-  for (const game of gameRows) seasonMeta.set(game.seasonId, { year: game.seasonYear, name: game.seasonName });
+  const targets = selected ? ids.filter((id) => selected.has(id)) : ids;
+  if (!input.dryRun) {
+    // Use the same lock as the live scorer, in a consistent order across runs.
+    for (const id of targets) await lockScoringGame(tx, id);
+  }
 
+  const [eventRows, lineupRows, pitchingRows, battingRows, fieldingRows, teamRows] = await Promise.all([
+    tx.select().from(gameEvents).where(and(inArray(gameEvents.gameId, targets), eq(gameEvents.isDeleted, false)))
+      .orderBy(gameEvents.gameId, gameEvents.eventNumber),
+    tx.select().from(gameLineups).where(inArray(gameLineups.gameId, targets)).orderBy(gameLineups.id),
+    tx.select().from(playerGamePitching).where(inArray(playerGamePitching.gameId, ids)),
+    tx.select().from(playerGameBatting).where(inArray(playerGameBatting.gameId, ids)),
+    tx.select().from(playerGameFielding).where(inArray(playerGameFielding.gameId, ids)),
+    tx.select({ id: teams.id, name: teams.name }).from(teams),
+  ]);
+  const events = byGame(eventRows);
+  const lineups = byGame(lineupRows);
+  const pitching = byGame(pitchingRows);
+  const batting = byGame(battingRows);
+  const fielding = byGame(fieldingRows);
+  const teamNames = new Map(teamRows.map((team) => [team.id, team.name]));
+  const seasonsById = new Map<number, RecomputeSeasonDiff>();
   const reportGames: RecomputeGameDiff[] = [];
-  const changedIds: number[] = [];
-  const seasonDelta = new Map<number, { er: number; outs: number; r: number; h: number; bb: number; k: number; rbi: number }>();
+  const writes = new Map<number, GameLines>();
+  const affectedSeasons = new Set<number>();
+  const affectedLeagues = new Set<number>();
 
-  if (ids.length > 0) {
-    const [eventRows, lineupRows, pitchingRows, battingRows, teamRows] = await Promise.all([
-      db.select({
-        id: gameEvents.id,
-        gameId: gameEvents.gameId,
-        eventNumber: gameEvents.eventNumber,
-        inning: gameEvents.inning,
-        half: gameEvents.half,
-        eventType: gameEvents.eventType,
-        eventDetail: gameEvents.eventDetail,
-        batterId: gameEvents.batterId,
-        pitcherId: gameEvents.pitcherId,
-        runsScored: gameEvents.runsScored,
-        rbi: gameEvents.rbi,
-        outsRecorded: gameEvents.outsRecorded,
-        errorsOnPlay: gameEvents.errorsOnPlay,
-        hitType: gameEvents.hitType,
-        runnerFirstId: gameEvents.runnerFirstId,
-        runnerSecondId: gameEvents.runnerSecondId,
-        runnerThirdId: gameEvents.runnerThirdId,
-        runnersScored: gameEvents.runnersScored,
-        runnerScoredReasons: gameEvents.runnerScoredReasons,
-        isDeleted: gameEvents.isDeleted,
-      }).from(gameEvents).where(and(inArray(gameEvents.gameId, ids), eq(gameEvents.isDeleted, false))),
-      db.select({
-        gameId: gameLineups.gameId,
-        playerId: gameLineups.playerId,
-        teamId: gameLineups.teamId,
-        isActive: gameLineups.isActive,
-        position: gameLineups.position,
-      }).from(gameLineups).where(inArray(gameLineups.gameId, ids)),
-      db.select({
-        gameId: playerGamePitching.gameId,
-        playerId: playerGamePitching.playerId,
-        inningsPitched: playerGamePitching.inningsPitched,
-        earnedRuns: playerGamePitching.earnedRuns,
-        runsAllowed: playerGamePitching.runsAllowed,
-        hitsAllowed: playerGamePitching.hitsAllowed,
-        walksAllowed: playerGamePitching.walksAllowed,
-        strikeouts: playerGamePitching.strikeouts,
-      }).from(playerGamePitching).where(inArray(playerGamePitching.gameId, ids)),
-      db.select({
-        gameId: playerGameBatting.gameId,
-        playerId: playerGameBatting.playerId,
-        rbi: playerGameBatting.rbi,
-      }).from(playerGameBatting).where(inArray(playerGameBatting.gameId, ids)),
-      db.select({ id: teams.id, name: teams.name }).from(teams),
-    ]);
-
-    const playerIds = new Set<number>();
-    for (const row of pitchingRows) playerIds.add(row.playerId);
-    for (const row of battingRows) playerIds.add(row.playerId);
-    for (const row of eventRows) {
-      if (row.batterId) playerIds.add(row.batterId);
-      if (row.pitcherId) playerIds.add(row.pitcherId);
-    }
-    const nameRows = playerIds.size === 0
-      ? []
-      : await db.select({
-        id: players.id,
-        firstName: players.firstName,
-        lastName: players.lastName,
-      }).from(players).where(inArray(players.id, [...playerIds]));
-    const names = new Map(nameRows.map((player) => [player.id, `${player.firstName} ${player.lastName}`]));
-    const teamNames = new Map(teamRows.map((team) => [team.id, team.name]));
-
-    const eventsByGame = new Map<number, typeof eventRows>();
-    for (const event of eventRows) {
-      const list = eventsByGame.get(event.gameId);
-      if (list) list.push(event);
-      else eventsByGame.set(event.gameId, [event]);
-    }
-    const lineupsByGame = new Map<number, typeof lineupRows>();
-    for (const lineup of lineupRows) {
-      const list = lineupsByGame.get(lineup.gameId);
-      if (list) list.push(lineup);
-      else lineupsByGame.set(lineup.gameId, [lineup]);
-    }
-    const pitchingByGame = new Map<number, typeof pitchingRows>();
-    for (const row of pitchingRows) {
-      const list = pitchingByGame.get(row.gameId);
-      if (list) list.push(row);
-      else pitchingByGame.set(row.gameId, [row]);
-    }
-    const battingByGame = new Map<number, typeof battingRows>();
-    for (const row of battingRows) {
-      const list = battingByGame.get(row.gameId);
-      if (list) list.push(row);
-      else battingByGame.set(row.gameId, [row]);
-    }
-
-    for (const game of gameRows) {
-      const book = bookForStats(
-        (eventsByGame.get(game.id) ?? []).slice().sort((a, b) => a.eventNumber - b.eventNumber),
-        lineupsByGame.get(game.id) ?? [],
-        game.homeTeamId,
-        game.awayTeamId,
-      );
-      const built = buildGameStatRows({
-        events: book.eventsForPitching,
-        homeTeamId: game.homeTeamId,
-        awayTeamId: game.awayTeamId,
-        playerTeamMap: book.playerTeamMap,
-        storedScore: { home: game.homeScore ?? 0, away: game.awayScore ?? 0 },
+  for (const game of gameRows) {
+    try {
+      const id = game.id;
+      const previous = byPlayer({
+        batting: batting.get(id) ?? [], pitching: pitching.get(id) ?? [], fielding: fielding.get(id) ?? [],
       });
-      const nextPitching = game.coachPitch ? new Map<number, PitchingAggregate>() : built.pitching;
-      const oldPitch = new Map((pitchingByGame.get(game.id) ?? []).map((row) => [row.playerId, row]));
-      const oldRbi = new Map((battingByGame.get(game.id) ?? []).map((row) => [row.playerId, num(row.rbi)]));
-      const nextRbi = new Map<number, number>();
-      for (const [playerId, line] of built.batting) nextRbi.set(playerId, line.rbi);
-
-      const playerIdsForGame = new Set<number>([
-        ...oldPitch.keys(),
-        ...nextPitching.keys(),
-        ...oldRbi.keys(),
-        ...nextRbi.keys(),
-      ]);
+      const built = !selected || selected.has(id)
+        ? prepareGameLines(game, events.get(id) ?? [], lineups.get(id) ?? [], game.coachPitch)
+        : null;
+      const next = built ? byPlayer(built.lines) : previous;
       const playersOut: RecomputePlayerDiff[] = [];
+      const gameBefore = emptyTotals();
+      const gameAfter = emptyTotals();
       let ipMismatch = false;
-      const beforeBag = { er: 0, outs: 0, r: 0, h: 0, bb: 0, k: 0, rbi: 0 };
-      const afterBag = { er: 0, outs: 0, r: 0, h: 0, bb: 0, k: 0, rbi: 0 };
 
-      for (const playerId of playerIdsForGame) {
-        const stored = oldPitch.get(playerId);
-        const next = nextPitching.get(playerId);
-        const storedOuts = stored ? outsFromInnings(num(stored.inningsPitched)) : 0;
-        const nextOuts = next?.outsRecorded ?? 0;
-        if (stored && storedOuts !== nextOuts) ipMismatch = true;
-        const before = totalsFrom(
-          num(stored?.earnedRuns),
-          storedOuts,
-          num(stored?.runsAllowed),
-          num(stored?.hitsAllowed),
-          num(stored?.walksAllowed),
-          num(stored?.strikeouts),
-          oldRbi.get(playerId) ?? 0,
-        );
-        const after = totalsFrom(
-          next?.earnedRuns ?? 0,
-          nextOuts,
-          next?.runsAllowed ?? 0,
-          next?.hitsAllowed ?? 0,
-          next?.walksAllowed ?? 0,
-          next?.strikeouts ?? 0,
-          nextRbi.get(playerId) ?? 0,
-        );
-        beforeBag.er += before.er;
-        beforeBag.outs += storedOuts;
-        beforeBag.r += before.r;
-        beforeBag.h += before.h;
-        beforeBag.bb += before.bb;
-        beforeBag.k += before.k;
-        beforeBag.rbi += before.rbi;
-        afterBag.er += after.er;
-        afterBag.outs += nextOuts;
-        afterBag.r += after.r;
-        afterBag.h += after.h;
-        afterBag.bb += after.bb;
-        afterBag.k += after.k;
-        afterBag.rbi += after.rbi;
-        if (!sameTotals(before, after)) {
-          playersOut.push({
-            playerId,
-            name: names.get(playerId) ?? `Player ${playerId}`,
-            before,
-            after,
-          });
-        }
+      for (const playerId of new Set([...previous.keys(), ...next.keys()])) {
+        const oldLine = previous.get(playerId) ?? {};
+        const newLine = next.get(playerId) ?? {};
+        const before = totals(oldLine);
+        const after = totals(newLine);
+        addTotals(gameBefore, before);
+        addTotals(gameAfter, after);
+        if (!built) continue;
+        if (outsFromInnings(before.ip) !== outsFromInnings(after.ip)) ipMismatch = true;
+        const changes = compareLines(oldLine, newLine);
+        if (changes.length) playersOut.push({ playerId, name: `Player ${playerId}`, before, after, changes });
       }
 
+      // Match the eligibility condition in all three season aggregate queries.
+      let season = seasonsById.get(game.seasonId);
+      if (!season) {
+        season = { seasonId: game.seasonId, year: game.seasonYear, name: game.seasonName,
+          before: emptyTotals(), after: emptyTotals() };
+        seasonsById.set(game.seasonId, season);
+      }
+      if (game.playoffSeriesId == null || game.seasonKind === 'playoff') {
+        addTotals(season.before, gameBefore);
+        addTotals(season.after, gameAfter);
+      }
+
+      if (!built) continue;
       const flags: string[] = [];
-      if (ipMismatch) flags.push('ip_outs_mismatch');
-      if (built.manualAdjustment && built.scoreMismatch) flags.push('manual_score_adjustment');
-      const gameBefore = totalsFrom(beforeBag.er, beforeBag.outs, beforeBag.r, beforeBag.h, beforeBag.bb, beforeBag.k, beforeBag.rbi);
-      const gameAfter = totalsFrom(afterBag.er, afterBag.outs, afterBag.r, afterBag.h, afterBag.bb, afterBag.k, afterBag.rbi);
-      if (playersOut.length > 0 || flags.length > 0) {
+      if (ipMismatch) flags.push('stored_ip_vs_recomputed_outs');
+      if (built.scoreMismatch) flags.push(built.manualAdjustment ? 'manual_score_adjustment' : 'score_mismatch');
+      if (playersOut.length || flags.length) {
         reportGames.push({
-          gameId: game.id,
+          gameId: id,
           label: `${teamNames.get(game.awayTeamId) ?? 'Away'} at ${teamNames.get(game.homeTeamId) ?? 'Home'}`,
           flags,
-          score: built.manualAdjustment || built.scoreMismatch
-            ? {
-              storedHome: game.homeScore ?? 0,
-              storedAway: game.awayScore ?? 0,
-              playHome: built.playScore.home,
-              playAway: built.playScore.away,
-            }
-            : null,
-          before: gameBefore,
-          after: gameAfter,
-          players: playersOut.sort((a, b) => a.name.localeCompare(b.name)),
+          score: built.manualAdjustment || built.scoreMismatch ? {
+            storedHome: game.homeScore ?? 0, storedAway: game.awayScore ?? 0,
+            playHome: built.playScore.home, playAway: built.playScore.away,
+          } : null,
+          before: gameBefore, after: gameAfter, players: playersOut,
         });
       }
-      if (playersOut.length > 0) {
-        changedIds.push(game.id);
-        const delta = seasonDelta.get(game.seasonId) ?? { er: 0, outs: 0, r: 0, h: 0, bb: 0, k: 0, rbi: 0 };
-        delta.er += gameAfter.er - gameBefore.er;
-        delta.outs += afterBag.outs - beforeBag.outs;
-        delta.r += gameAfter.r - gameBefore.r;
-        delta.h += gameAfter.h - gameBefore.h;
-        delta.bb += gameAfter.bb - gameBefore.bb;
-        delta.k += gameAfter.k - gameBefore.k;
-        delta.rbi += gameAfter.rbi - gameBefore.rbi;
-        seasonDelta.set(game.seasonId, delta);
+      if (playersOut.length) {
+        writes.set(id, built.lines);
+        affectedSeasons.add(game.seasonId);
+        affectedLeagues.add(game.leagueId);
       }
+    } catch (error) {
+      throw new RecomputeFailure(game.id, error);
     }
   }
 
-  const seasonIds = [...seasonMeta.keys()];
-  const seasonsOut = await seasonDiffs(seasonIds, seasonMeta, seasonDelta);
+  const playerIds = new Set(reportGames.flatMap((game) => game.players.map((player) => player.playerId)));
+  if (playerIds.size) {
+    const nameRows = await tx.select({ id: players.id, firstName: players.firstName, lastName: players.lastName })
+      .from(players).where(inArray(players.id, [...playerIds]));
+    const names = new Map(nameRows.map((player) => [player.id, `${player.firstName} ${player.lastName}`]));
+    for (const game of reportGames) {
+      for (const player of game.players) player.name = names.get(player.playerId) ?? player.name;
+      game.players.sort((a, b) => a.name.localeCompare(b.name));
+    }
+  }
+
+  const seasonsOut = [...seasonsById.values()].sort((a, b) => a.year - b.year || a.name.localeCompare(b.name));
   reportGames.sort((a, b) => (b.before.er - b.after.er) - (a.before.er - a.after.er) || a.gameId - b.gameId);
-  const scope = { seasonId, gameIds, games: gameRows.length, changedGames: changedIds.length };
-  const totalsBefore = sumSeasons(seasonsOut, 'before');
-  const totalsAfter = sumSeasons(seasonsOut, 'after');
-
+  const scope = { seasonId, gameIds, games: targets.length, changedGames: writes.size };
+  const applied = !input.dryRun && writes.size > 0;
   let backupId: number | null = null;
-  let applied = false;
-  let applyError: unknown = null;
-  if (!input.dryRun && changedIds.length > 0) {
-    backupId = await backupStatTables(changedIds, [...seasonDelta.keys()], gameRows, input.userId, scope);
-    try {
-      for (const gameId of changedIds) {
-        await finalizeGame(gameId, input.userId ?? undefined, { recompute: true, skipAggregates: true });
+  if (applied) {
+    backupId = await backupStatTables(tx, [...writes.keys()], [...affectedSeasons], [...affectedLeagues], input.userId, scope);
+    for (const [gameId, lines] of writes) {
+      try {
+        await replaceGameLines(tx, gameId, lines);
+      } catch (error) {
+        throw new RecomputeFailure(gameId, error);
       }
-      const leagueIds = [...new Set(gameRows.filter((game) => changedIds.includes(game.id)).map((game) => game.leagueId))];
-      for (const id of seasonDelta.keys()) {
-        await recomputeSeasonBatting(id);
-        await recomputeSeasonPitching(id);
-        await recomputeSeasonFielding(id);
-      }
-      for (const leagueId of leagueIds) await recomputeStandings(leagueId);
-      applied = true;
-    } catch (err) {
-      applyError = err;
     }
+    for (const id of affectedSeasons) {
+      await recomputeSeasonBatting(id, tx);
+      await recomputeSeasonPitching(id, tx);
+      await recomputeSeasonFielding(id, tx);
+    }
+    for (const id of affectedLeagues) await recomputeStandings(id, tx);
   }
 
-  const [audit] = await db.insert(statRecomputeAudits).values({
-    userId: input.userId,
-    dryRun: input.dryRun || (!applied && applyError == null),
-    scope: applyError == null ? scope : { ...scope, applyFailed: true },
-    totalsBefore,
-    totalsAfter,
-    backupId,
+  const [audit] = await tx.insert(statRecomputeAudits).values({
+    userId: input.userId, dryRun: input.dryRun, scope, backupId,
+    totalsBefore: seasonsOut.map((s) => s.before).reduce(addTotals, emptyTotals()),
+    totalsAfter: seasonsOut.map((s) => s.after).reduce(addTotals, emptyTotals()),
   }).returning({ id: statRecomputeAudits.id });
-  if (applyError) throw applyError;
-
-  return {
-    dryRun: input.dryRun || !applied,
-    applied,
-    backupId,
-    auditId: audit?.id ?? null,
-    scope: { seasonId, gameIds, games: gameRows.length },
-    seasons: seasonsOut,
-    games: reportGames,
-  };
-}
-
-async function seasonDiffs(
-  seasonIds: number[],
-  meta: Map<number, { year: number; name: string }>,
-  delta: Map<number, { er: number; outs: number; r: number; h: number; bb: number; k: number; rbi: number }>,
-): Promise<RecomputeSeasonDiff[]> {
-  if (seasonIds.length === 0) return [];
-  const pitching = await db.execute(sql`
-    SELECT l.season_id AS "seasonId",
-      COALESCE(SUM(pgp.earned_runs), 0)::int AS er,
-      COALESCE(SUM(pgp.runs_allowed), 0)::int AS r,
-      COALESCE(SUM(pgp.hits_allowed), 0)::int AS h,
-      COALESCE(SUM(pgp.walks_allowed), 0)::int AS bb,
-      COALESCE(SUM(pgp.strikeouts), 0)::int AS k,
-      COALESCE(SUM(
-        TRUNC(pgp.innings_pitched::numeric) * 3
-        + ROUND((pgp.innings_pitched::numeric - TRUNC(pgp.innings_pitched::numeric)) * 10)
-      ), 0)::int AS outs
-    FROM player_game_pitching pgp
-    JOIN games g ON g.id = pgp.game_id
-    JOIN leagues l ON l.id = g.league_id
-    WHERE g.is_finalized = true AND l.season_id IN (${sql.join(seasonIds.map((id) => sql`${id}`), sql`, `)})
-    GROUP BY l.season_id
-  `);
-  const batting = await db.execute(sql`
-    SELECT l.season_id AS "seasonId", COALESCE(SUM(pgb.rbi), 0)::int AS rbi
-    FROM player_game_batting pgb
-    JOIN games g ON g.id = pgb.game_id
-    JOIN leagues l ON l.id = g.league_id
-    WHERE g.is_finalized = true AND l.season_id IN (${sql.join(seasonIds.map((id) => sql`${id}`), sql`, `)})
-    GROUP BY l.season_id
-  `);
-  const pitchBySeason = new Map<number, { er: number; outs: number; r: number; h: number; bb: number; k: number }>();
-  for (const row of rowsFromExecute<Record<string, unknown>>(pitching)) {
-    pitchBySeason.set(num(row.seasonId), {
-      er: num(row.er),
-      outs: num(row.outs),
-      r: num(row.r),
-      h: num(row.h),
-      bb: num(row.bb),
-      k: num(row.k),
-    });
-  }
-  const rbiBySeason = new Map<number, number>();
-  for (const row of rowsFromExecute<Record<string, unknown>>(batting)) rbiBySeason.set(num(row.seasonId), num(row.rbi));
-
-  return seasonIds.map((id) => {
-    const base = pitchBySeason.get(id) ?? { er: 0, outs: 0, r: 0, h: 0, bb: 0, k: 0 };
-    const rbi = rbiBySeason.get(id) ?? 0;
-    const change = delta.get(id) ?? { er: 0, outs: 0, r: 0, h: 0, bb: 0, k: 0, rbi: 0 };
-    const info = meta.get(id) ?? { year: 0, name: `Season ${id}` };
-    return {
-      seasonId: id,
-      year: info.year,
-      name: info.name,
-      before: totalsFrom(base.er, base.outs, base.r, base.h, base.bb, base.k, rbi),
-      after: totalsFrom(
-        base.er + change.er,
-        base.outs + change.outs,
-        base.r + change.r,
-        base.h + change.h,
-        base.bb + change.bb,
-        base.k + change.k,
-        rbi + change.rbi,
-      ),
-    };
-  }).sort((a, b) => a.year - b.year || a.name.localeCompare(b.name));
-}
-
-function sumSeasons(list: RecomputeSeasonDiff[], side: 'before' | 'after'): StatTotals {
-  let er = 0;
-  let outs = 0;
-  let r = 0;
-  let h = 0;
-  let bb = 0;
-  let k = 0;
-  let rbi = 0;
-  for (const season of list) {
-    const totals = season[side];
-    er += totals.er;
-    outs += outsFromInnings(totals.ip);
-    r += totals.r;
-    h += totals.h;
-    bb += totals.bb;
-    k += totals.k;
-    rbi += totals.rbi;
-  }
-  return totalsFrom(er, outs, r, h, bb, k, rbi);
+  return { dryRun: input.dryRun, applied, backupId, auditId: audit.id, scope, seasons: seasonsOut, games: reportGames };
 }
 
 async function backupStatTables(
+  tx: Tx,
   gameIds: number[],
   seasonIds: number[],
-  gamesInScope: GameRow[],
+  leagueIds: number[],
   userId: number | null,
   scope: unknown,
 ): Promise<number> {
-  const leagueIds = [...new Set(gamesInScope.filter((game) => gameIds.includes(game.id)).map((game) => game.leagueId))];
   const [batting, pitching, fielding, seasonBatting, seasonPitching, seasonFielding, standingRows] = await Promise.all([
-    db.select().from(playerGameBatting).where(inArray(playerGameBatting.gameId, gameIds)),
-    db.select().from(playerGamePitching).where(inArray(playerGamePitching.gameId, gameIds)),
-    db.select().from(playerGameFielding).where(inArray(playerGameFielding.gameId, gameIds)),
-    seasonIds.length ? db.select().from(playerSeasonBatting).where(inArray(playerSeasonBatting.seasonId, seasonIds)) : Promise.resolve([]),
-    seasonIds.length ? db.select().from(playerSeasonPitching).where(inArray(playerSeasonPitching.seasonId, seasonIds)) : Promise.resolve([]),
-    seasonIds.length ? db.select().from(playerSeasonFielding).where(inArray(playerSeasonFielding.seasonId, seasonIds)) : Promise.resolve([]),
-    leagueIds.length ? db.select().from(standings).where(inArray(standings.leagueId, leagueIds)) : Promise.resolve([]),
+    tx.select().from(playerGameBatting).where(inArray(playerGameBatting.gameId, gameIds)),
+    tx.select().from(playerGamePitching).where(inArray(playerGamePitching.gameId, gameIds)),
+    tx.select().from(playerGameFielding).where(inArray(playerGameFielding.gameId, gameIds)),
+    seasonIds.length ? tx.select().from(playerSeasonBatting).where(inArray(playerSeasonBatting.seasonId, seasonIds)) : Promise.resolve([]),
+    seasonIds.length ? tx.select().from(playerSeasonPitching).where(inArray(playerSeasonPitching.seasonId, seasonIds)) : Promise.resolve([]),
+    seasonIds.length ? tx.select().from(playerSeasonFielding).where(inArray(playerSeasonFielding.seasonId, seasonIds)) : Promise.resolve([]),
+    leagueIds.length ? tx.select().from(standings).where(inArray(standings.leagueId, leagueIds)) : Promise.resolve([]),
   ]);
-  const [saved] = await db.insert(statRecomputeBackups).values({
+  const [saved] = await tx.insert(statRecomputeBackups).values({
     createdBy: userId,
     scope,
     payload: {
