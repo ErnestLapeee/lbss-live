@@ -2743,11 +2743,13 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     const teamId = side === 'home' ? game.homeTeamId : game.awayTeamId;
     const teamName = side === 'home' ? game.homeTeamName : game.awayTeamName;
     const battingHere = battingSide === side;
-    const teamNameAlign = side === 'away' ? 'text-right' : 'text-left';
-    const lineupAlign = side === 'home' ? 'items-start' : 'items-stretch';
+    const teamNameClass = side === 'away'
+      ? 'text-right pr-0 pl-1'
+      : 'text-left pl-0 pr-1';
+    const rowPad = side === 'home' ? 'pl-0 pr-1' : 'px-1';
     return (
-      <div className={`flex flex-col ${lineupAlign}`}>
-        <div className={`mb-0.5 w-full px-1 text-[9px] font-bold uppercase tracking-wider text-white/30 ${teamNameAlign}`}>{teamName}</div>
+      <div className="flex w-full flex-col">
+        <div className={`mb-0.5 w-full text-[9px] font-bold uppercase tracking-wider text-white/30 ${teamNameClass}`}>{teamName}</div>
         {ordersFor(lineup).map((slot) => {
           const entry = lineup.find((row) => row.isActive && row.battingOrder === slot);
           const isCurrent = battingHere && slot === battingOrderSlot;
@@ -2761,9 +2763,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                 setSubBattingSlot(slot);
                 setStep('sub_offense');
               }}
-              className={`flex w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-[11px] ${isCurrent ? 'border border-amber-500/20 bg-amber-500/15' : 'hover:bg-white/5'}`}
+              className={`flex w-full cursor-pointer items-center gap-1.5 rounded py-0.5 text-[11px] ${rowPad} ${isCurrent ? 'border border-amber-500/20 bg-amber-500/15' : 'hover:bg-white/5'}`}
             >
-              <span className={`w-3 shrink-0 text-xs text-amber-400 ${isCurrent ? '' : 'invisible'}`}>▸</span>
+              {isCurrent && <span className="w-3 shrink-0 text-xs text-amber-400">▸</span>}
               <span className={`w-4 shrink-0 text-right font-mono tabular-nums ${isCurrent ? 'font-bold text-amber-400' : 'text-white/25'}`}>{slot}</span>
               {entry && entry.playerId != null ? (
                 <>
@@ -3002,7 +3004,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       {/* ── Main content: stack on phone/tablet, row on lg+ ── */}
       <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row ${isWizardFocus ? 'max-w-none' : 'max-w-6xl'}`}>
         {/* ── Lineups sidebar (hidden during wizards on desktop) ── */}
-        <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-r border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
+        <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-r border-white/5 py-2 pl-2 pr-1 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
           {renderSideRole('away')}
 
           <div className="min-h-0 flex-1 overflow-hidden">
@@ -3985,11 +3987,6 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                       {currentPlayer ? `${currentPlayer.firstName} ${currentPlayer.lastName}` : 'open'}
                     </span>
                   </div>
-                  {subPosition === 1 && (
-                    <p className="mb-2 text-[9px] leading-snug text-white/35 text-center px-1">
-                      Records a pitching change in the play-by-play and updates who is P on the field. For past innings, use Log → edit Pitcher on individual plays.
-                    </p>
-                  )}
                   <div className="mb-2 grid grid-cols-2 gap-1">
                     {[
                       { id: game.awayTeamId, label: game.awayTeamName },
@@ -4596,9 +4593,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           )}
         </div>
 
-        <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-l border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex lg:items-start'}`}>
+        <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-l border-white/5 py-2 pl-1 pr-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
           {renderSideRole('home')}
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 w-full flex-1 overflow-hidden">
             {renderClubLineup('home')}
           </div>
         </div>
