@@ -24,6 +24,7 @@ import { lockScoringGame } from '../../lib/scoring-game-lock.js';
 import { gameTransitionError } from '../../lib/game-lifecycle.js';
 import {
   applyEvent,
+  defaultRunnerScoredReasons,
   inferBattingRunnerActors,
   initialGameState,
   isNumberedFielder,
@@ -76,6 +77,7 @@ function normalizeHalf(h: string | undefined): 'top' | 'bot' {
 
 /** Same rules as PUT /event — keeps box score / state from bad client payloads. */
 function normalizeIncomingRunScoring(body: {
+  eventType?: string;
   runsScored?: number;
   runnersScored?: number[];
   runnerScoredReasons?: string[];
@@ -95,7 +97,9 @@ function normalizeIncomingRunScoring(body: {
   if (rs.length !== runsScored) {
     return { ok: false, message: `runsScored (${runsScored}) must equal runnersScored length (${rs.length})` };
   }
-  const runnerScoredReasons = rr.length === 0 && rs.length > 0 ? rs.map(() => 'on_play') : rr;
+  const runnerScoredReasons = rr.length === 0 && rs.length > 0
+    ? defaultRunnerScoredReasons(String(body.eventType ?? ''), rs.length)
+    : rr;
   return { ok: true, runsScored, runnersScored: rs, runnerScoredReasons };
 }
 
@@ -2091,7 +2095,8 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         }
         // If reasons omitted, default to on_play for each scorer.
         if (rr.length === 0 && rs.length > 0 && 'runnerScoredReasons' in updates) {
-          updates.runnerScoredReasons = rs.map(() => 'on_play');
+          const eventType = String('eventType' in updates ? updates.eventType : existing.eventType ?? '');
+          updates.runnerScoredReasons = defaultRunnerScoredReasons(eventType, rs.length);
         }
       }
 
