@@ -2876,10 +2876,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         <div className="px-2 py-1.5 font-mono">
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             <div className="min-w-0">
-              <div className="text-[9px] uppercase tracking-wide text-white/45">Home</div>
+              <div className="text-[9px] uppercase tracking-wide text-white/45">Away</div>
               <div className="flex items-baseline gap-1.5">
-                <span className="text-xl font-bold tabular-nums leading-none">{gameState.homeScore}</span>
-                <span className="truncate text-[11px] font-semibold text-white/90">{game.homeTeamName}</span>
+                <span className="text-xl font-bold tabular-nums leading-none">{gameState.awayScore}</span>
+                <span className="truncate text-[11px] font-semibold text-white/90">{game.awayTeamName}</span>
               </div>
             </div>
             <div className="shrink-0 text-center px-1">
@@ -2898,10 +2898,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
               </div>
             </div>
             <div className="min-w-0 text-right">
-              <div className="text-[9px] uppercase tracking-wide text-white/45">Away</div>
+              <div className="text-[9px] uppercase tracking-wide text-white/45">Home</div>
               <div className="flex items-baseline justify-end gap-1.5">
-                <span className="truncate text-[11px] font-semibold text-white/90">{game.awayTeamName}</span>
-                <span className="text-xl font-bold tabular-nums leading-none">{gameState.awayScore}</span>
+                <span className="truncate text-[11px] font-semibold text-white/90">{game.homeTeamName}</span>
+                <span className="text-xl font-bold tabular-nums leading-none">{gameState.homeScore}</span>
               </div>
             </div>
           </div>
@@ -2930,9 +2930,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       <div className="hidden shrink-0 border-b border-white/20 bg-scoring-footer px-3 py-2 lg:block">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 font-mono">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 text-[10px] uppercase text-white/70">Home</span>
-            <span className="min-w-0 truncate text-sm font-semibold text-white">{game.homeTeamName}</span>
-            <span className="shrink-0 text-3xl font-bold tabular-nums text-white">{gameState.homeScore}</span>
+            <span className="shrink-0 text-[10px] uppercase text-white/70">Away</span>
+            <span className="min-w-0 truncate text-sm font-semibold text-white">{game.awayTeamName}</span>
+            <span className="shrink-0 text-3xl font-bold tabular-nums text-white">{gameState.awayScore}</span>
           </div>
           <div className="flex shrink-0 items-center gap-3">
             <div className="flex items-center gap-1.5">
@@ -2955,9 +2955,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
             </div>
           </div>
           <div className="flex min-w-0 items-center justify-end gap-3">
-            <span className="shrink-0 text-3xl font-bold tabular-nums text-white">{gameState.awayScore}</span>
-            <span className="min-w-0 truncate text-sm font-semibold text-white">{game.awayTeamName}</span>
-            <span className="shrink-0 text-[10px] uppercase text-white/70">Away</span>
+            <span className="shrink-0 text-3xl font-bold tabular-nums text-white">{gameState.homeScore}</span>
+            <span className="min-w-0 truncate text-sm font-semibold text-white">{game.homeTeamName}</span>
+            <span className="shrink-0 text-[10px] uppercase text-white/70">Home</span>
             <table className="shrink-0 font-mono text-[10px] leading-none text-white/70">
               <thead>
                 <tr className="text-white/35">
@@ -2999,10 +2999,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row ${isWizardFocus ? 'max-w-none' : 'max-w-6xl'}`}>
         {/* ── Lineups sidebar (hidden during wizards on desktop) ── */}
         <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-r border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
-          {renderSideRole('home')}
+          {renderSideRole('away')}
 
           <div className="min-h-0 flex-1 overflow-hidden">
-            {renderClubLineup('home')}
+            {renderClubLineup('away')}
           </div>
         </div>
 
@@ -4591,9 +4591,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         </div>
 
         <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-l border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
-          {renderSideRole('away')}
+          {renderSideRole('home')}
           <div className="min-h-0 flex-1 overflow-hidden">
-            {renderClubLineup('away')}
+            {renderClubLineup('home')}
           </div>
         </div>
       </div>
