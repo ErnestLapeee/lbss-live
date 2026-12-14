@@ -7,6 +7,9 @@ import {
   inningsFromOuts,
   outsFromInnings,
   pitchingInnings,
+  pitchingRatesFromOuts,
+  opponentAverage,
+  parseManualStatValue,
   type GameStatEvent,
   type PitchingEventInput,
 } from '../index.js';
@@ -267,3 +270,18 @@ assert(line([
   { ...half, eventNumber: 1, eventType: 'dropped_third_strike', outsRecorded: 1, batterId: 10 },
   { ...nextHomer, runsScored: 1, runnersScored: [11] },
 ], 7)?.earnedRuns === 1, 'a dropped strike thrown out at first counts as one actual out');
+
+{
+  const totals = { outs: outsFromInnings(4.2), earnedRuns: 2, hitsAllowed: 4, walksAllowed: 1,
+    strikeouts: 5, battersFaced: 20, homeRunsAllowed: 1, hitBatters: 1 };
+  const rates = pitchingRatesFromOuts(totals);
+  assert(totals.outs === 14 && rates.era === '3.86' && rates.whip === '1.07', '4.2 IP means fourteen outs');
+  assert(rates.fip === '5.03', 'FIP includes hit batters');
+  assert(rates.strikeoutRate === '9.6' && rates.walkRate === '1.9', 'rate aliases match per-nine season data');
+  assert(opponentAverage(4, 20, 1, 1) === '.222', 'all walks are already in BB');
+  const empty = pitchingRatesFromOuts({ ...totals, outs: 0, battersFaced: 0 });
+  assert(empty.era === null && empty.whip === null && empty.babip === null, 'no non-finite rates');
+  for (const field of ['innings', 'inningsPitched']) {
+    assert(parseManualStatValue(field, '999.2').ok && !parseManualStatValue(field, '1000').ok, 'game IP fits numeric(4,1)');
+  }
+}

@@ -2,17 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { db } from '../../db/index.js';
 import { games, leagueTeams, leagues, playerGamePitching, playerSeasons, seasons, standings, teams } from '../../db/schema/index.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { recomputeSeasonPitching } from '../../services/finalize-game.js';
-
-/** Drop stored pitching lines for every game in this age group, then rebuild the season totals. */
-async function clearCoachPitchStats(leagueId: number, seasonId: number) {
-  const rows = await db.select({ id: games.id }).from(games).where(eq(games.leagueId, leagueId));
-  const ids = rows.map((row) => row.id);
-  if (ids.length > 0) {
-    await db.delete(playerGamePitching).where(inArray(playerGamePitching.gameId, ids));
-  }
-  await recomputeSeasonPitching(seasonId);
-}
+import { lockSeasonStats, recomputeSeasonPitching } from '../../services/finalize-game.js';
 
 export async function adminLeaguesRoutes(app: FastifyInstance) {
   // GET / - list all leagues
@@ -270,36 +260,41 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
 
       const { seasonId, name, slug, sport, level, coachPitch } = request.body ?? {};
 
-      const [existing] = await db
-        .select({ seasonId: leagues.seasonId, coachPitch: leagues.coachPitch })
-        .from(leagues)
-        .where(eq(leagues.id, id))
-        .limit(1);
-      if (!existing) {
-        return reply.status(404).send({ message: 'League not found' });
+      if (coachPitch !== undefined && typeof coachPitch !== 'boolean') {
+        return reply.status(400).send({ message: 'Invalid coach pitch setting' });
       }
+      const result = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select({ seasonId: leagues.seasonId, coachPitch: leagues.coachPitch })
+          .from(leagues).where(eq(leagues.id, id)).for('update');
+        if (!existing) return { error: 'League not found', status: 404 } as const;
 
-      const [league] = await db
-        .update(leagues)
-        .set({
-          ...(seasonId !== undefined && { seasonId }),
-          ...(name !== undefined && { name }),
-          ...(slug !== undefined && { slug }),
-          ...(sport !== undefined && { sport }),
-          ...(level !== undefined && { level }),
-          ...(coachPitch !== undefined && { coachPitch: coachPitch === true }),
-        })
-        .where(eq(leagues.id, id))
-        .returning();
+        if (seasonId !== undefined && Number(seasonId) !== existing.seasonId) {
+          const [final] = await tx.select({ id: games.id }).from(games)
+            .where(and(eq(games.leagueId, id), eq(games.isFinalized, true))).limit(1);
+          if (final) return { error: 'A league with finalized games cannot move between seasons.', status: 409 } as const;
+        }
+        const [league] = await tx.update(leagues)
+          .set({
+            ...(seasonId !== undefined && { seasonId }),
+            ...(name !== undefined && { name }),
+            ...(slug !== undefined && { slug }),
+            ...(sport !== undefined && { sport }),
+            ...(level !== undefined && { level }),
+            ...(coachPitch !== undefined && { coachPitch: coachPitch === true }),
+          })
+          .where(eq(leagues.id, id)).returning();
 
-      if (!league) {
-        return reply.status(404).send({ message: 'League not found' });
-      }
-
-      if (coachPitch === true && existing.coachPitch !== true) {
-        await clearCoachPitchStats(id, existing.seasonId);
-      }
-
+        if (coachPitch === true && existing.coachPitch !== true) {
+          const scope = await lockSeasonStats(tx, id);
+          const ids = tx.select({ id: games.id }).from(games).where(eq(games.leagueId, id));
+          await tx.delete(playerGamePitching).where(inArray(playerGamePitching.gameId, ids));
+          await recomputeSeasonPitching(scope.seasonId, tx);
+        }
+        return { league };
+      });
+      if (result.status !== undefined) return reply.status(result.status).send({ message: result.error });
+      const { league } = result;
       return reply.send(league);
     } catch (err) {
       request.log.error(err);

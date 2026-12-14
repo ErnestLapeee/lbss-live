@@ -12,6 +12,7 @@ import {
   standings,
   teams,
   leagues,
+  seasons,
 } from '../db/schema/index.js';
 import { eq, and, sql, desc, inArray, notInArray } from 'drizzle-orm';
 import {
@@ -20,7 +21,7 @@ import {
   isNumberedFielder,
   pickoffCreditPlayerId,
 } from '@lbss/shared';
-import { firstRowFromExecute, rowsFromExecute } from '../lib/pg-result.js';
+import { rowsFromExecute } from '../lib/pg-result.js';
 import { lockScoringGame } from '../lib/scoring-game-lock.js';
 import { gameTransitionError } from '../lib/game-lifecycle.js';
 
@@ -328,7 +329,7 @@ export type GameLines = {
 };
 
 /** Build the actual persisted values once, including fielding stints and decisions.
- * Both callers supply active events in event-number order.
+ * Supply active events in event-number order.
  */
 function prepareGameLines(
   game: StatGame,
@@ -584,7 +585,7 @@ function prepareGameLines(
       doublePlays, triplePlays, passedBalls, catcherStolenBases, catcherCaughtStealing, pickoffs,
     });
   }
-  return { lines, playScore: built.playScore, manualAdjustment: built.manualAdjustment, scoreMismatch: built.scoreMismatch };
+  return lines;
 }
 
 /** Caller owns the scoring lock and transaction. Each list has a single row per player. */
@@ -651,8 +652,8 @@ export async function finalizeGameInTransaction(
     .where(eq(gameLineups.gameId, gameId))
     .orderBy(gameLineups.id);
 
-  const coachPitch = await leagueUsesCoachPitch(conn, game.leagueId);
-  const { lines } = prepareGameLines(game, events, lineups, coachPitch);
+  const { seasonId, coachPitch } = await lockSeasonStats(conn, game.leagueId);
+  const lines = prepareGameLines(game, events, lineups, coachPitch);
   await replaceGameLines(conn, gameId, lines);
 
   /* ── Lock game before aggregate recompute so this game is included in season totals. ── */
@@ -670,19 +671,9 @@ export async function finalizeGameInTransaction(
   }
 
   /* ── Recompute season aggregates ── */
-  const seasonResult = await conn.execute(
-    sql`SELECT s.id FROM seasons s JOIN leagues l ON l.season_id = s.id WHERE l.id = ${game.leagueId} LIMIT 1`
-  );
-  const seasonIdVal = firstRowFromExecute<{ id: number }>(seasonResult)?.id;
-
-  if (seasonIdVal) {
-    await recomputeSeasonBatting(seasonIdVal, conn);
-    await recomputeSeasonPitching(seasonIdVal, conn);
-    await recomputeSeasonFielding(seasonIdVal, conn);
-  } else {
-    throw new Error(`Could not find seasonId for leagueId=${game.leagueId}. Season stats were not recomputed.`);
-  }
-
+  await recomputeSeasonBatting(seasonId, conn);
+  await recomputeSeasonPitching(seasonId, conn);
+  await recomputeSeasonFielding(seasonId, conn);
   await recomputeStandings(game.leagueId, conn);
 
   if (options?.beforeCommitHook) {
@@ -692,7 +683,7 @@ export async function finalizeGameInTransaction(
   return {
     success: true,
     gameId,
-    seasonRecomputed: !!seasonIdVal,
+    seasonRecomputed: true,
     homeScore: game.homeScore ?? 0,
     awayScore: game.awayScore ?? 0,
   };
@@ -735,14 +726,23 @@ function resolvePitcherOfRecord(
   return bestId;
 }
 
-async function leagueUsesCoachPitch(conn: ScoringDbConnection, leagueId: number | null | undefined): Promise<boolean> {
-  if (leagueId == null) return false;
-  const [row] = await conn
-    .select({ coachPitch: leagues.coachPitch })
-    .from(leagues)
-    .where(eq(leagues.id, leagueId))
-    .limit(1);
-  return row?.coachPitch === true;
+/**
+ * All game writers take the game lock first, then the league and season.
+ * Hold the league setting stable while writing game lines. A separate season
+ * lock statement lets subsequent READ COMMITTED queries see the previous
+ * writer's totals even when that writer finalized a different game.
+ */
+export async function lockSeasonStats(
+  conn: ScoringDbConnection, leagueId: number,
+): Promise<{ seasonId: number; coachPitch: boolean }> {
+  const [league] = await conn
+    .select({ seasonId: leagues.seasonId, coachPitch: leagues.coachPitch })
+    .from(leagues).where(eq(leagues.id, leagueId)).for('share');
+  if (!league) throw new Error('Missing league for game statistics');
+  const [season] = await conn.select({ id: seasons.id }).from(seasons)
+    .where(eq(seasons.id, league.seasonId)).for('no key update');
+  if (!season) throw new Error('Missing season for game statistics');
+  return { seasonId: season.id, coachPitch: league.coachPitch === true };
 }
 
 function pitcherDecisions(

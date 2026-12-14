@@ -1,3 +1,4 @@
+import { pitchingRatesFromOuts } from '@lbss/shared';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../../db/index.js';
 import {
@@ -74,35 +75,6 @@ function computeBattingRates(t: {
     babip: babipDenom > 0 ? ((h - hr) / babipDenom).toFixed(3) : null,
     runsCreated: rc > 0 ? rc.toFixed(1) : null,
     gpa: (obp > 0 || slg > 0) ? gpa.toFixed(3) : null,
-  };
-}
-
-function computePitchingRates(t: {
-  inningsPitched: number; earnedRuns: number; hitsAllowed: number; walksAllowed: number;
-  strikeouts: number; battersFaced: number; atBats: number; homeRunsAllowed: number;
-  hitBatters?: number | null;
-}) {
-  const ip = typeof t.inningsPitched === 'string' ? parseFloat(t.inningsPitched) : (t.inningsPitched ?? 0);
-  const er = t.earnedRuns ?? 0;
-  const h = t.hitsAllowed ?? 0;
-  const bb = t.walksAllowed ?? 0;
-  const k = t.strikeouts ?? 0;
-  const bf = t.battersFaced ?? 0;
-  const ab = t.atBats ?? 0;
-  const hr = t.homeRunsAllowed ?? 0;
-  const hb = t.hitBatters ?? 0;
-  const gi = ip > 0 ? 9 : 0;
-  const babipDenom = bf - k - hr - bb - hb;
-  return {
-    era: ip > 0 ? ((er / ip) * 9).toFixed(2) : null,
-    whip: ip > 0 ? ((bb + h) / ip).toFixed(2) : null,
-    strikeoutRate: ip > 0 ? (k / ip).toFixed(1) : null,
-    walkRate: ip > 0 ? (bb / ip).toFixed(1) : null,
-    k9: ip > 0 ? ((k / ip) * 9).toFixed(1) : null,
-    bb9: ip > 0 ? ((bb / ip) * 9).toFixed(1) : null,
-    h9: ip > 0 ? ((h / ip) * 9).toFixed(1) : null,
-    fip: ip > 0 ? (3.1 + (13 * hr + 3 * bb - 2 * k) / ip).toFixed(2) : null,
-    babip: babipDenom > 0 ? ((h - hr) / babipDenom).toFixed(3) : (ab > 0 ? ((h - hr) / (ab - k - hr)).toFixed(3) : null),
   };
 }
 
@@ -1011,16 +983,13 @@ export async function statsRoutes(app: FastifyInstance) {
       const result = Array.isArray(raw) ? raw.map((row: unknown) => {
         const r = row as Record<string, number | string | null>;
         const outs = Number(r.total_outs ?? 0);
-        const ip = outs / 3;
-        const ab = outs + Number(r.hits_allowed ?? 0) - Number(r.strikeouts ?? 0) - Number(r.home_runs_allowed ?? 0);
-        const rates = computePitchingRates({
-          inningsPitched: ip,
+        const rates = pitchingRatesFromOuts({
+          outs,
           earnedRuns: Number(r.earned_runs ?? 0),
           hitsAllowed: Number(r.hits_allowed ?? 0),
           walksAllowed: Number(r.walks_allowed ?? 0),
           strikeouts: Number(r.strikeouts ?? 0),
           battersFaced: Number(r.batters_faced ?? 0),
-          atBats: ab,
           homeRunsAllowed: Number(r.home_runs_allowed ?? 0),
           hitBatters: Number(r.hit_batters ?? 0),
         });

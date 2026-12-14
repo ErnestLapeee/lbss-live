@@ -5,10 +5,9 @@ export function parseManualStatValue(field: string, value: unknown): ParsedStat 
   const text = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
   if (field === 'innings' || field === 'inningsPitched') {
     // Baseball's fractional digit counts outs, not tenths of an inning.
-    const digits = field === 'innings' ? 3 : 4;
     const match = /^(\d+)(?:\.([012]))?$/.exec(text);
-    if (!match || Number(match[1]) >= 10 ** digits) {
-      return { ok: false, message: 'Enter innings as a whole number or with .1 / .2 for outs (e.g. 4.2).' };
+    if (!match || Number(match[1]) >= 1000) {
+      return { ok: false, message: 'Enter 0–999 innings with optional .1 or .2 for outs (e.g. 4.2).' };
     }
     return { ok: true, value: `${Number(match[1])}.${match[2] ?? '0'}` };
   }
