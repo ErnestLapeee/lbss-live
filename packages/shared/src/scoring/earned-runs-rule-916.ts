@@ -2,8 +2,9 @@
  * Earned run allocation aligned with MLB Official Baseball Rules (Rule 9.16).
  *
  * Strategy:
- * 1. When `runnerScoredReasons` has one entry per run scored on the play, trust per-run
- *    tagging (earned unless reason is in the unearned set).
+ * 1. When `runnerScoredReasons` has one entry per run, trust a specific tag. The generic
+ *    `on_play` tag is what the scorer saves when no reason was chosen, so a passed ball,
+ *    error, or advance on error still makes that run unearned.
  * 2. Otherwise infer using errorsOnPlay and event type, and the inning-reconstruction
  *    cutoff: plays strictly after the point where the defense would have recorded three outs
  *    absent prolonging errors score no earned runs.
@@ -32,6 +33,34 @@ const NON_PA_UNEARNED_WITHOUT_REASONS = new Set([
   'defensive_indifference',
 ]);
 
+/** Event types whose runs are unearned unless the scorer picked a more specific earned tag. */
+const UNEARNED_EVENT_TYPES = new Set<string>([
+  ...UNEARNED_REASONS,
+  ...ERROR_EVENT_TYPES,
+  ...NON_PA_UNEARNED_WITHOUT_REASONS,
+]);
+
+function isGenericRunReason(reason: string | null | undefined): boolean {
+  const tag = (reason ?? '').trim();
+  return tag === '' || tag === 'on_play';
+}
+
+/** A blank or "on the play" tag inherits the event. A chosen tag is kept. */
+export function effectiveRunReason(reason: string | null | undefined, eventType: string): string {
+  if (!isGenericRunReason(reason) && reason) return reason.trim();
+  return UNEARNED_EVENT_TYPES.has(eventType) ? eventType : 'on_play';
+}
+
+export function defaultRunnerScoredReasons(eventType: string, count: number): string[] {
+  return Array.from({ length: count }, () => effectiveRunReason('on_play', eventType));
+}
+
+function runIsUnearned(reason: string | null | undefined, eventType: string): boolean {
+  return UNEARNED_REASONS.has(effectiveRunReason(reason, eventType)) || (
+    isGenericRunReason(reason) && ERROR_EVENT_TYPES.has(eventType)
+  );
+}
+
 export interface EventLike916 {
   eventNumber: number;
   inning: number;
@@ -54,8 +83,7 @@ function earnedRunsFromPlayFallback(
   if (reasons.length > 0) {
     let earned = 0;
     for (let i = 0; i < runsScored; i++) {
-      const reason = reasons[i] || 'on_play';
-      if (!UNEARNED_REASONS.has(reason)) earned++;
+      if (!runIsUnearned(reasons[i], ctx.eventType)) earned++;
     }
     return earned;
   }
@@ -100,8 +128,7 @@ function earnedRunsOneEvent(
   if (reasons.length === runs) {
     let earned = 0;
     for (let i = 0; i < runs; i++) {
-      const reason = reasons[i] || 'on_play';
-      if (!UNEARNED_REASONS.has(reason)) earned++;
+      if (!runIsUnearned(reasons[i], e.eventType)) earned++;
     }
     // After reconstruction third out, no runs can be earned (inning over without the mistake chain).
     if (cutoff != null && e.eventNumber > cutoff) return 0;

@@ -137,6 +137,66 @@ const pbBetween = aggregatePitchingStatsByPitcher([
 ]);
 assert(pbBetween.get(11)?.earnedRuns === 0, 'passed_ball without reasons stays unearned (catcher responsibility convention)');
 
+const genericTag = aggregatePitchingStatsByPitcher([
+  {
+    eventNumber: 1,
+    eventType: 'passed_ball',
+    inning: 1,
+    half: 'top',
+    pitcherId: 12,
+    runsScored: 1,
+    outsRecorded: 0,
+    runnerScoredReasons: ['on_play'],
+    errorsOnPlay: 0,
+  },
+  {
+    eventNumber: 2,
+    eventType: 'advance_on_error',
+    inning: 1,
+    half: 'bot',
+    pitcherId: 12,
+    runsScored: 2,
+    outsRecorded: 0,
+    runnerScoredReasons: ['on_play', 'on_play'],
+    errorsOnPlay: 0,
+  },
+  {
+    eventNumber: 3,
+    eventType: 'error',
+    inning: 2,
+    half: 'top',
+    pitcherId: 12,
+    runsScored: 1,
+    outsRecorded: 0,
+    runnerScoredReasons: ['on_play'],
+    errorsOnPlay: 1,
+  },
+  {
+    eventNumber: 4,
+    eventType: 'wild_pitch',
+    inning: 2,
+    half: 'bot',
+    pitcherId: 12,
+    runsScored: 1,
+    outsRecorded: 0,
+    runnerScoredReasons: ['on_play'],
+    errorsOnPlay: 0,
+  },
+  {
+    eventNumber: 5,
+    eventType: 'single',
+    inning: 3,
+    half: 'top',
+    pitcherId: 12,
+    runsScored: 1,
+    outsRecorded: 0,
+    runnerScoredReasons: ['on_play'],
+    errorsOnPlay: 0,
+  },
+]);
+assert(genericTag.get(12)?.runsAllowed === 6, 'generic tags still charge every run');
+assert(genericTag.get(12)?.earnedRuns === 2, 'on_play does not earn a passed ball, error, or advance on error; a wild pitch and a single stay earned');
+
 // Rule 9.16 — runs scoring after clean third out (extra chances / inning reconstruction)
 const extendedInning = aggregatePitchingStatsByPitcher([
   {
