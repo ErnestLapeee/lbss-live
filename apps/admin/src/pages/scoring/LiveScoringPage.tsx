@@ -1384,28 +1384,35 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     }
   };
 
-  const finishHitLocation = () => { if (selectedEvent) checkRunners(selectedEvent); };
+  const finishHitLocation = (hitSpot?: { x: number | null; y: number | null }) => {
+    if (!selectedEvent) return;
+    if (hitSpot) {
+      setHitLocationX(hitSpot.x);
+      setHitLocationY(hitSpot.y);
+    }
+    checkRunners(selectedEvent, hitSpot);
+  };
 
-  const checkRunners = (eventType: string) => {
+  const checkRunners = (eventType: string, hitSpot?: { x: number | null; y: number | null }) => {
     if (!gameState) return;
     const hasRunners = gameState.bases.first || gameState.bases.second || gameState.bases.third;
 
     // If the batter makes the third out, runner movement cannot change the live state.
     // Runner-made third outs still go through runner resolution because run timing can matter.
     if (OUT_EVENTS.includes(eventType) && gameState.outs + 1 >= 3) {
-      submitPlay(eventType, [], fieldingPositions);
+      submitPlay(eventType, [], fieldingPositions, undefined, hitSpot);
       return;
     }
 
     // Walks / HBP / IBB: auto-advance forced runners, no questions needed
     if (['walk', 'hit_by_pitch', 'intentional_walk'].includes(eventType)) {
-      submitPlay(eventType, [], fieldingPositions);
+      submitPlay(eventType, [], fieldingPositions, undefined, hitSpot);
       return;
     }
 
     // HR / inside-park HR: all runners + batter score automatically
     if (eventType === 'home_run' || eventType === 'inside_park_hr') {
-      submitPlay(eventType, [], fieldingPositions);
+      submitPlay(eventType, [], fieldingPositions, undefined, hitSpot);
       return;
     }
 
@@ -1417,7 +1424,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         setStep('batter_advance');
         return;
       }
-      submitPlay(eventType, [], fieldingPositions);
+      submitPlay(eventType, [], fieldingPositions, undefined, hitSpot);
       return;
     }
 
@@ -1805,7 +1812,8 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     eventType: string,
     runners: RunnerQuestion[],
     fielding: number[],
-    batterDestOverride?: 'first' | 'second' | 'third' | 'home'
+    batterDestOverride?: 'first' | 'second' | 'third' | 'home',
+    hitSpot?: { x: number | null; y: number | null },
   ) => {
     if (!currentBatter || currentBatter.playerId == null || !gameState || submitting) return;
     if ((currentBatter.bats || '').trim().toUpperCase() === 'S' && !switchBatSide) {
@@ -1965,7 +1973,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         eventType, batterId: currentBatter.playerId, pitcherId: currentPitcher?.playerId,
         inning: gameState.inning, half: gameState.half, rbi, runsScored, outsRecorded,
         balls, strikes, runnerFirstId, runnerSecondId, runnerThirdId, runnersScored, runnerScoredReasons, fieldingSequence, eventDetail: detail,
-        hitLocationX, hitLocationY, hitType, hitHardness,
+        hitLocationX: hitSpot ? hitSpot.x : hitLocationX,
+        hitLocationY: hitSpot ? hitSpot.y : hitLocationY,
+        hitType, hitHardness,
         putoutFielderIds: uniqNums(putoutFielderIds), assistFielderIds: uniqNums(assistFielderIds), errorFielderIds: uniqueErrorFielderIds,
         errorsOnPlay,
         ...(paSide ? { batterSide: paSide } : {}),
@@ -3256,19 +3266,26 @@ function needsRunnerAdvanceErrorFieldingPrompt(
               </div>
             )}
 
-            {/* HIT LOCATION step */}
+            {/* HIT LOCATION step — full-screen on a phone so the square field can be tapped precisely */}
             {step === 'hit_location' && (
-              <div className="bg-scoring-panel rounded-xl border border-white/10 p-3">
-                <div className="flex justify-center mb-2">
-                  <svg viewBox="0 0 300 200" className="w-full max-w-xl cursor-crosshair"
-                    onClick={(e) => {
+              <div className="fixed inset-0 z-40 flex min-h-0 flex-col overflow-hidden bg-scoring-canvas pt-[env(safe-area-inset-top)] lg:static lg:inset-auto lg:z-auto lg:flex-1 lg:rounded-xl lg:border lg:border-white/10 lg:bg-scoring-panel lg:pt-0">
+                <div className="relative min-h-0 flex-1" style={{ containerType: 'size' }}>
+                  <svg
+                    viewBox="36 -6 228 228"
+                    preserveAspectRatio="xMidYMid meet"
+                    className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-crosshair touch-none"
+                    style={{ width: 'min(100cqw, 100cqh)', height: 'min(100cqw, 100cqh)' }}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
                       const svg = e.currentTarget;
-                      const rect = svg.getBoundingClientRect();
-                      const x = ((e.clientX - rect.left) / rect.width) * 300;
-                      const y = ((e.clientY - rect.top) / rect.height) * 200;
-                      setHitLocationX(Math.round(x * 10) / 10);
-                      setHitLocationY(Math.round(y * 10) / 10);
-                    }}>
+                      const ctm = svg.getScreenCTM();
+                      if (!ctm) return;
+                      const loc = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+                      if (!Number.isFinite(loc.x) || !Number.isFinite(loc.y)) return;
+                      setHitLocationX(Math.round(loc.x * 10) / 10);
+                      setHitLocationY(Math.round(loc.y * 10) / 10);
+                    }}
+                  >
                     <defs>
                       <radialGradient id="hlFg" cx="50%" cy="82%" r="58%">
                         <stop offset="0%" stopColor="#1b5e30" />
@@ -3308,32 +3325,34 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                     )}
                   </svg>
                 </div>
-                <div className="mb-2">
-                  <p className="text-[9px] text-white/30 uppercase font-bold mb-1">Hit Type</p>
-                  <div className="flex gap-1">
-                    {(['grounder', 'line_drive', 'fly_ball', 'pop_up'] as const).map(t => (
-                      <button key={t} onClick={() => setHitType(t)}
-                        className={`flex-1 py-2 text-[10px] font-bold rounded-lg uppercase transition-all ${hitType === t ? 'bg-white/20 text-white border border-white/30' : 'bg-white/5 text-white/50 hover:bg-white/10 border border-white/[0.06]'}`}>
-                        {t.replace(/_/g, ' ')}
-                      </button>
-                    ))}
+                <div className="shrink-0 space-y-1.5 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 lg:px-3 lg:pb-3">
+                  <div>
+                    <p className="mb-1 text-[9px] font-bold uppercase text-white/30">Hit Type</p>
+                    <div className="flex gap-1">
+                      {(['grounder', 'line_drive', 'fly_ball', 'pop_up'] as const).map(t => (
+                        <button key={t} type="button" onClick={() => setHitType(t)}
+                          className={`min-h-9 flex-1 rounded-lg py-1.5 text-[10px] font-bold uppercase transition-all ${hitType === t ? 'border border-white/30 bg-white/20 text-white' : 'border border-white/[0.06] bg-white/5 text-white/50 hover:bg-white/10'}`}>
+                          {t.replace(/_/g, ' ')}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-                <div className="mb-3">
-                  <p className="text-[9px] text-white/30 uppercase font-bold mb-1">Hardness</p>
-                  <div className="flex gap-1">
-                    {(['soft', 'medium', 'hard'] as const).map(h => (
-                      <button key={h} onClick={() => setHitHardness(h)}
-                        className={`flex-1 py-2 text-[10px] font-bold rounded-lg uppercase transition-all ${hitHardness === h ? 'bg-white/20 text-white border border-white/30' : 'bg-white/5 text-white/50 hover:bg-white/10 border border-white/[0.06]'}`}>
-                        {h}
-                      </button>
-                    ))}
+                  <div>
+                    <p className="mb-1 text-[9px] font-bold uppercase text-white/30">Hardness</p>
+                    <div className="flex gap-1">
+                      {(['soft', 'medium', 'hard'] as const).map(h => (
+                        <button key={h} type="button" onClick={() => setHitHardness(h)}
+                          className={`min-h-9 flex-1 rounded-lg py-1.5 text-[10px] font-bold uppercase transition-all ${hitHardness === h ? 'border border-white/30 bg-white/20 text-white' : 'border border-white/[0.06] bg-white/5 text-white/50 hover:bg-white/10'}`}>
+                          {h}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-                <div className="flex gap-2">
-                  <button onClick={cancelWizard} className="flex-1 py-2.5 text-white/40 text-xs font-bold uppercase hover:text-white/60">SKIP</button>
-                  <button onClick={finishHitLocation}
-                    className="flex-1 py-2.5 bg-green-700 hover:bg-green-600 text-white text-xs font-bold rounded-lg uppercase transition-colors">NEXT</button>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => finishHitLocation({ x: null, y: null })} className="min-h-12 flex-1 py-2.5 text-xs font-bold uppercase text-white/40 hover:text-white/60">SKIP</button>
+                    <button type="button" onClick={() => finishHitLocation()}
+                      className="min-h-12 flex-1 rounded-lg bg-green-700 py-2.5 text-xs font-bold uppercase text-white transition-colors hover:bg-green-600">NEXT</button>
+                  </div>
                 </div>
               </div>
             )}
