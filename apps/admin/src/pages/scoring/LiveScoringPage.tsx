@@ -2724,6 +2724,60 @@ function needsRunnerAdvanceErrorFieldingPrompt(
     else if (action === 'misc') setStep('misc');
   };
 
+  const ordersFor = (lineup: LineupEntry[]) => {
+    const active = lineup.filter((entry) => entry.isActive);
+    if (youthGame) {
+      const orders = [...new Set(active.map((entry) => entry.battingOrder))].sort((a, b) => a - b);
+      return orders.length > 0 ? orders : [1];
+    }
+    return Array.from({ length: 9 }, (_, index) => index + 1);
+  };
+
+  const renderClubLineup = (side: 'home' | 'away') => {
+    const lineup = side === 'home' ? homeLineup : awayLineup;
+    const teamId = side === 'home' ? game.homeTeamId : game.awayTeamId;
+    const teamName = side === 'home' ? game.homeTeamName : game.awayTeamName;
+    const battingHere = battingSide === side;
+    return (
+      <div>
+        <div className="mb-0.5 px-1 text-[9px] font-bold uppercase tracking-wider text-white/30">{teamName}</div>
+        {ordersFor(lineup).map((slot) => {
+          const entry = lineup.find((row) => row.isActive && row.battingOrder === slot);
+          const isCurrent = battingHere && slot === battingOrderSlot;
+          return (
+            <div
+              key={`${side}-${slot}`}
+              onClick={() => {
+                if (!entry) return;
+                setSubTeamId(teamId);
+                setSubPosition(null);
+                setSubBattingSlot(slot);
+                setStep('sub_offense');
+              }}
+              className={`flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-[11px] ${isCurrent ? 'border border-amber-500/20 bg-amber-500/15' : 'hover:bg-white/5'}`}
+            >
+              <span className={`w-3 shrink-0 text-xs text-amber-400 ${isCurrent ? '' : 'invisible'}`}>▸</span>
+              <span className={`w-4 shrink-0 text-right font-mono tabular-nums ${isCurrent ? 'font-bold text-amber-400' : 'text-white/25'}`}>{slot}</span>
+              {entry && entry.playerId != null ? (
+                <>
+                  <JerseyBadge value={jerseyFor(entry.playerId)} active={isCurrent} />
+                  <span className={`min-w-0 flex-1 truncate ${isCurrent ? 'font-bold text-white' : 'text-white/70'}`}>
+                    {entry.firstName.charAt(0)}. {entry.lastName}
+                  </span>
+                  <span className="text-[10px] text-white/40">{entry.position != null ? POS_LABELS[entry.position] : '—'}</span>
+                </>
+              ) : (
+                <span className="text-[10px] italic text-white/15">(empty)</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const inningCount = Math.max(gameState.homeLineScore.length, gameState.awayLineScore.length, 1);
+
   return (
     <div className="scoring-app flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden bg-scoring-canvas text-white">
       {(pendingPlays > 0 || uploadProblem) && (
@@ -2758,10 +2812,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         <div className="px-2 py-1.5 font-mono">
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             <div className="min-w-0">
-              <div className="text-[9px] uppercase tracking-wide text-white/45">Visitor</div>
+              <div className="text-[9px] uppercase tracking-wide text-white/45">Home</div>
               <div className="flex items-baseline gap-1.5">
-                <span className="text-xl font-bold tabular-nums leading-none">{gameState.awayScore}</span>
-                <span className="truncate text-[11px] font-semibold text-white/90">{game.awayTeamName}</span>
+                <span className="text-xl font-bold tabular-nums leading-none">{gameState.homeScore}</span>
+                <span className="truncate text-[11px] font-semibold text-white/90">{game.homeTeamName}</span>
               </div>
             </div>
             <div className="shrink-0 text-center px-1">
@@ -2780,10 +2834,10 @@ function needsRunnerAdvanceErrorFieldingPrompt(
               </div>
             </div>
             <div className="min-w-0 text-right">
-              <div className="text-[9px] uppercase tracking-wide text-white/45">Home</div>
+              <div className="text-[9px] uppercase tracking-wide text-white/45">Away</div>
               <div className="flex items-baseline justify-end gap-1.5">
-                <span className="truncate text-[11px] font-semibold text-white/90">{game.homeTeamName}</span>
-                <span className="text-xl font-bold tabular-nums leading-none">{gameState.homeScore}</span>
+                <span className="truncate text-[11px] font-semibold text-white/90">{game.awayTeamName}</span>
+                <span className="text-xl font-bold tabular-nums leading-none">{gameState.awayScore}</span>
               </div>
             </div>
           </div>
@@ -2809,53 +2863,70 @@ function needsRunnerAdvanceErrorFieldingPrompt(
         </div>
       </div>
 
-      <div className="hidden shrink-0 border-b border-white/20 bg-scoring-footer px-4 py-2.5 lg:block">
-        <div className="mx-auto flex max-w-6xl flex-col gap-2 font-mono text-sm font-bold sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 sm:flex sm:flex-wrap sm:items-center sm:gap-6">
-            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-              <span className="w-9 shrink-0 text-[10px] uppercase text-white/70 sm:w-12 sm:text-xs">Visitor</span>
-              <span className="min-w-0 truncate text-xs font-semibold text-white sm:text-sm">{game.awayTeamName}</span>
-              <span className="ml-auto shrink-0 text-2xl tabular-nums text-white sm:text-3xl">{gameState.awayScore}</span>
-            </div>
-            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-              <span className="w-9 shrink-0 text-[10px] uppercase text-white/70 sm:w-12 sm:text-xs">Home</span>
-              <span className="min-w-0 truncate text-xs font-semibold text-white sm:text-sm">{game.homeTeamName}</span>
-              <span className="ml-auto shrink-0 text-2xl tabular-nums text-white sm:text-3xl">{gameState.homeScore}</span>
-            </div>
+      <div className="hidden shrink-0 border-b border-white/20 bg-scoring-footer px-3 py-2 lg:block">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 font-mono">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 text-[10px] uppercase text-white/70">Home</span>
+            <span className="min-w-0 truncate text-sm font-semibold text-white">{game.homeTeamName}</span>
+            <span className="shrink-0 text-3xl font-bold tabular-nums text-white">{gameState.homeScore}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          <div className="flex shrink-0 items-center gap-3">
             <div className="flex items-center gap-1.5">
-              <span className="text-white/70 text-xs">INN</span>
-              <span className="text-white text-base">{gameState.half === 'top' ? '▲' : '▼'} {gameState.inning}</span>
+              <span className="text-xs text-white/70">INN</span>
+              <span className="text-base font-bold text-white">{gameState.half === 'top' ? '▲' : '▼'} {gameState.inning}</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <span className="text-white/70 text-xs">OUTS</span>
+              <span className="text-xs text-white/70">OUTS</span>
               <div className="flex gap-1">
-                {[0,1,2].map(i => <div key={i} className={`w-3.5 h-3.5 rounded-full border ${i < gameState.outs ? 'bg-red-500 border-red-300' : 'border-white/35'}`} />)}
+                {[0, 1, 2].map(i => <div key={i} className={`h-3.5 w-3.5 rounded-full border ${i < gameState.outs ? 'border-red-300 bg-red-500' : 'border-white/35'}`} />)}
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1"><span className="text-white/70 text-xs">B</span>
-                {[0,1,2,3].map(i => <div key={i} className={`w-3 h-3 rounded-full ${i < balls ? 'bg-green-400' : 'bg-white/25'}`} />)}
+              <div className="flex items-center gap-1"><span className="text-xs text-white/70">B</span>
+                {[0, 1, 2, 3].map(i => <div key={i} className={`h-3 w-3 rounded-full ${i < balls ? 'bg-green-400' : 'bg-white/25'}`} />)}
               </div>
-              <div className="flex items-center gap-1"><span className="text-white/70 text-xs">S</span>
-                {[0,1,2].map(i => <div key={i} className={`w-3 h-3 rounded-full ${i < strikes ? 'bg-yellow-300' : 'bg-white/25'}`} />)}
+              <div className="flex items-center gap-1"><span className="text-xs text-white/70">S</span>
+                {[0, 1, 2].map(i => <div key={i} className={`h-3 w-3 rounded-full ${i < strikes ? 'bg-yellow-300' : 'bg-white/25'}`} />)}
               </div>
             </div>
           </div>
-          <div className="mx-auto mt-2 flex max-w-6xl items-center gap-2 border-t border-white/10 pt-2">
-            <JerseyBadge value={currentBatter ? jerseyFor(currentBatter.playerId) : ''} active />
-            <span className="min-w-0 truncate text-sm font-bold">
-              <span className="mr-1.5 font-mono text-amber-200">BO {battingOrderSlot}</span>
-              {currentBatter ? `${currentBatter.firstName} ${currentBatter.lastName}` : <span className="italic text-white/40">empty slot</span>}
-            </span>
-            {currentPitcher && (
-              <span className="ml-auto flex min-w-0 items-center gap-2 text-sm text-white/75">
-                <span className="text-[10px] font-bold uppercase text-white/40">P</span>
-                <JerseyBadge value={jerseyFor(currentPitcher.playerId)} />
-                <span className="truncate">{currentPitcher.firstName.charAt(0)}. {currentPitcher.lastName}</span>
-              </span>
-            )}
+          <div className="flex min-w-0 items-center justify-end gap-3">
+            <span className="shrink-0 text-3xl font-bold tabular-nums text-white">{gameState.awayScore}</span>
+            <span className="min-w-0 truncate text-sm font-semibold text-white">{game.awayTeamName}</span>
+            <span className="shrink-0 text-[10px] uppercase text-white/70">Away</span>
+            <table className="shrink-0 font-mono text-[10px] leading-none text-white/70">
+              <thead>
+                <tr className="text-white/35">
+                  <th className="w-7" />
+                  {Array.from({ length: inningCount }, (_, i) => (
+                    <th key={i} className="w-3.5 pb-0.5 text-center font-normal">{i + 1}</th>
+                  ))}
+                  <th className="pb-0.5 pl-1 text-center font-bold">R</th>
+                  <th className="pb-0.5 text-center font-normal">H</th>
+                  <th className="pb-0.5 text-center font-normal">E</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="py-0.5 pr-1 text-left text-white/45">{game.homeTeamName?.slice(0, 4)}</td>
+                  {Array.from({ length: inningCount }, (_, i) => (
+                    <td key={i} className="text-center">{gameState.homeLineScore[i] ?? ''}</td>
+                  ))}
+                  <td className="pl-1 text-center font-bold text-white">{gameState.homeScore}</td>
+                  <td className="text-center text-white/40">{boxHitsErrors.homeHits}</td>
+                  <td className="text-center text-white/40">{boxHitsErrors.homeErrors}</td>
+                </tr>
+                <tr>
+                  <td className="py-0.5 pr-1 text-left text-white/45">{game.awayTeamName?.slice(0, 4)}</td>
+                  {Array.from({ length: inningCount }, (_, i) => (
+                    <td key={i} className="text-center">{gameState.awayLineScore[i] ?? ''}</td>
+                  ))}
+                  <td className="pl-1 text-center font-bold text-white">{gameState.awayScore}</td>
+                  <td className="text-center text-white/40">{boxHitsErrors.awayHits}</td>
+                  <td className="text-center text-white/40">{boxHitsErrors.awayErrors}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -2863,7 +2934,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       {/* ── Main content: stack on phone/tablet, row on lg+ ── */}
       <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row ${isWizardFocus ? 'max-w-none' : 'max-w-6xl'}`}>
         {/* ── Lineups sidebar (hidden during wizards on desktop) ── */}
-        <div className={`hidden w-full shrink-0 border-b border-white/10 px-2 py-2 lg:max-h-none lg:w-52 lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-white/5 ${isWizardFocus ? '' : 'lg:block'}`}>
+        <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-r border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
           <div className="mb-3 grid grid-cols-1 gap-2">
           {/* Current batter highlight */}
           <div className="bg-scoring-card rounded-lg px-3 py-2 border border-white/5 lg:mb-0">
@@ -2906,62 +2977,8 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           )}
           </div>
 
-          {/* Batting + defensive lineups (desktop sidebar) */}
-          <div className="overflow-y-auto overscroll-contain">
-          {/* Batting lineup */}
-          <div className="mb-3">
-            <div className="text-[9px] text-white/30 font-bold uppercase tracking-wider px-1 mb-0.5">
-              {battingSide === 'away' ? game.awayTeamName : game.homeTeamName}
-            </div>
-            {(youthGame
-              ? (battingOrders.length ? battingOrders : [1])
-              : Array.from({ length: 9 }, (_, i) => i + 1)
-            ).map((slot) => {
-              const entry = battingLineup.find(l => l.battingOrder === slot);
-              const isCurrent = slot === battingOrderSlot;
-              return (
-                <div
-                  key={slot}
-                  onClick={() => {
-                    if (!entry) return;
-                    setSubTeamId(battingTeamId ?? null);
-                    setSubPosition(null);
-                    setSubBattingSlot(slot);
-                    setStep('sub_offense');
-                  }}
-                  className={`flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer text-[11px] ${isCurrent ? 'bg-amber-500/15 border border-amber-500/20' : 'hover:bg-white/5'}`}
-                >
-                  {isCurrent && <span className="text-amber-400 text-xs">▸</span>}
-                  <span className={`font-mono w-4 shrink-0 text-right tabular-nums ${isCurrent ? 'text-amber-400 font-bold' : 'text-white/25'}`}>{slot}</span>
-                  {entry ? (
-                    <>
-                      <JerseyBadge value={jerseyFor(entry.playerId)} active={isCurrent} />
-                      <span className={`flex-1 truncate ${isCurrent ? 'text-white font-bold' : 'text-white/70'}`}>
-                        {entry.firstName.charAt(0)}. {entry.lastName}
-                      </span>
-                      <span className="text-white/40 text-[10px]">{entry.position != null ? POS_LABELS[entry.position] : '—'}</span>
-                    </>
-                  ) : <span className="text-white/15 italic text-[10px]">(empty)</span>}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Defensive lineup */}
-          <div>
-            <div className="text-[9px] text-white/30 font-bold uppercase tracking-wider px-1 mb-1.5">
-              {battingSide === 'away' ? game.homeTeamName : game.awayTeamName}
-            </div>
-            {fieldingLineupForSidebar.map(entry => (
-              <div key={entry.id} onClick={() => { setSubTeamId(fieldingTeamId ?? null); setSubPosition(entry.position); setStep('sub_defense'); }}
-                className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] text-white/40 hover:bg-white/5 rounded cursor-pointer">
-                <span className="w-5 text-right font-mono text-white/50">{POS_LABELS[entry.position!]}</span>
-                <JerseyBadge value={jerseyFor(entry.playerId)} />
-                <span className="flex-1 truncate text-white/80">{entry.firstName.charAt(0)}. {entry.lastName}</span>
-                {entry.position === 1 && <span className="text-white/20 font-mono text-[9px]">{getCurrentPitcherPitches(entry.playerId)}p</span>}
-              </div>
-            ))}
-          </div>
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {renderClubLineup('home')}
           </div>
         </div>
 
@@ -2971,7 +2988,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
             className={`flex min-h-0 flex-1 flex-col lg:min-h-0 ${
               isWizardFocus
                 ? 'overflow-hidden'
-                : 'overflow-y-auto overscroll-y-contain touch-pan-y lg:overflow-hidden'
+                : 'overflow-y-auto overscroll-y-contain touch-pan-y lg:overflow-hidden lg:overscroll-none'
             }`}
           >
           <div className={isStandardPitchMode ? 'flex min-h-full flex-col lg:flex lg:min-h-0 lg:flex-1 lg:flex-col' : 'flex min-h-0 flex-1 flex-col'}>
@@ -4550,37 +4567,17 @@ function needsRunnerAdvanceErrorFieldingPrompt(
           )}
         </div>
 
-        {/* Right sidebar: line score + play-by-play (hidden during wizards) */}
-        <div className={`w-52 shrink-0 border-l border-white/5 overflow-y-auto py-2 px-2 text-[9px] hidden ${isWizardFocus ? '' : 'lg:block'}`}>
-          {/* Line score */}
-          <table className="w-full font-mono mb-3">
-            <thead><tr className="text-white/20">
-              <th className="text-left w-10"></th>
-              {Array.from({ length: Math.max(gameState.homeLineScore.length, gameState.awayLineScore.length, 1) }, (_, i) =>
-                <th key={i} className="text-center w-3">{i+1}</th>
-              )}
-              <th className="text-center pl-1 font-bold">R</th><th className="text-center pl-1">H</th><th className="text-center pl-1">E</th>
-            </tr></thead>
-            <tbody>
-              <tr><td className="text-white/50">{game.awayTeamName?.slice(0,4)}</td>
-                {gameState.awayLineScore.map((s,i) => <td key={i} className="text-center text-white/50">{s}</td>)}
-                <td className="text-center font-bold text-white pl-1">{gameState.awayScore}</td><td className="text-center text-white/30">{boxHitsErrors.awayHits}</td><td className="text-center text-white/30">{boxHitsErrors.awayErrors}</td>
-              </tr>
-              <tr><td className="text-white/50">{game.homeTeamName?.slice(0,4)}</td>
-                {gameState.homeLineScore.map((s,i) => <td key={i} className="text-center text-white/50">{s}</td>)}
-                <td className="text-center font-bold text-white pl-1">{gameState.homeScore}</td><td className="text-center text-white/30">{boxHitsErrors.homeHits}</td><td className="text-center text-white/30">{boxHitsErrors.homeErrors}</td>
-              </tr>
-            </tbody>
-          </table>
-          {/* Play-by-play */}
-          <div className="border-t border-white/5 pt-2">
-            {[...events].filter((evt) => !evt.isDeleted).reverse().slice(0, 15).map(evt => (
-              <div key={evt.eventNumber} className="py-0.5 leading-tight text-white/35 border-b border-white/[0.03]">
+        <div className={`max-lg:hidden min-h-0 w-52 shrink-0 flex-col overflow-hidden border-l border-white/5 px-2 py-2 ${isWizardFocus ? 'lg:hidden' : 'lg:flex'}`}>
+          <div className="max-h-[50%] shrink-0 overflow-hidden">
+            {renderClubLineup('away')}
+          </div>
+          <div className="mt-2 min-h-0 flex-1 overflow-y-auto border-t border-white/5 pt-1 text-[9px]">
+            {events.filter((evt) => !evt.isDeleted).slice().reverse().map(evt => (
+              <div key={evt.eventNumber} className="border-b border-white/[0.03] py-0.5 leading-tight text-white/35">
                 <span className="text-white/20">{evt.half === 'top' ? '▲' : '▼'}{evt.inning}</span>{' '}
                 {formatScoringMiniPbpLine(evt, game)}
               </div>
             ))}
-            {events.length === 0 && <p className="text-white/15">No plays yet</p>}
           </div>
         </div>
       </div>
