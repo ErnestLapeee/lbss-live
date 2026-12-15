@@ -14,9 +14,8 @@ export function requireRole(minRole: string) {
       return reply.status(401).send({ message: 'Authentication required' });
     }
     const roleKey = user.role ?? 'public';
-    const userLevel = ROLE_HIERARCHY[roleKey] ?? 0;
-    const requiredLevel = ROLE_HIERARCHY[minRole] || 0;
-    if (userLevel < requiredLevel) {
+    if (!Object.hasOwn(ROLE_HIERARCHY, minRole) || !Object.hasOwn(ROLE_HIERARCHY, roleKey) ||
+        ROLE_HIERARCHY[roleKey] < ROLE_HIERARCHY[minRole]) {
       return reply.status(403).send({ message: 'Insufficient permissions' });
     }
   };

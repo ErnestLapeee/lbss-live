@@ -92,6 +92,7 @@ const proxy = httpProxy.createProxyServer({
   target: upstreamOrigin,
   changeOrigin: true,
   xfwd: true,
+  proxyTimeout: 120_000,
 });
 
 proxy.on('error', (err, req, res) => {
@@ -100,7 +101,7 @@ proxy.on('error', (err, req, res) => {
     res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
   }
   if (res && typeof res.end === 'function') {
-    res.end(`Bad gateway (could not reach API): ${err.message}`);
+    res.end('API temporarily unavailable');
   }
 });
 
@@ -133,12 +134,12 @@ function sendFile(req, res, filePath) {
 
 const server = http.createServer((req, res) => {
   const urlPath = (req.url ?? '').split('?')[0] || '/';
-  if (urlPath.startsWith('/api')) {
+  if (urlPath.startsWith('/api/')) {
     proxy.web(req, res);
     return;
   }
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self'");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -154,8 +155,8 @@ const server = http.createServer((req, res) => {
   sendFile(req, res, filePath);
 });
 
-server.requestTimeout = 1_800_000;
-server.headersTimeout = 1_900_000;
+server.requestTimeout = 120_000;
+server.headersTimeout = 30_000;
 
 server.listen(port, '0.0.0.0', () => {
   console.log(`[@lbss/admin] http://0.0.0.0:${port}  static:${distDir}  /api -> ${upstreamOrigin}`);

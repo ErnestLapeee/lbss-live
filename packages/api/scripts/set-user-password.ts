@@ -8,7 +8,7 @@
 import { hash } from 'argon2';
 import { eq } from 'drizzle-orm';
 import { db } from '../src/db/index.js';
-import { users } from '../src/db/schema/index.js';
+import { sessions, users } from '../src/db/schema/index.js';
 import { validatePasswordStrength } from '../src/lib/password-policy.js';
 
 async function main() {
@@ -28,11 +28,11 @@ async function main() {
     process.exit(1);
   }
   const passwordHash = await hash(password);
-  const updated = await db
-    .update(users)
-    .set({ passwordHash })
-    .where(eq(users.email, email))
-    .returning({ id: users.id });
+  const updated = await db.transaction(async (tx) => {
+    const rows = await tx.update(users).set({ passwordHash }).where(eq(users.email, email)).returning({ id: users.id });
+    if (rows[0]) await tx.delete(sessions).where(eq(sessions.userId, rows[0].id));
+    return rows;
+  });
 
   if (updated.length === 0) {
     console.error(`No user with email: ${email}`);
@@ -42,7 +42,7 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((err) => {
-  console.error(err);
+main().catch(() => {
+  console.error('Password update failed.');
   process.exit(1);
 });

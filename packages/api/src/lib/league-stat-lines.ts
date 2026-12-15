@@ -6,6 +6,8 @@ import { formatOpponentBattingAvgPitch } from './opponent-batting-avg.js';
 import { getSeasonsColumnFlagsCached } from './seasons-playoff-columns-cache.js';
 import { MIN_OUTS_PER_TEAM_GAME, MIN_PA_PER_TEAM_GAME } from './stat-qualification.js';
 
+type StatsReader = Pick<typeof db, 'execute'>;
+
 type GameStatsScope =
   | { leagueId: number; combineTeams: boolean }
   | { seasonId: number; combineTeams: true };
@@ -13,10 +15,11 @@ type GameStatsScope =
 export async function resolveGameStatsScope(
   leagueId: number | null,
   seasonId: number | null,
+  conn: StatsReader = db,
 ): Promise<GameStatsScope | null> {
   if (leagueId == null && seasonId == null) return null;
   const { hasLeagueLevel } = await getSeasonsColumnFlagsCached();
-  const youth = hasLeagueLevel && rowsFromExecute<{ league_level: string }>(await db.execute(
+  const youth = hasLeagueLevel && rowsFromExecute<{ league_level: string }>(await conn.execute(
     leagueId != null
       ? sql`SELECT s.league_level FROM leagues l JOIN seasons s ON s.id = l.season_id WHERE l.id = ${leagueId}`
       : sql`SELECT league_level FROM seasons WHERE id = ${seasonId}`,
@@ -77,8 +80,8 @@ function num(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-async function qualification(scope: GameStatsScope): Promise<{ minPlateAppearances: number; minOuts: number }> {
-  const result = await db.execute(sql`
+async function qualification(scope: GameStatsScope, conn: StatsReader = db): Promise<{ minPlateAppearances: number; minOuts: number }> {
+  const result = await conn.execute(sql`
     SELECT COALESCE(MAX(g), 0)::int AS team_games
     FROM (
       SELECT tg.team_id, COUNT(*)::int AS g
@@ -177,8 +180,8 @@ function mapBatting(raw: Record<string, unknown>) {
   };
 }
 
-export async function battingLinesForScope(scope: GameStatsScope) {
-  const result = await db.execute(withPlayerAndTeam(sql`
+export async function battingLinesForScope(scope: GameStatsScope, conn: StatsReader = db) {
+  const result = await conn.execute(withPlayerAndTeam(sql`
     SELECT
       b.player_id,
       ${teamIdForLine(sql`b.team_id`)},
@@ -249,6 +252,10 @@ function leaderPlayers(
 
 export async function battingLeadersForScope(scope: GameStatsScope) {
   const [rows, limits] = await Promise.all([battingLinesForScope(scope), qualification(scope)]);
+  return battingLeaders(rows, limits);
+}
+
+function battingLeaders(rows: BattingLine[], limits: { minPlateAppearances: number }) {
   const rates = (row: BattingLine) => row.plateAppearances >= limits.minPlateAppearances;
   return {
     battingAvg: { label: 'Batting Average', players: leaderPlayers(rows, (r) => num(r.battingAvg), 'desc', rates) },
@@ -332,9 +339,13 @@ function mapPitching(raw: Record<string, unknown>) {
   };
 }
 
-export async function pitchingLinesForScope(scope: GameStatsScope) {
+export async function pitchingLinesForScope(
+  scope: GameStatsScope,
+  conn: StatsReader = db,
+  thresholds = qualification(scope, conn),
+) {
   const [result, limits] = await Promise.all([
-    db.execute(withPlayerAndTeam(sql`
+    conn.execute(withPlayerAndTeam(sql`
       SELECT
         pg.player_id,
         ${teamIdForLine(sql`pg.team_id`)},
@@ -376,7 +387,7 @@ export async function pitchingLinesForScope(scope: GameStatsScope) {
       WHERE ${gamesInScope(scope)} AND g.is_finalized = true
       GROUP BY pg.player_id ${scope.combineTeams ? sql`` : sql`, pg.team_id`}
     `)),
-    qualification(scope),
+    thresholds,
   ]);
   return rowsFromExecute<Record<string, unknown>>(result)
     .map((raw) => ({ ...mapPitching(raw), qualified: num(raw.outs) >= limits.minOuts }))
@@ -409,7 +420,10 @@ function pitchingLeaderPlayers(
 }
 
 export async function pitchingLeadersForScope(scope: GameStatsScope) {
-  const rows = await pitchingLinesForScope(scope);
+  return pitchingLeaders(await pitchingLinesForScope(scope));
+}
+
+function pitchingLeaders(rows: Awaited<ReturnType<typeof pitchingLinesForScope>>) {
   return {
     era: { label: 'ERA', players: pitchingLeaderPlayers(rows, (r) => (r.era != null ? num(r.era) : null), 'asc', true) },
     whip: { label: 'WHIP', players: pitchingLeaderPlayers(rows, (r) => (r.whip != null ? num(r.whip) : null), 'asc', true) },
@@ -426,11 +440,12 @@ export async function pitchingLeadersForScope(scope: GameStatsScope) {
 export async function fieldingLinesForScope(
   scope: GameStatsScope,
   filter: 'infield' | 'outfield' | number | null = null,
+  conn: StatsReader = db,
 ) {
   const positionConstraint = filter === 'infield' ? sql`AND f.position IN (1, 2, 3, 4, 5, 6)`
     : filter === 'outfield' ? sql`AND f.position IN (7, 8, 9)`
     : filter != null ? sql`AND f.position = ${filter}` : sql``;
-  const result = await db.execute(withPlayerAndTeam(sql`
+  const result = await conn.execute(withPlayerAndTeam(sql`
     SELECT
       f.player_id,
       ${teamIdForLine(sql`f.team_id`)},
@@ -480,8 +495,25 @@ export async function fieldingLinesForScope(
     .sort((a, b) => num(b.fieldingPct) - num(a.fieldingPct));
 }
 
+/** Derive both leaderboards from exactly the lines returned to the viewer. */
+export async function overviewForScope(scope: GameStatsScope, conn: StatsReader) {
+  const thresholds = qualification(scope, conn);
+  const [batting, pitching, fielding, limits] = await Promise.all([
+    battingLinesForScope(scope, conn),
+    pitchingLinesForScope(scope, conn, thresholds),
+    fieldingLinesForScope(scope, null, conn),
+    thresholds,
+  ]);
+  return {
+    batting, pitching, fielding,
+    battingLeaders: battingLeaders(batting, limits),
+    pitchingLeaders: pitchingLeaders(pitching),
+  };
+}
+
 export function requestedLeagueId(query: { leagueId?: string }): number | null {
   if (query.leagueId == null || query.leagueId === '') return null;
-  const n = parseInt(query.leagueId, 10);
-  return Number.isFinite(n) && n > 0 ? n : Number.NaN;
+  if (typeof query.leagueId !== 'string' || !/^[1-9]\d{0,9}$/.test(query.leagueId)) return Number.NaN;
+  const n = Number(query.leagueId);
+  return n <= 2147483647 ? n : Number.NaN;
 }

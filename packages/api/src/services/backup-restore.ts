@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { db } from '../db/index.js';
 import {
   seasons,
@@ -27,6 +28,8 @@ import {
   playerAccolades,
   statRecomputeBackups,
   statRecomputeAudits,
+  gameStatEdits,
+  scoringClientOps,
 } from '../db/schema/index.js';
 
 /** Payload shape from GET /admin/backup/export (version 2+). */
@@ -60,11 +63,14 @@ export interface BackupPayload {
     playerAccolades?: Record<string, unknown>[];
     statRecomputeBackups?: Record<string, unknown>[];
     statRecomputeAudits?: Record<string, unknown>[];
+    gameStatEdits?: Record<string, unknown>[];
+    scoringClientOps?: Record<string, unknown>[];
   };
 }
 
 const TRUNCATE_SQL = `
 TRUNCATE TABLE
+  game_stat_edits,
   stat_recompute_audits,
   stat_recompute_backups,
   scoring_client_ops,
@@ -93,7 +99,7 @@ TRUNCATE TABLE
   seasons,
   team_logos,
   teams
-RESTART IDENTITY CASCADE
+RESTART IDENTITY
 `;
 
 const SERIAL_TABLES = [
@@ -122,6 +128,7 @@ const SERIAL_TABLES = [
   'player_season_fielding',
   'stat_recompute_backups',
   'stat_recompute_audits',
+  'game_stat_edits',
 ] as const;
 
 async function syncSequences(tx: BackupTx) {
@@ -157,6 +164,7 @@ const TIMESTAMP_KEYS = new Set([
   'expiresAt',
   'confirmedAt',
   'lastComputedAt',
+  'releasedAt',
 ]);
 
 const DATE_PREFIX = /^(\d{4}-\d{2}-\d{2})(?:[T\s]|$)/;
@@ -192,27 +200,44 @@ export function orderSeasonRows(rows: Record<string, unknown>[]): Record<string,
   const byId = new Map<number, Record<string, unknown>>();
   for (const row of rows) {
     const id = Number(row.id);
-    if (Number.isFinite(id)) byId.set(id, row);
+    if (!Number.isSafeInteger(id) || id <= 0 || byId.has(id)) throw new InvalidBackup('Invalid or duplicate season ID.');
+    byId.set(id, row);
   }
   const ordered: Record<string, unknown>[] = [];
   const seen = new Set<number>();
-  const visit = (row: Record<string, unknown>) => {
-    const id = Number(row.id);
-    if (!Number.isFinite(id) || seen.has(id)) return;
-    const parent = row.parentSeasonId == null || row.parentSeasonId === '' ? null : Number(row.parentSeasonId);
-    if (parent != null && byId.has(parent)) visit(byId.get(parent)!);
-    seen.add(id);
-    ordered.push(row);
-  };
-  for (const row of rows) visit(row);
+  for (const start of byId.keys()) {
+    const pending = new Set<number>();
+    let id = start;
+    while (!seen.has(id)) {
+      if (pending.has(id)) throw new InvalidBackup('Circular season references.');
+      const row = byId.get(id);
+      if (!row) throw new InvalidBackup('Missing parent season.');
+      pending.add(id);
+      if (row.parentSeasonId == null || row.parentSeasonId === '') break;
+      id = Number(row.parentSeasonId);
+    }
+    for (const next of Array.from(pending).reverse()) {
+      seen.add(next);
+      ordered.push(byId.get(next)!);
+    }
+  }
   return ordered;
 }
 
 export class InvalidBackup extends Error {}
 
+const statValue = z.union([z.string().max(64), z.number().finite(), z.boolean(), z.null()]);
+const statChanges = z.array(z.object({
+  kind: z.enum(['batting', 'pitching', 'fielding']),
+  teamId: z.number().int().positive(),
+  playerId: z.number().int().positive(),
+  field: z.string().regex(/^[a-z][a-zA-Z0-9]{0,63}$/),
+  before: statValue, after: statValue,
+})).min(1).max(10_000);
+
 export function validateBackupTables(payload: BackupPayload) {
-  if (![2, 3].includes(payload.version) || !payload.data || typeof payload.data !== 'object') {
-    throw new InvalidBackup('Expected an LBSS version 2 or 3 backup.');
+  if (![2, 3, 4].includes(payload.version) || !payload.data || typeof payload.data !== 'object') {
+    throw new InvalidBackup('Expected an LBSS version 2, 3 or 4 backup.');
   }
   const required = [
     'seasons', 'leagues', 'teams', 'leagueTeams', 'players', 'playerSeasons', 'games',
@@ -220,11 +245,21 @@ export function validateBackupTables(payload: BackupPayload) {
     'playerSeasonBatting', 'playerSeasonPitching', 'playerSeasonFielding', 'standings',
     'licenses', 'payments', 'articles', 'users', 'playoffs', 'playoffSeries',
   ] as const;
-  const optional = ['teamLogos', 'playerAccolades', 'statRecomputeBackups', 'statRecomputeAudits'] as const;
-  for (const key of [...required, ...optional.filter(key => key in payload.data)]) {
+  const optional = ['teamLogos', 'playerAccolades', 'statRecomputeBackups', 'statRecomputeAudits', 'gameStatEdits', 'scoringClientOps'] as const;
+  for (const key of [...required, ...optional.filter(key => payload.version >= 4 || key in payload.data)]) {
     const rows = payload.data[key];
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
       throw new InvalidBackup('Missing or invalid backup table ' + key + '.');
+    }
+  }
+  for (const op of payload.data.scoringClientOps ?? []) {
+    if (!Number.isInteger(op.gameId) || typeof op.clientOpId !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(op.clientOpId)) {
+      throw new InvalidBackup('Invalid scoring operation in backup.');
+    }
+  }
+  for (const edit of payload.data.gameStatEdits ?? []) {
+    if (!statChanges.safeParse(edit.changes).success || (edit.releasedAt == null) !== (edit.releasedBy == null)) {
+      throw new InvalidBackup('Invalid official stat edit in backup.');
     }
   }
 }
@@ -279,6 +314,7 @@ export async function restoreFullBackup(
 ): Promise<{ rowCounts: Record<string, number> }> {
   validateBackupTables(payload);
   const d = payload.data;
+  const seasonRows = orderSeasonRows(rowsForInsert(d.seasons));
   const current = await tx.select({
     id: users.id, email: users.email, role: users.role, isActive: users.isActive,
     passwordHash: users.passwordHash,
@@ -286,7 +322,7 @@ export async function restoreFullBackup(
   const userRows = restoredAccounts(rowsForInsert(d.users), current, options.adminId, options.disabledHash);
   await tx.execute(sql.raw(TRUNCATE_SQL));
 
-  await insertRows(tx, seasons, orderSeasonRows(rowsForInsert(d.seasons)));
+  await insertRows(tx, seasons, seasonRows);
   await insertRows(tx, teams, rowsForInsert(d.teams));
   const logoRows = rowsForInsert(d.teamLogos)
     .map((row) => ({
@@ -314,6 +350,8 @@ export async function restoreFullBackup(
   await insertRows(tx, payments, rowsForInsert(d.payments));
   await insertRows(tx, standings, rowsForInsert(d.standings));
   await insertRows(tx, games, rowsForInsert(d.games));
+  await insertRows(tx, gameStatEdits, rowsForInsert(d.gameStatEdits));
+  await insertRows(tx, scoringClientOps, rowsForInsert(d.scoringClientOps));
   await insertRows(tx, gameLineups, rowsForInsert(d.gameLineups));
   await insertRows(tx, gameEvents, rowsForInsert(d.gameEvents));
   await insertRows(tx, playerGameBatting, rowsForInsert(d.playerGameBatting));

@@ -14,13 +14,13 @@ import { adminBackupRoutes } from './backup.js';
 import { adminPlayoffsRoutes } from './playoffs.js';
 
 export async function adminRoutes(app: FastifyInstance) {
-  // Login/logout/me live under /auth without the global hook (registered before addHook).
-  await app.register(authRoutes, { prefix: '/auth' });
-
+  app.addHook('onRequest', async (_request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+  });
   app.addHook('onRequest', requireAuth);
 
   // A cross-site form cannot set this header. The admin app sends it on every request.
-  app.addHook('preHandler', async (request, reply) => {
+  app.addHook('onRequest', async (request, reply) => {
     const method = request.method;
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
     if (request.headers['x-lbss-csrf'] === '1') return;
@@ -42,6 +42,7 @@ export async function adminRoutes(app: FastifyInstance) {
     });
   });
 
+  await app.register(authRoutes, { prefix: '/auth' });
   await app.register(adminSeasonsRoutes, { prefix: '/seasons' });
   await app.register(adminLeaguesRoutes, { prefix: '/leagues' });
   await app.register(adminTeamsRoutes, { prefix: '/teams' });

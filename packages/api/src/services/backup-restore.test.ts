@@ -56,3 +56,11 @@ test('backup credentials cannot replace current passwords, elevate staff or reac
 test('missing backup tables are rejected before replacement', () => {
   assert.throws(() => validateBackupTables({ version: 3, data: {} } as BackupPayload), InvalidBackup);
 });
+
+test('invalid season graphs cannot silently drop a season or recurse indefinitely', () => {
+  for (const rows of [
+    [{ id: 1 }, { id: 1 }],
+    [{ id: 1, parentSeasonId: 2 }],
+    [{ id: 1, parentSeasonId: 2 }, { id: 2, parentSeasonId: 1 }],
+  ]) assert.throws(() => orderSeasonRows(rows), InvalidBackup);
+});

@@ -505,8 +505,9 @@ export async function playersRoutes(app: FastifyInstance) {
   // GET /:slug/pitching-stats - ?seasonId=X for one season, omit for all seasons
   app.get<{ Params: { slug: string }; Querystring: { seasonId?: string } }>('/:slug/pitching-stats', async (request, reply) => {
     try {
-      const [player] = await db.select().from(players).where(eq(players.slug, request.params.slug)).limit(1);
-      if (!player) return reply.status(404).send({ message: 'Player not found' });
+      const [player] = await db.select({ id: players.id, isActive: players.isActive })
+        .from(players).where(eq(players.slug, request.params.slug)).limit(1);
+      if (!player?.isActive) return reply.status(404).send({ message: 'Player not found' });
 
       const seasonId = request.query.seasonId;
       const isAllTime = !seasonId || seasonId === 'all';
@@ -658,8 +659,9 @@ export async function playersRoutes(app: FastifyInstance) {
   // GET /:slug/fielding-stats - ?seasonId=X for one season, omit for all seasons
   app.get<{ Params: { slug: string }; Querystring: { seasonId?: string } }>('/:slug/fielding-stats', async (request, reply) => {
     try {
-      const [player] = await db.select().from(players).where(eq(players.slug, request.params.slug)).limit(1);
-      if (!player) return reply.status(404).send({ message: 'Player not found' });
+      const [player] = await db.select({ id: players.id, isActive: players.isActive })
+        .from(players).where(eq(players.slug, request.params.slug)).limit(1);
+      if (!player?.isActive) return reply.status(404).send({ message: 'Player not found' });
 
       const seasonId = request.query.seasonId;
       const isAllTime = !seasonId || seasonId === 'all';
@@ -825,8 +827,9 @@ export async function playersRoutes(app: FastifyInstance) {
     '/:slug/fielding-by-position',
     async (request, reply) => {
     try {
-      const [player] = await db.select().from(players).where(eq(players.slug, request.params.slug)).limit(1);
-      if (!player) return reply.status(404).send({ message: 'Player not found' });
+      const [player] = await db.select({ id: players.id, isActive: players.isActive })
+        .from(players).where(eq(players.slug, request.params.slug)).limit(1);
+      if (!player?.isActive) return reply.status(404).send({ message: 'Player not found' });
 
       const seasonIdRaw = request.query.seasonId;
       const seasonIdNum = seasonIdRaw ? parseInt(seasonIdRaw, 10) : null;
@@ -900,8 +903,9 @@ export async function playersRoutes(app: FastifyInstance) {
   app.get<{ Params: { slug: string }; Querystring: { seasonId?: string } }>(
     '/:slug/game-log', async (request, reply) => {
     try {
-      const [player] = await db.select().from(players).where(eq(players.slug, request.params.slug)).limit(1);
-      if (!player) return reply.status(404).send({ message: 'Player not found' });
+      const [player] = await db.select({ id: players.id, isActive: players.isActive })
+        .from(players).where(eq(players.slug, request.params.slug)).limit(1);
+      if (!player?.isActive) return reply.status(404).send({ message: 'Player not found' });
 
       const seasonFilter = request.query.seasonId ? parseInt(request.query.seasonId, 10) : null;
 
@@ -952,11 +956,11 @@ export async function playersRoutes(app: FastifyInstance) {
     '/:slug/splits', async (request, reply) => {
     try {
       const [player] = await db
-        .select()
+        .select({ id: players.id, isActive: players.isActive })
         .from(players)
         .where(eq(players.slug, request.params.slug))
         .limit(1);
-      if (!player) return reply.status(404).send({ message: 'Player not found' });
+      if (!player?.isActive) return reply.status(404).send({ message: 'Player not found' });
 
       const rawSeason = request.query.seasonId;
       let seasonFilter: number | null = null;
@@ -1232,8 +1236,9 @@ export async function playersRoutes(app: FastifyInstance) {
   app.get<{ Params: { slug: string }; Querystring: { seasonId?: string } }>(
     '/:slug/spray-chart', async (request, reply) => {
     try {
-      const [player] = await db.select().from(players).where(eq(players.slug, request.params.slug)).limit(1);
-      if (!player) return reply.status(404).send({ message: 'Player not found' });
+      const [player] = await db.select({ id: players.id, isActive: players.isActive })
+        .from(players).where(eq(players.slug, request.params.slug)).limit(1);
+      if (!player?.isActive) return reply.status(404).send({ message: 'Player not found' });
 
       const seasonFilter = request.query.seasonId ? parseInt(request.query.seasonId, 10) : null;
 

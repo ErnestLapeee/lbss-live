@@ -25,3 +25,19 @@ test('admin routes require a session even when the query string mentions /auth/l
   assert.equal(del.statusCode, 401);
   await app.close();
 });
+
+test('session mutations require the same CSRF header as other staff changes', async () => {
+  const app = await buildAdminApp();
+  try {
+    for (const action of ['login', 'logout']) {
+      const res = await app.inject({ method: 'POST', url: '/api/admin/auth/' + action, payload: {} });
+      assert.equal(res.statusCode, 403);
+    }
+    const invalid = await app.inject({
+      method: 'POST', url: '/api/admin/auth/login', headers: { 'x-lbss-csrf': '1' },
+      payload: { email: 123, password: [] },
+    });
+    assert.equal(invalid.statusCode, 400);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/admin/auth/me' })).statusCode, 401);
+  } finally { await app.close(); }
+});

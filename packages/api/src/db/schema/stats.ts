@@ -1,5 +1,6 @@
 import {
   pgTable,
+  primaryKey,
   serial,
   integer,
   varchar,
@@ -7,6 +8,7 @@ import {
   boolean,
   timestamp,
   uniqueIndex,
+  index,
   jsonb,
 } from 'drizzle-orm/pg-core';
 import { games } from './games.js';
@@ -377,3 +379,31 @@ export const statRecomputeAudits = pgTable('stat_recompute_audits', {
   totalsAfter: jsonb('totals_after').notNull(),
   backupId: integer('backup_id'),
 });
+
+export type StatEditChange = {
+  kind: 'batting' | 'pitching' | 'fielding';
+  playerId: number;
+  teamId: number;
+  field: string;
+  before: string | number | boolean | null;
+  after: string | number | boolean | null;
+};
+
+// Changes are immutable. Releasing protection records who authorized a later play correction.
+export const gameStatEdits = pgTable('game_stat_edits', {
+  id: serial('id').primaryKey(),
+  gameId: integer('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  editorId: integer('editor_id').notNull().references(() => users.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  reason: varchar('reason', { length: 240 }),
+  changes: jsonb('changes').$type<StatEditChange[]>().notNull(),
+  releasedAt: timestamp('released_at', { withTimezone: true }),
+  releasedBy: integer('released_by').references(() => users.id),
+}, t => [index('game_stat_edits_game_idx').on(t.gameId, t.id)]);
+
+// Existing scoring retry keys must survive a full backup and restore.
+export const scoringClientOps = pgTable('scoring_client_ops', {
+  gameId: integer('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  clientOpId: varchar('client_op_id', { length: 80 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+}, t => [primaryKey({ columns: [t.gameId, t.clientOpId] })]);

@@ -25,22 +25,30 @@ export function AdminLayout() {
   const [navOpen, setNavOpen] = useState(false);
 
   const isScorer = user?.role === 'statistician';
-  const navItems = isScorer ? sidebarItems.filter((item) => item.href === '/games') : sidebarItems;
+  const navItems = isScorer ? sidebarItems.filter((item) => item.href === '/games') : sidebarItems.filter(item => item.href !== '/users' || user?.role === 'admin');
 
   useEffect(() => {
     setNavOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
+    if (user?.role !== 'admin' && location.pathname.startsWith('/users')) {
+      navigate('/games', { replace: true });
+      return;
+    }
     if (!isScorer) return;
     if (location.pathname !== '/games') {
       navigate('/games', { replace: true });
     }
-  }, [isScorer, location.pathname, navigate]);
+  }, [isScorer, user?.role, location.pathname, navigate]);
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/login');
+    try {
+      await logout();
+      navigate('/login');
+    } catch {
+      window.alert('Sign-out could not be confirmed. Check your connection and try again before leaving this device.');
+    }
   };
 
   return (

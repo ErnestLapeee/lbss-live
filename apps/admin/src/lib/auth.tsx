@@ -35,7 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    try { await apiPost('/admin/auth/logout', {}); } catch {}
+    await apiPost('/admin/auth/logout', {});
     setUser(null);
   }, []);
 

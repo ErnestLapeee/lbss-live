@@ -3,8 +3,9 @@ import { hash, verify, argon2id } from 'argon2';
 import { nanoid } from 'nanoid';
 import { db } from '../../db/index.js';
 import { users, sessions } from '../../db/schema/index.js';
-import { eq, and, gt, lt, sql } from 'drizzle-orm';
-import { loginAttemptAllowed, noteLoginFailure } from '../../lib/login-rate-limit.js';
+import { eq, and, lt, sql } from 'drizzle-orm';
+import { STAFF_ROLES } from '../../middleware/auth.js';
+import { reserveLogin } from '../../lib/login-rate-limit.js';
 
 const SESSION_DAYS = 7;
 let timingHash: Promise<string> | null = null;
@@ -14,24 +15,22 @@ function timingHashPromise(): Promise<string> {
   return timingHash;
 }
 
-function loginKey(email: string, ip: string): string {
-  return `${email.trim().toLowerCase()}|${ip || 'unknown'}`;
-}
-
 export async function authRoutes(app: FastifyInstance) {
   // POST /login - accepts {email, password}
   app.post<{
     Body: { email?: string; password?: string };
-  }>('/login', async (request, reply) => {
+  }>('/login', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+    let release: ((failed: boolean) => void) | undefined;
+    let failed = false;
     try {
       const { email, password } = request.body ?? {};
-      if (!email || !password) {
+      if (typeof email !== 'string' || !email.trim() || email.length > 255 || typeof password !== 'string' || !password) {
         return reply.status(400).send({ message: 'Email and password required' });
       }
 
       const normalizedEmail = email.trim().toLowerCase();
       const ip = request.ip || 'unknown';
-      const rl = loginAttemptAllowed(loginKey(normalizedEmail, ip));
+      const rl = reserveLogin(normalizedEmail, ip);
       if (!rl.ok) {
         return reply
           .status(429)
@@ -41,24 +40,20 @@ export async function authRoutes(app: FastifyInstance) {
           });
       }
 
+      release = rl.finish;
       const [user] = await db
         .select()
         .from(users)
         .where(sql`lower(${users.email}) = ${normalizedEmail}`)
         .limit(1);
 
-      if (!user || !user.isActive) {
-        await verify(await timingHashPromise(), password).catch(() => undefined);
-        noteLoginFailure(loginKey(normalizedEmail, ip));
+      const valid = await verify(user?.isActive ? user.passwordHash : await timingHashPromise(), password);
+      if (!valid || !user?.isActive) {
+        failed = true;
         return reply.status(401).send({ message: 'Invalid credentials' });
       }
-
-      const valid = await verify(user.passwordHash, password);
-      if (!valid) {
-        noteLoginFailure(loginKey(normalizedEmail, ip));
-        return reply.status(401).send({ message: 'Invalid credentials' });
-      }
-      if (!['admin', 'league_official', 'statistician'].includes(user.role ?? '')) {
+      if (!STAFF_ROLES.has(user.role ?? '')) {
+        failed = true;
         return reply.status(403).send({ message: 'This account does not have admin access.' });
       }
 
@@ -66,12 +61,19 @@ export async function authRoutes(app: FastifyInstance) {
       const expiresAt = new Date();
       expiresAt.setDate(expiresAt.getDate() + SESSION_DAYS);
 
-      await db.insert(sessions).values({
-        id: sessionId,
-        userId: user.id,
-        expiresAt,
+      // Recheck identity after verification. Account changes also lock this row.
+      const created = await db.transaction(async (tx) => {
+        const [current] = await tx.select({ id: users.id }).from(users)
+          .where(and(eq(users.id, user.id), eq(users.isActive, true), eq(users.email, user.email),
+            eq(users.passwordHash, user.passwordHash), eq(users.role, user.role!))).for('share');
+        if (!current) return false;
+        const old = request.cookies?.session;
+        if (old) await tx.delete(sessions).where(eq(sessions.id, old));
+        await tx.insert(sessions).values({ id: sessionId, userId: user.id, expiresAt });
+        await tx.delete(sessions).where(lt(sessions.expiresAt, new Date()));
+        return true;
       });
-      await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
+      if (!created) return reply.status(401).send({ message: 'Account changed. Sign in again.' });
 
       reply.setCookie('session', sessionId, {
         httpOnly: true,
@@ -92,6 +94,8 @@ export async function authRoutes(app: FastifyInstance) {
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Login failed' });
+    } finally {
+      release?.(failed);
     }
   });
 
@@ -110,52 +114,9 @@ export async function authRoutes(app: FastifyInstance) {
     }
   });
 
-  // GET /me - return current user (does its own session lookup
-  // because Fastify encapsulation means the parent requireAuth hook
-  // may not apply to routes registered in this child plugin)
   app.get('/me', async (request, reply) => {
-    try {
-      // Check if requireAuth already populated the user
-      if (request.user) {
-        const u = request.user;
-        return reply.send({ id: u.id, email: u.email, displayName: u.displayName, role: u.role });
-      }
-
-      // Otherwise resolve session ourselves
-      const sessionId = request.cookies?.session;
-      if (!sessionId) {
-        return reply.status(401).send({ message: 'Authentication required' });
-      }
-
-      const [session] = await db
-        .select()
-        .from(sessions)
-        .where(and(eq(sessions.id, sessionId), gt(sessions.expiresAt, new Date())))
-        .limit(1);
-
-      if (!session) {
-        return reply.status(401).send({ message: 'Invalid or expired session' });
-      }
-
-      const [user] = await db
-        .select()
-        .from(users)
-        .where(eq(users.id, session.userId))
-        .limit(1);
-
-      if (!user || !user.isActive) {
-        return reply.status(401).send({ message: 'User not found or inactive' });
-      }
-
-      return reply.send({
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
-        role: user.role,
-      });
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to get user' });
-    }
+    const u = request.user;
+    if (!u) return reply.status(401).send({ message: 'Authentication required' });
+    return reply.send({ id: u.id, email: u.email, displayName: u.displayName, role: u.role });
   });
 }

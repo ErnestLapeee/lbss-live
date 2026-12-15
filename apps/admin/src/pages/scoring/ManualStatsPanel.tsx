@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { parseManualStatValue } from '@lbss/shared';
-import { ApiError, apiGet, apiPut } from '@/lib/api';
+import { ApiError, apiGet, apiPost, apiPut } from '@/lib/api';
 
 type Kind = 'batting' | 'pitching' | 'fielding';
 type StatValue = number | string | boolean | null;
 type StatRow = { playerId: number; teamId: number } & Record<string, StatValue>;
-type GameStats = Record<Kind, StatRow[]>;
+type Revision = {
+  id: number; editorId: number; createdAt: string; reason: string | null;
+  releasedAt: string | null; releasedBy: number | null;
+  changes: { kind: Kind; playerId: number; field: string; before: StatValue; after: StatValue }[];
+};
+type GameStats = Record<Kind, StatRow[]> & { history?: Revision[] };
 type Field = [key: string, label: string, short: string];
 type Draft = Record<string, string>;
 
@@ -133,6 +138,7 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
   const [side, setSide] = useState('all');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -238,22 +244,41 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
     finally { setSaving(false); }
   }
 
+  const history = stats.history ?? [];
+  const active = history.filter(edit => !edit.releasedAt);
+  async function releaseEdits() {
+    if (!active.length || saving || !canEdit || dirtyCount) return;
+    if (!window.confirm('Release protection on all manual edits for this game? Totals stay as they are until the next play correction. The edit history will remain available.')) return;
+    setSaving(true);
+    try {
+      await apiPost(`/admin/games/${gameId}/stats/release`, { revision: active[0].id });
+      setFeedback({ error: false, message: 'Protection released. The next play correction can replace these totals.' });
+      setReload(value => value + 1);
+    } catch (failure) {
+      setFeedback({ error: true, message: failure instanceof Error ? failure.message : 'Release could not be confirmed.' });
+      setReload(value => value + 1);
+    } finally { setSaving(false); }
+  }
+
   async function save() {
     if (!review || !canEdit || conflict || saving || invalid || !patches.length) return;
     setSaving(true);
     setFeedback(null);
     try {
       const lines = patches.map(({ kind, row, patch }) => ({ kind, playerId: row.playerId, original: row, patch }));
-      const { rows } = await apiPut<{ rows: { kind: Kind; row: StatRow }[] }>(`/admin/games/${gameId}/stats`, { lines });
+      const { rows, edit } = await apiPut<{ rows: { kind: Kind; row: StatRow }[]; edit?: Revision }>(
+        `/admin/games/${gameId}/stats`, { lines, reason: reason.trim() });
       setStats((prev) => {
         if (!prev) return prev;
         const next = { ...prev };
+        if (edit) next.history = [edit, ...(prev.history ?? [])];
         for (const { kind, row } of rows) {
           next[kind] = next[kind].map((current) => current.playerId === row.playerId ? row : current);
         }
         return next;
       });
       setDrafts({});
+      setReason('');
       setReview(false);
       setFeedback({ error: false, message: `Saved ${rows.length} stat ${rows.length === 1 ? 'line' : 'lines'}. Season totals updated.` });
     } catch (failure) {
@@ -294,7 +319,11 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
     </div>}
     <div ref={panel} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       {review ? <>
-        <p className="book-note">Only official totals will change. Editing plays or finalizing the game can replace manual totals.</p>
+        <p className="book-note">Play corrections cannot replace these edits until you release them.</p>
+        <label className="book-search">
+          <input type="text" aria-label="Reason for edit" placeholder="Reason for edit (optional)" maxLength={240}
+            value={reason} disabled={saving} onChange={event => setReason(event.target.value)} />
+        </label>
         {edits.map(({ kind: section, id, row, patch, errors }) =>
           <section key={id} className="border-b border-white/15">
             <div className="book-band">
@@ -313,6 +342,26 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
           </section>)}
       </> : <>
         <p className="book-note">{canEdit ? 'Select a player to edit official totals. Use Plays to correct the game log.' : 'Official game totals · Read only'}</p>
+        {canEdit && history.length > 0 && <details className="border-b border-white/15 px-4 py-2 text-sm">
+          <summary className="cursor-pointer py-1 font-semibold">
+            Edit history · {active.length ? active.length + ' protected' : 'Released'}
+          </summary>
+          {active.length > 0 && <div className="py-2">
+            <p className="mb-2 text-white/75">A play correction that would change protected values will stop before saving.</p>
+            <button type="button" className="book-button" disabled={saving || Boolean(dirtyCount)} onClick={() => void releaseEdits()}>
+              Release protection for this game
+            </button>
+          </div>}
+          {history.map(item => <section key={item.id} className="border-t border-white/10 py-2">
+            <div className="book-muted">{new Date(item.createdAt).toLocaleString()} · User #{item.editorId}
+              {item.releasedAt && ' · Released by #' + item.releasedBy}</div>
+            {item.reason && <p className="break-words">{item.reason}</p>}
+            {item.changes.map((change, index) => <div key={index} className="py-1">
+              {playerName(change.playerId)} · {categories[change.kind].label} · {categories[change.kind].fields.find(([k]) => k === change.field)?.[1] ?? change.field}
+              {' '}{display(change.before)} → {display(change.after)}
+            </div>)}
+          </section>)}
+        </details>}
         {!visible.length && <div className="p-5 text-center text-sm text-white/75">
           {stats[kind].length ? 'No players match these filters.' : `No official ${category.label.toLowerCase()} lines yet.`}
           {stats[kind].length > 0 && <button className="book-link ml-2" type="button" onClick={() => { setQuery(''); setSide('all'); }}>Clear filters</button>}

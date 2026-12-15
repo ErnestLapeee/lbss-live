@@ -2,6 +2,8 @@ import { db } from '../db/index.js';
 import {
   games,
   gameEvents,
+  gameStatEdits,
+  type StatEditChange,
   gameLineups,
   playerGameBatting,
   playerGamePitching,
@@ -14,7 +16,7 @@ import {
   leagues,
   seasons,
 } from '../db/schema/index.js';
-import { eq, and, sql, desc, inArray, notInArray } from 'drizzle-orm';
+import { eq, and, isNull, sql, desc, inArray, notInArray } from 'drizzle-orm';
 import {
   buildGameStatRows,
   inningsFromOuts,
@@ -589,6 +591,27 @@ function prepareGameLines(
 }
 
 /** Caller owns the scoring lock and transaction. Each list has a single row per player. */
+// A correction can rebuild every line. Compare only the latest protected value
+// of each edited field, including the player's team, before replacing anything.
+async function protectOfficialEdits(conn: ScoringDbConnection, gameId: number, lines: GameLines) {
+  const active: { changes: StatEditChange[] }[] = await conn
+    .select({ changes: gameStatEdits.changes }).from(gameStatEdits)
+    .where(and(eq(gameStatEdits.gameId, gameId), isNull(gameStatEdits.releasedAt)))
+    .orderBy(desc(gameStatEdits.id));
+  const checked = new Set<string>();
+  for (const edit of active) {
+    for (const change of edit.changes) {
+      const key = [change.kind, change.teamId, change.playerId, change.field].join(':');
+      if (checked.has(key)) continue;
+      checked.add(key);
+      const row = lines[change.kind].find(r => r.teamId === change.teamId && r.playerId === change.playerId);
+      if (!row || (row as Record<string, unknown>)[change.field] !== change.after) {
+        throw new FinalizeGameError(409, 'This play would replace protected totals. Review and release the edits in Statistics before retrying. No changes were saved.');
+      }
+    }
+  }
+}
+
 async function replaceGameLines(conn: ScoringDbConnection, gameId: number, lines: GameLines) {
   await conn.delete(playerGameBatting).where(eq(playerGameBatting.gameId, gameId));
   await conn.delete(playerGamePitching).where(eq(playerGamePitching.gameId, gameId));
@@ -654,6 +677,7 @@ export async function finalizeGameInTransaction(
 
   const { seasonId, coachPitch } = await lockSeasonStats(conn, game.leagueId);
   const lines = prepareGameLines(game, events, lineups, coachPitch);
+  if (options?.recompute) await protectOfficialEdits(conn, gameId, lines);
   await replaceGameLines(conn, gameId, lines);
 
   /* ── Lock game before aggregate recompute so this game is included in season totals. ── */

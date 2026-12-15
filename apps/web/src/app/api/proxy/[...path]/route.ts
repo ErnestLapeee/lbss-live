@@ -61,6 +61,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (path[0] !== 'public' || path.some((s) => s === '.' || s === '..' || /[/\\]/.test(s))) {
     return NextResponse.json({ message: 'Not found' }, { status: 404 });
   }
+  const limits: RequestInit = { redirect: 'error', signal: AbortSignal.timeout(15_000) };
   const apiPath = `/api/${path.map(encodeURIComponent).join('/')}`;
   const url = new URL(apiPath, API_BASE);
 
@@ -70,7 +71,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   if (/^public\/teams\/\d+\/logo$/.test(proxyPathKey(path))) {
     try {
-      const res = await fetch(url.toString(), { cache: 'no-store' });
+      const res = await fetch(url.toString(), { ...limits, cache: 'no-store' });
       const buf = await res.arrayBuffer();
       return new NextResponse(buf, {
         status: res.status,
@@ -81,23 +82,24 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         },
       });
     } catch {
-      return NextResponse.json({ message: 'API unreachable' }, { status: 502 });
+      return NextResponse.json({ message: 'API unreachable' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
     }
   }
 
   try {
     const res = await fetch(url.toString(), {
       headers: { 'Content-Type': 'application/json' },
+      ...limits,
       ...upstreamFetchOptions(path, url.searchParams),
     });
     const text = await res.text();
     if (!text) {
-      return NextResponse.json({ message: 'Empty response from upstream API' }, { status: 502 });
+      return NextResponse.json({ message: 'Empty response from upstream API' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
     }
     try {
       JSON.parse(text);
     } catch {
-      return NextResponse.json({ message: 'Invalid JSON from upstream API' }, { status: 502 });
+      return NextResponse.json({ message: 'Invalid JSON from upstream API' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
     }
     const headers: Record<string, string> = {
       'Content-Type': 'application/json; charset=utf-8',
@@ -118,6 +120,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
     return new NextResponse(text, { status: res.status, headers });
   } catch {
-    return NextResponse.json({ message: 'API unreachable' }, { status: 502 });
+    return NextResponse.json({ message: 'API unreachable' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
   }
 }

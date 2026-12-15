@@ -377,10 +377,15 @@ if (!TEST_DB_URL) {
       assert.equal(corrected.singles, 0);
       assert.equal(corrected.doubles, 1);
 
-      const manual = (kind: string, playerId: number, payload: Record<string, unknown>) => app.inject({
-        method: 'PUT', url: `/api/admin/games/${fx.game.id}/stats/${kind}/${playerId}`,
-        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload,
-      });
+      const statsUrl = `/api/admin/games/${fx.game.id}/stats`;
+      const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+      const readStats = async () => (await app.inject({ method: 'GET', url: statsUrl, headers })).json();
+      const manual = async (kind: string, playerId: number, patch: Record<string, unknown>) => {
+        const original = (await readStats())[kind]?.find((r: { playerId: number }) => r.playerId === playerId) ?? {};
+        return app.inject({ method: 'PUT', url: statsUrl + '/' + kind + '/' + playerId, headers, payload: { original, patch } });
+      };
+      const blind = await app.inject({ method: 'PUT', url: statsUrl + '/batting/' + corrected.playerId, headers, payload: { rbi: 5 } });
+      assert.equal(blind.statusCode, 428);
       for (const value of ['', -1, 1.5, 'not a number', false]) {
         const invalid = await manual('batting', fx.awayPlayers[0], { doubles: 2, runs: value });
         assert.equal(invalid.statusCode, 400, invalid.body);
@@ -418,6 +423,28 @@ if (!TEST_DB_URL) {
       assert.equal(seasonLine.rbi, 2);
       const [eventAfterManual] = await db.select().from(gameEvents).where(eq(gameEvents.id, eventsAfterDup[0].id));
       assert.equal(eventAfterManual.rbi, eventsAfterDup[0].rbi);
+      const history = (await readStats()).history;
+      assert.equal(history.length, 2, 'invalid batches and stale changes leave no history');
+      assert.equal(history[0].editorId, fx.adminUser.id);
+      assert.equal(history[0].changes[0].before, corrected.rbi);
+      assert.equal(history[0].changes[0].after, 2);
+      const correct = () => app.inject({
+        method: 'PUT', url: `/api/admin/scoring/${fx.game.id}/event/${eventsAfterDup[0].id}`,
+        headers, payload: { eventType: 'single', runnerFirstId: fx.awayPlayers[0], runnerSecondId: null },
+      });
+      const blocked = await correct();
+      assert.equal(blocked.statusCode, 409, blocked.body);
+      const [stillDouble] = await db.select().from(gameEvents).where(eq(gameEvents.id, eventsAfterDup[0].id));
+      assert.equal(stillDouble.eventType, 'double');
+      const release = (revision: number) => app.inject({ method: 'POST', url: statsUrl + '/release', headers, payload: { revision } });
+      assert.equal((await release(history[1].id)).statusCode, 409);
+      await db.update(users).set({ role: 'statistician' }).where(eq(users.id, fx.adminUser.id));
+      assert.equal((await release(history[0].id)).statusCode, 403);
+      await db.update(users).set({ role: 'admin' }).where(eq(users.id, fx.adminUser.id));
+      assert.equal((await release(history[0].id)).statusCode, 200);
+      const changed = await correct();
+      assert.equal(changed.statusCode, 200, changed.body);
+      assert.equal((await readStats()).history[0].releasedBy, fx.adminUser.id);
     } finally {
       try {
         await fx.cleanup();
@@ -582,6 +609,28 @@ if (!TEST_DB_URL) {
       assert.equal(f.putouts, 2);
       assert.equal(s.wins, 2);
 
+      const stats = (path: string) => app.inject({ method: 'GET', url: '/api/public/stats/' + path });
+      for (const query of ['seasonId=all', `seasonId=${fx.season.id}`, `leagueId=${fx.league.id}`]) {
+        const response = await stats('overview?' + query);
+        assert.equal(response.statusCode, 200, response.payload);
+        const bundle = response.json();
+        assert.equal(bundle.batting.find((row: { playerId: number }) => row.playerId === away).homeRuns, 2);
+        for (const [section, key] of Object.entries({
+          batting: 'batting', pitching: 'pitching', fielding: 'fielding',
+          leaders: 'battingLeaders', 'pitching-leaders': 'pitchingLeaders',
+        })) {
+          const direct = await stats(section + '?' + query);
+          assert.equal(direct.statusCode, 200, direct.payload);
+          assert.deepEqual(bundle[key], direct.json());
+        }
+      }
+      for (const invalid of ['seasonId=2z', 'seasonId=0', 'seasonId=2147483648', 'seasonId=2&seasonId=3',
+        'leagueId=-2', 'leagueId=1.5', 'leagueId=1&leagueId=2', 'includePlayoffs=1&includePlayoffs=0']) {
+        const response = await stats('overview?' + invalid);
+        assert.equal(response.statusCode, 400, invalid);
+        assert.equal(response.headers['cache-control'], 'no-store');
+      }
+
       const updateLeague = (payload: Record<string, unknown>) => app.inject({
         method: 'PUT', url: `/api/admin/leagues/${fx.league.id}`,
         headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload,
@@ -602,6 +651,80 @@ if (!TEST_DB_URL) {
         }
         await fx.cleanup();
       } finally { await app.close(); }
+    }
+  });
+
+  test('inactive profiles also hide individual player stat pages', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    try {
+      const [hidden] = await db.update(players).set({ isActive: false })
+        .where(eq(players.id, fx.awayPlayers[0])).returning();
+      for (const suffix of ['', '/pitching-stats', '/fielding-stats', '/fielding-by-position',
+        '/game-log', '/splits', '/spray-chart']) {
+        const response = await app.inject(`/api/public/players/${hidden.slug}${suffix}`);
+        assert.equal(response.statusCode, 404, suffix);
+        assert.equal(response.json().message, 'Player not found');
+      }
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
+  // This exercises actual replacement. Only the ephemeral PostgreSQL service in
+  // GitHub Actions may run it. A developer-set TEST_DATABASE_URL is insufficient.
+  test('full restore rolls back on insert failure and preserves protections and retry keys on success', {
+    skip: process.env.GITHUB_ACTIONS !== 'true'
+      || TEST_DB_URL !== 'postgres://postgres:postgres@127.0.0.1:5432/lbss_test',
+  }, async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const download = () => app.inject({ method: 'GET', url: '/api/admin/backup/export', headers });
+    const restore = (backup: object) => app.inject({
+      method: 'POST', url: '/api/admin/backup/import', headers,
+      payload: { confirm: 'LBSS_REPLACE_ALL_DATA', backup },
+    });
+    try {
+      const ready = await app.inject('/api/ready');
+      assert.equal(ready.statusCode, 200);
+      assert.equal(ready.headers['cache-control'], 'no-store');
+      await db.insert(schema.scoringClientOps).values({ gameId: fx.game.id, clientOpId: 'test-retry-id' });
+      const [edit] = await db.insert(schema.gameStatEdits).values({
+        gameId: fx.game.id, editorId: fx.adminUser.id,
+        changes: [{ kind: 'batting', playerId: fx.awayPlayers[0], teamId: fx.awayTeam.id, field: 'rbi', before: 0, after: 1 }],
+      }).returning();
+      const backup = (await download()).json();
+      assert.equal(backup.version, 4);
+      assert.equal(backup.data.users.length, 1, 'restore test requires an isolated database');
+      const incomplete = structuredClone(backup);
+      delete incomplete.data.gameStatEdits;
+      assert.equal((await restore(incomplete)).statusCode, 400);
+      const invalid = structuredClone(backup);
+      invalid.data.gameStatEdits[0].changes = [];
+      assert.equal((await restore(invalid)).statusCode, 400);
+
+      // A duplicate primary key fails after TRUNCATE. Data and sessions must roll back together.
+      const duplicate = structuredClone(backup);
+      duplicate.data.games.push(duplicate.data.games[0]);
+      assert.equal((await restore(duplicate)).statusCode, 500);
+      assert.equal((await download()).statusCode, 200);
+      assert.equal((await db.select().from(games).where(eq(games.id, fx.game.id))).length, 1);
+
+      await db.delete(schema.gameStatEdits).where(eq(schema.gameStatEdits.id, edit.id));
+      await db.delete(schema.scoringClientOps).where(eq(schema.scoringClientOps.gameId, fx.game.id));
+      const result = await restore(backup);
+      assert.equal(result.statusCode, 200, result.payload);
+      assert.equal((await download()).statusCode, 401);
+      const [restored] = await db.select().from(schema.gameStatEdits).where(eq(schema.gameStatEdits.id, edit.id));
+      assert.deepEqual(restored.changes, edit.changes);
+      assert.equal(restored.releasedAt, null);
+      const [op] = await db.select().from(schema.scoringClientOps).where(eq(schema.scoringClientOps.gameId, fx.game.id));
+      assert.equal(op.clientOpId, 'test-retry-id');
+      const [admin] = await db.select().from(users).where(eq(users.id, fx.adminUser.id));
+      assert.equal(admin.passwordHash, fx.adminUser.passwordHash);
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
     }
   });
 
@@ -634,6 +757,37 @@ if (!TEST_DB_URL) {
       }
     } finally {
       try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
+  test('role changes revoke sessions atomically and protect the final active administrator', async () => {
+    const app = await buildApp();
+    const fx = await createFixture();
+    const second = await createFixture();
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const who = (cookie: string) => app.inject({ method: 'GET', url: '/api/admin/auth/me', headers: { cookie } });
+    try {
+      const me = await who(fx.cookie);
+      assert.equal(me.statusCode, 200);
+      assert.equal(me.headers['cache-control'], 'private, no-store');
+      assert.equal('passwordHash' in me.json(), false);
+      const duplicate = await app.inject({ method: 'PUT', url: '/api/admin/users/' + second.adminUser.id,
+        headers, payload: { email: fx.adminUser.email.toUpperCase() } });
+      assert.equal(duplicate.statusCode, 409);
+      const roles = await Promise.all([fx, second].map(item => app.inject({
+        method: 'PUT', url: '/api/admin/users/' + item.adminUser.id, headers: { ...headers, cookie: item.cookie },
+        payload: { role: 'league_official' },
+      })));
+      assert.deepEqual(roles.map(r => r.statusCode).sort(), [200, 409]);
+      const demoted = roles[0].statusCode === 200 ? fx : second;
+      assert.equal((await who(demoted.cookie)).statusCode, 401);
+      const [session] = await db.select().from(sessions).where(eq(sessions.userId, demoted.adminUser.id));
+      assert.equal(session, undefined);
+      const other = demoted === fx ? second : fx;
+      await db.update(sessions).set({ expiresAt: new Date(0) }).where(eq(sessions.userId, other.adminUser.id));
+      assert.equal((await who(other.cookie)).statusCode, 401);
+    } finally {
+      try { await fx.cleanup(); await second.cleanup(); } finally { await app.close(); }
     }
   });
 

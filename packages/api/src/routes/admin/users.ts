@@ -1,209 +1,89 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { hash } from 'argon2';
 import { db } from '../../db/index.js';
 import { sessions, users } from '../../db/schema/index.js';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
+import { lockDirectory } from '../../middleware/auth.js';
 import { validatePasswordStrength } from '../../lib/password-policy.js';
+import { z } from 'zod';
 
-const ALLOWED_ROLES = new Set(['public', 'admin', 'league_official', 'statistician']);
+const fields = z.object({
+  email: z.string().trim().email().max(255),
+  displayName: z.string().trim().min(1).max(100),
+  role: z.enum(['public', 'admin', 'league_official', 'statistician']),
+});
+const create = fields.extend({ password: z.string().min(1).max(4096), role: fields.shape.role.default('public') });
+const patch = fields.partial().strict().refine(value => Object.keys(value).length > 0);
+const identifier = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().max(2147483647));
+const safeFields = { id: users.id, email: users.email, displayName: users.displayName, role: users.role };
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Changes = Partial<z.infer<typeof fields>> & { isActive?: false };
 
-async function otherActiveAdmins(userId: number): Promise<number> {
-  const rows = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.role, 'admin'), eq(users.isActive, true)));
-  return rows.filter((row) => row.id !== userId).length;
+async function emailTaken(tx: Tx, email: string, except = 0) {
+  const [match] = await tx.select({ id: users.id }).from(users)
+    .where(sql`lower(${users.email}) = ${email.toLowerCase()} and ${users.id} <> ${except}`).limit(1);
+  return Boolean(match);
+}
+
+const forbidden = { status: 403, body: { message: 'Administrator access required' } };
+const taken = { status: 409, body: { message: 'That email is already registered.' } };
+
+async function changeUser(request: FastifyRequest, id: number, changes: Changes) {
+  return db.transaction(async (tx) => {
+    if (!await lockDirectory(tx, request)) return forbidden;
+    const [existing] = await tx.select({ ...safeFields, isActive: users.isActive })
+      .from(users).where(eq(users.id, id)).for('update');
+    if (!existing) return { status: 404, body: { message: 'User not found' } };
+    if (changes.email && await emailTaken(tx, changes.email, id)) return taken;
+    const roleChanged = changes.role !== undefined && existing.role !== changes.role;
+    if (existing.role === 'admin' && existing.isActive && (roleChanged || changes.isActive === false)) {
+      const [other] = await tx.select({ id: users.id }).from(users)
+        .where(and(eq(users.role, 'admin'), eq(users.isActive, true), ne(users.id, id))).limit(1);
+      if (!other) return { status: 409, body: { message: 'Keep at least one active administrator.' } };
+    }
+    const [user] = await tx.update(users).set(changes).where(eq(users.id, id)).returning(safeFields);
+    if (roleChanged || changes.isActive === false || (changes.email && changes.email !== existing.email)) {
+      await tx.delete(sessions).where(eq(sessions.userId, id));
+    }
+    return { status: 200, body: changes.isActive === false ? { message: 'User deactivated' } : user };
+  });
 }
 
 export async function adminUsersRoutes(app: FastifyInstance) {
-  // GET / - list all users
-  app.get('/', async (request, reply) => {
-    try {
-      if (request.user?.role === 'statistician') {
-        return reply.status(403).send({ message: 'Scorer accounts cannot manage users.' });
-      }
-      const result = await db.select({
-        id: users.id,
-        email: users.email,
-        displayName: users.displayName,
-        role: users.role,
-        isActive: users.isActive,
-        createdAt: users.createdAt,
-      }).from(users);
-      return reply.send(result);
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to fetch users' });
-    }
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.user?.role !== 'admin') return reply.status(403).send(forbidden.body);
   });
 
-  // POST / - create user. Only an administrator can do this.
-  app.post<{
-    Body: {
-      email: string;
-      password: string;
-      displayName: string;
-      role?: string;
-    };
-  }>('/', async (request, reply) => {
-    if (request.user?.role !== 'admin') {
-      return reply.status(403).send({
-        message: 'Only administrators can create new users from the admin panel.',
-      });
-    }
-    try {
-      const { email, password, displayName, role } = request.body ?? {};
+  app.get('/', async () => db.select({ ...safeFields, isActive: users.isActive, createdAt: users.createdAt }).from(users));
 
-      if (!email || !password || !displayName) {
-        return reply
-          .status(400)
-          .send({ message: 'email, password, and displayName required' });
-      }
-
-      const passwordCheck = validatePasswordStrength(password);
-      if (!passwordCheck.ok) {
-        return reply.status(400).send({ message: passwordCheck.message });
-      }
-
-      const roleNorm = role != null && ALLOWED_ROLES.has(String(role)) ? String(role) : 'public';
-
-      const passwordHash = await hash(password);
-
-      const [user] = await db
-        .insert(users)
-        .values({
-          email: String(email).trim(),
-          passwordHash,
-          displayName: String(displayName).trim(),
-          role: roleNorm,
-        })
-        .returning();
-
-      return reply.status(201).send({
-        id: user!.id,
-        email: user!.email,
-        displayName: user!.displayName,
-        role: user!.role,
-      });
-    } catch (err) {
-      request.log.error(err);
-      const code =
-        err && typeof err === 'object'
-          ? ((err as { code?: string }).code ?? (err as { cause?: { code?: string } }).cause?.code)
-          : undefined;
-      if (code === '23505') {
-        return reply.status(409).send({ message: 'That email is already registered.' });
-      }
-      return reply.status(500).send({ message: 'Failed to create user' });
-    }
+  app.post('/', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+    const input = create.safeParse(request.body);
+    if (!input.success) return reply.status(400).send({ message: 'Check the account details.' });
+    const { password, ...details } = input.data;
+    const strength = validatePasswordStrength(password);
+    if (!strength.ok) return reply.status(400).send({ message: strength.message });
+    const passwordHash = await hash(password);
+    const result = await db.transaction(async (tx) => {
+      if (!await lockDirectory(tx, request)) return forbidden;
+      if (await emailTaken(tx, details.email)) return taken;
+      const [user] = await tx.insert(users).values({ ...details, passwordHash }).returning(safeFields);
+      return { status: 201, body: user };
+    });
+    return reply.status(result.status).send(result.body);
   });
 
-  // PUT /:id - update user (not password)
-  app.put<{
-    Params: { id: string };
-    Body: {
-      email?: string;
-      displayName?: string;
-      role?: string;
-    };
-  }>('/:id', async (request, reply) => {
-    try {
-      if (request.user?.role !== 'admin') {
-        return reply.status(403).send({ message: 'Only administrators can edit users.' });
-      }
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) {
-        return reply.status(400).send({ message: 'Invalid user id' });
-      }
-
-      const { email, displayName, role } = request.body ?? {};
-      if (role !== undefined && !ALLOWED_ROLES.has(String(role))) {
-        return reply.status(400).send({ message: 'Invalid role' });
-      }
-
-      let roleChanged = false;
-      if (role !== undefined) {
-        const [existing] = await db
-          .select({ role: users.role, isActive: users.isActive })
-          .from(users)
-          .where(eq(users.id, id))
-          .limit(1);
-        if (!existing) {
-          return reply.status(404).send({ message: 'User not found' });
-        }
-        roleChanged = existing.role !== role;
-        if (role !== 'admin' && existing.role === 'admin' && existing.isActive && (await otherActiveAdmins(id)) === 0) {
-          return reply.status(400).send({ message: 'The last administrator cannot be changed to another role.' });
-        }
-      }
-
-      const [user] = await db
-        .update(users)
-        .set({
-          ...(email !== undefined && { email }),
-          ...(displayName !== undefined && { displayName }),
-          ...(role !== undefined && { role }),
-        })
-        .where(eq(users.id, id))
-        .returning();
-      if (roleChanged) {
-        await db.delete(sessions).where(eq(sessions.userId, id));
-      }
-
-      if (!user) {
-        return reply.status(404).send({ message: 'User not found' });
-      }
-
-      return reply.send({
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
-        role: user.role,
-      });
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to update user' });
-    }
+  app.put<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const id = identifier.safeParse(request.params.id);
+    const changes = patch.safeParse(request.body);
+    if (!id.success || !changes.success) return reply.status(400).send({ message: 'Invalid account details' });
+    const result = await changeUser(request, id.data, changes.data);
+    return reply.status(result.status).send(result.body);
   });
 
-  // DELETE /:id - soft delete (set isActive=false)
   app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
-    try {
-      if (request.user?.role !== 'admin') {
-        return reply.status(403).send({ message: 'Only administrators can deactivate users.' });
-      }
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) {
-        return reply.status(400).send({ message: 'Invalid user id' });
-      }
-
-      const [existing] = await db
-        .select({ role: users.role, isActive: users.isActive })
-        .from(users)
-        .where(eq(users.id, id))
-        .limit(1);
-      if (!existing) {
-        return reply.status(404).send({ message: 'User not found' });
-      }
-      if (existing.role === 'admin' && existing.isActive && (await otherActiveAdmins(id)) === 0) {
-        return reply.status(400).send({ message: 'The last administrator cannot be deactivated.' });
-      }
-
-      const [user] = await db
-        .update(users)
-        .set({ isActive: false })
-        .where(eq(users.id, id))
-        .returning();
-      await db.delete(sessions).where(eq(sessions.userId, id));
-
-      if (!user) {
-        return reply.status(404).send({ message: 'User not found' });
-      }
-
-      return reply.send({ message: 'User deactivated' });
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to delete user' });
-    }
+    const id = identifier.safeParse(request.params.id);
+    if (!id.success) return reply.status(400).send({ message: 'Invalid user id' });
+    const result = await changeUser(request, id.data, { isActive: false });
+    return reply.status(result.status).send(result.body);
   });
 }
