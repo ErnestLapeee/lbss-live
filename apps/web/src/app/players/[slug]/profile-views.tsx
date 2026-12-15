@@ -28,7 +28,7 @@ export function ProfileViews({ playerId, initialCount }: { playerId: number; ini
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm text-text-muted">
       <Eye aria-hidden="true" size={16} className="text-accent" />
-      {messages.players.profileViews}
+      <span className="sr-only">{messages.players.profileViews}</span>
       <strong className="font-semibold tabular-nums text-text">
         {Math.max(initialCount, count).toLocaleString(locale)}
       </strong>
