@@ -44,7 +44,11 @@ export async function buildApp() {
       redact: ['req.headers.cookie', 'req.headers.authorization', 'password', 'passwordHash', 'sessionId'],
       serializers: {
         req: request => ({ method: request.method, route: request.routeOptions?.url }),
-        err: err => ({ name: err?.name, code: err?.code ?? err?.cause?.code }),
+        err: err => ({
+          type: err?.name || 'Error', code: err?.code,
+          message: 'Request failed',
+          stack: (err?.stack ?? '').split('\n').filter(line => /^\s+at /.test(line)).slice(0, 6).join('\n'),
+        }),
       },
       hooks: {
         // Driver messages may include bound values. Avoid Pino's default error message.
@@ -65,8 +69,9 @@ export async function buildApp() {
     return payload;
   });
   app.setErrorHandler((err, request, reply) => {
-    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
-      return reply.status(err.statusCode).send({ message: err.statusCode === 413 ? 'Request too large' : 'Invalid request' });
+    const status = (err as { statusCode?: number } | null)?.statusCode;
+    if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 500) {
+      return reply.status(status).send({ message: status === 413 ? 'Request too large' : 'Invalid request' });
     }
     request.log.error(err);
     return reply.status(500).send({ message: 'Unexpected server error', requestId: request.id });
