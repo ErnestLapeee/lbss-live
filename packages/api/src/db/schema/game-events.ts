@@ -66,6 +66,7 @@ export const gameEvents = pgTable(
       table.eventNumber
     ),
     index('game_events_game_id_idx').on(table.gameId),
+    index('game_events_game_active_number_idx').on(table.gameId, table.isDeleted, table.eventNumber),
     index('game_events_batter_id_idx').on(table.batterId),
     index('game_events_pitcher_id_idx').on(table.pitcherId),
     index('game_events_event_type_idx').on(table.eventType),

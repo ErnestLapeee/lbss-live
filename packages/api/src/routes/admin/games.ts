@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { parseManualStatValue } from '@lbss/shared';
 import { db } from '../../db/index.js';
@@ -34,6 +35,7 @@ import { gamesTableHasOfficialColumns } from '../../lib/games-official-columns.j
 import { isStatistician } from '../../lib/statistician-guards.js';
 import { lockScoringGame } from '../../lib/scoring-game-lock.js';
 import { gameTransitionError, normalizeGameStatus } from '../../lib/game-lifecycle.js';
+import { refreshPlayoffTotals, setGameSeries } from '../../services/playoff-games.js';
 import { getIO } from '../../app.js';
 
 class AdminGameAbortError extends Error {
@@ -93,6 +95,15 @@ async function assertGameTeamsInLeague(
     };
   }
   return { ok: true };
+}
+
+async function lockSeries(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], id: number) {
+  if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) {
+    throw new AdminGameAbortError(400, 'Invalid playoffSeriesId');
+  }
+  const [row] = await tx.select({ id: playoffSeries.id }).from(playoffSeries)
+    .where(eq(playoffSeries.id, id)).for('key share');
+  if (!row) throw new AdminGameAbortError(400, 'playoffSeriesId not found');
 }
 
 export async function adminGamesRoutes(app: FastifyInstance) {
@@ -261,37 +272,20 @@ export async function adminGamesRoutes(app: FastifyInstance) {
       if (!Array.isArray(gameIds) || gameIds.length === 0) {
         return reply.status(400).send({ message: 'gameIds array required' });
       }
-      const ids = [...new Set(gameIds.map(Number).filter((n) => !isNaN(n)))];
-      if (ids.length === 0) {
+      const ids = [...new Set(gameIds.map(Number))];
+      if (seriesRaw === undefined || ids.some(id => !Number.isSafeInteger(id) || id < 1 || id > 2147483647)) {
         return reply.status(400).send({ message: 'No valid game ids' });
       }
 
-      let playoffSeriesId: number | null;
-      if (seriesRaw === null || seriesRaw === undefined) {
-        playoffSeriesId = null;
-      } else {
-        const sid = Number(seriesRaw);
-        if (isNaN(sid)) {
-          return reply.status(400).send({ message: 'Invalid playoffSeriesId' });
-        }
-        const [row] = await db
-          .select({ id: playoffSeries.id })
-          .from(playoffSeries)
-          .where(eq(playoffSeries.id, sid))
-          .limit(1);
-        if (!row) {
-          return reply.status(400).send({ message: 'playoffSeriesId not found' });
-        }
-        playoffSeriesId = sid;
-      }
-
-      await db
-        .update(games)
-        .set({ playoffSeriesId, updatedAt: new Date() })
-        .where(inArray(games.id, ids));
-
-      return reply.send({ updated: ids.length });
+      const seriesId = seriesRaw === null ? null : Number(seriesRaw);
+      const updated = await db.transaction(async tx => {
+        if (seriesId !== null) await lockSeries(tx, seriesId);
+        return setGameSeries(tx, ids, seriesId);
+      });
+      if (updated === null) return reply.status(404).send({ message: 'One or more games were not found. No games changed.' });
+      return reply.send({ updated });
     } catch (err) {
+      if (err instanceof AdminGameAbortError) return reply.status(err.statusCode).send({ message: err.message });
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to update games' });
     }
@@ -318,6 +312,7 @@ export async function adminGamesRoutes(app: FastifyInstance) {
 
       const body = request.body ?? {};
       const game = await db.transaction(async (tx) => {
+        if (body.playoffSeriesId != null) await lockSeries(tx, body.playoffSeriesId);
         await lockScoringGame(tx, id);
         const [existing] = await tx.select(adminGameListSelect).from(games).where(eq(games.id, id)).limit(1);
         if (!existing) {
@@ -397,6 +392,9 @@ export async function adminGamesRoutes(app: FastifyInstance) {
           updateData.scheduledAt = new Date(body.scheduledAt);
         if (body.venue !== undefined) updateData.venue = body.venue;
         if (nextStatus !== null) updateData.status = nextStatus;
+        if (identityChanged || (nextStatus !== null && nextStatus !== existing.status)) {
+          updateData.bookRevision = randomUUID();
+        }
         if (body.playoffSeriesId !== undefined) updateData.playoffSeriesId = body.playoffSeriesId;
 
         const [updated] = await tx
@@ -409,6 +407,9 @@ export async function adminGamesRoutes(app: FastifyInstance) {
           throw new AdminGameAbortError(404, 'Game not found');
         }
 
+        if (existing.isFinalized && body.playoffSeriesId !== undefined && body.playoffSeriesId !== existing.playoffSeriesId) {
+          await refreshPlayoffTotals(tx, [existing.leagueId]);
+        }
         const [refetched] = await tx
           .select(adminGameListSelect)
           .from(games)

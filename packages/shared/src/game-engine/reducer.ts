@@ -1,3 +1,4 @@
+import { scoreDeltasFromEvent } from '../linescore-display.js';
 import type { GameEvent } from '../types/game-event.js';
 import { isBetweenPitchEvent } from '../constants/event-types.js';
 import { remapBasesForSubstitutionDetail } from './remap-bases-for-substitution.js';
@@ -63,14 +64,7 @@ export function applyEvent(state: GameState, event: GameEvent): GameState {
   }
 
   if (event.eventType === 'adjust_score') {
-    let detail: { homeDelta?: number; awayDelta?: number } = {};
-    try {
-      detail = JSON.parse(event.eventDetail || '{}');
-    } catch {
-      // Leave score unchanged if the correction payload is malformed.
-    }
-    const homeDelta = Number(detail.homeDelta) || 0;
-    const awayDelta = Number(detail.awayDelta) || 0;
+    const { home: homeDelta, away: awayDelta } = scoreDeltasFromEvent(event);
     next.homeScore += homeDelta;
     next.awayScore += awayDelta;
     const inn = Math.max(1, event.inning || 1);

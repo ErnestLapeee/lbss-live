@@ -50,7 +50,7 @@ lbss/
 | `pnpm typecheck` | TypeScript check all packages (no emit) |
 | `pnpm build` | Production build (requires [Turborepo](https://turbo.build) on `PATH`, or build each package with `pnpm --filter … build`) |
 
-GitHub Actions runs install, typecheck, and full build on push (see `.github/workflows/ci.yml`).
+GitHub Actions checks types, runs tests against PostgreSQL 16 using the migration journal and builds the applications on pull requests and pushes to `main` or `master`.
 
 ## Getting Started
 
@@ -70,13 +70,14 @@ cd lbss
 # Install dependencies
 pnpm install
 
+# Copy .env.example to .env and configure DATABASE_URL and SEED_ADMIN_PASSWORD.
 # Start database services
 docker-compose up -d
 
 # Run database migrations
 pnpm db:migrate
 
-# Seed the database
+# Create the local administrator if missing
 pnpm db:seed
 
 # Start all services in development mode
@@ -95,7 +96,7 @@ pnpm dev
 ### Default Admin Login (local dev)
 
 - **Email:** admin@lbss.lv  
-- **Password:** the value of `SEED_ADMIN_PASSWORD` when you ran `pnpm db:seed` (the seed prints a dev default if unset)
+- **Password:** the value of `SEED_ADMIN_PASSWORD` when you ran `pnpm db:seed` (if unset, the seed prints a randomly generated password once when creating the account)
 
 ## Database
 
@@ -104,8 +105,16 @@ pnpm dev
 - Commands:
   - `pnpm db:generate` — Generate migrations from schema changes
   - `pnpm db:migrate` — Run migrations
-  - `pnpm db:seed` — Seed development data
+  - `pnpm db:seed` — Create a missing development administrator. Existing users, passwords and league data are preserved.
   - `pnpm db:studio` — Open Drizzle Studio
+
+### Upgrading scoring to migration 0018
+
+1. Have scorers sync pending plays before the upgrade and pause scoring during deployment. Back up the database.
+2. Run `pnpm db:migrate` against the target database. Deploy the API and admin app together and refresh each scoring device.
+3. Check one scorebook and a finalized pitching box score. A queued action from an older app lacks a revision and will be rejected. Download any unsent plays, compare them with the current scorebook, and enter only the missing plays.
+
+The API requires a unique `clientOpId` and the scorebook's `expectedRevision` for each queued action. Start with `game.bookRevision` from the state endpoint. The revision after a successful operation is `op:` followed by its ID. Retry a lost response using the original ID. On a conflict, review the saved plays against a fresh snapshot before continuing.
 
 ## API Routes
 

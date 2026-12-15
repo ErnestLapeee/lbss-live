@@ -24,6 +24,8 @@ import { seasonLeagueFields, seasonWithPlayoffDefaults } from '../../lib/season-
 import { getSeasonsColumnFlagsCached } from '../../lib/seasons-playoff-columns-cache.js';
 import { seasonsRowSelectShape } from '../../lib/seasons-drizzle-select.js';
 import { playoffColumnsForSeasonKind, type SeasonKind } from '../../lib/season-kind-playoffs.js';
+import { refreshSeasonTotals } from '../../services/playoff-games.js';
+import { recomputeStandings } from '../../services/finalize-game.js';
 import { slugify } from '../../utils/slugify.js';
 function leagueColumns(level: unknown) {
   if (level !== 'youth') return { leagueLevel: 'adult' as const, youthRules: {} };
@@ -429,6 +431,10 @@ export async function adminSeasonsRoutes(app: FastifyInstance) {
         if (isActive === true) {
           await tx.update(seasons).set({ isActive: false }).where(ne(seasons.id, id));
         }
+        const [before] = flags.hasSeasonKindOptionals && seasonKind !== undefined
+          ? await tx.select({ kind: seasons.seasonKind }).from(seasons)
+              .where(eq(seasons.id, id)).for('no key update')
+          : [];
         const [row] = await tx
           .update(seasons)
           .set({
@@ -459,6 +465,13 @@ export async function adminSeasonsRoutes(app: FastifyInstance) {
           })
           .where(eq(seasons.id, id))
           .returning(seasonsRowSelectShape(flags));
+        if (row && before && before.kind !== nextKind) {
+          // A separate playoff season includes linked games in its own totals.
+          await refreshSeasonTotals(tx, id);
+          const affected = await tx.select({ id: leagues.id }).from(leagues)
+            .where(eq(leagues.seasonId, id)).orderBy(leagues.id);
+          for (const league of affected) await recomputeStandings(league.id, tx);
+        }
         return [row];
       });
 

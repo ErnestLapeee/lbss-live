@@ -218,6 +218,14 @@ if (!TEST_DB_URL) {
       assert.equal(resumeRes.statusCode, 200);
 
       // Concurrent duplicate event retries with same clientOpId produce exactly one event
+      const revision = async () => {
+        const response = await app.inject({
+          method: 'GET', url: `/api/admin/scoring/${fx.game.id}/state`, headers: { cookie: fx.cookie },
+        });
+        assert.equal(response.statusCode, 200);
+        return response.json().game.bookRevision as string;
+      };
+      const beforePitch = await revision();
       const opId = `op-dup-${Date.now()}`;
       const [evA, evB] = await Promise.all([
         app.inject({
@@ -225,7 +233,7 @@ if (!TEST_DB_URL) {
           url: `/api/admin/scoring/${fx.game.id}/event`,
           headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: {
-            clientOpId: opId,
+            clientOpId: opId, expectedRevision: beforePitch,
             inning: 1,
             half: 'top',
             batterId: fx.awayPlayers[0],
@@ -239,7 +247,7 @@ if (!TEST_DB_URL) {
           url: `/api/admin/scoring/${fx.game.id}/event`,
           headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
           payload: {
-            clientOpId: opId,
+            clientOpId: opId, expectedRevision: beforePitch,
             inning: 1,
             half: 'top',
             batterId: fx.awayPlayers[0],
@@ -254,74 +262,47 @@ if (!TEST_DB_URL) {
       const eventsAfterDup = await db.select().from(gameEvents).where(eq(gameEvents.gameId, fx.game.id));
       assert.equal(eventsAfterDup.length, 1);
 
-      // Concurrent distinct appends serialize cleanly without duplicate event_number errors
-      const [p1, p2] = await Promise.all([
-        app.inject({
-          method: 'POST',
-          url: `/api/admin/scoring/${fx.game.id}/event`,
-          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-          payload: {
-            clientOpId: `op-p1-${Date.now()}`,
-            inning: 1,
-            half: 'top',
-            batterId: fx.awayPlayers[1],
-            pitcherId: fx.homePlayers[0],
-            eventType: 'pitch',
-            eventDetail: 'ball',
-          },
-        }),
-        app.inject({
-          method: 'POST',
-          url: `/api/admin/scoring/${fx.game.id}/event`,
-          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-          payload: {
-            clientOpId: `op-p2-${Date.now()}`,
-            inning: 1,
-            half: 'top',
-            batterId: fx.awayPlayers[1],
-            pitcherId: fx.homePlayers[0],
-            eventType: 'pitch',
-            eventDetail: 'called_strike',
-          },
-        }),
-      ]);
-      assert.equal(p1.statusCode, 200);
-      assert.equal(p2.statusCode, 200);
+      // Only one of two different actions based on the same book may commit.
+      // Retry the loser after reviewing the new state. The failed claim rolled back.
+      const scoring = `/api/admin/scoring/${fx.game.id}`;
+      const send = (path: string, payload: object) => app.inject({
+        method: 'POST', url: scoring + '/' + path,
+        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload,
+      });
+      const pitch = (detail: string, expectedRevision: string) => send('event', {
+        clientOpId: 'pitch-' + detail, expectedRevision,
+        inning: 1, half: 'top', batterId: fx.awayPlayers[1], pitcherId: fx.homePlayers[0],
+        eventType: 'pitch', eventDetail: detail,
+      });
+      const afterSingle = await revision();
+      assert.equal(afterSingle, 'op:' + opId);
+      const pitches = await Promise.all(['ball', 'called_strike'].map(detail => pitch(detail, afterSingle)));
+      assert.deepEqual(pitches.map(p => p.statusCode).sort(), [200, 409]);
+      const retry = pitches[0].statusCode === 409 ? 'ball' : 'called_strike';
+      assert.equal((await pitch(retry, await revision())).statusCode, 200);
 
-      // Concurrent undo with same targetEventNumber only undoes once
-      const [u1, u2] = await Promise.all([
-        app.inject({
-          method: 'POST',
-          url: `/api/admin/scoring/${fx.game.id}/undo`,
-          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-          payload: { clientOpId: `op-undo-1-${Date.now()}`, targetEventNumber: 3 },
-        }),
-        app.inject({
-          method: 'POST',
-          url: `/api/admin/scoring/${fx.game.id}/undo`,
-          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-          payload: { clientOpId: `op-undo-2-${Date.now()}`, targetEventNumber: 3 },
-        }),
-      ]);
-      assert.equal(u1.statusCode, 200);
-      assert.equal(u2.statusCode, 200);
+      const beforeUndo = await revision();
+      const undos = await Promise.all(['undo-one', 'undo-two'].map(clientOpId =>
+        send('undo', { clientOpId, targetEventNumber: 3, expectedRevision: beforeUndo })));
+      assert.deepEqual(undos.map(r => r.statusCode).sort(), [200, 409]);
       const activeAfterUndo = await db.select().from(gameEvents).where(and(eq(gameEvents.gameId, fx.game.id), eq(gameEvents.isDeleted, false)));
       assert.equal(activeAfterUndo.length, 2);
 
       // Concurrent redo with same clientOpId only redoes once
+      const beforeRedo = await revision();
       const redoOpId = `op-redo-${Date.now()}`;
       const [r1, r2] = await Promise.all([
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/redo`,
           headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-          payload: { clientOpId: redoOpId, targetEventNumber: 3 },
+          payload: { clientOpId: redoOpId, targetEventNumber: 3, expectedRevision: beforeRedo },
         }),
         app.inject({
           method: 'POST',
           url: `/api/admin/scoring/${fx.game.id}/redo`,
           headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-          payload: { clientOpId: redoOpId, targetEventNumber: 3 },
+          payload: { clientOpId: redoOpId, targetEventNumber: 3, expectedRevision: beforeRedo },
         }),
       ]);
       assert.equal(r1.statusCode, 200);
@@ -398,6 +379,11 @@ if (!TEST_DB_URL) {
       assert.equal(pitcherLine.statusCode, 200, pitcherLine.body);
       assert.equal(pitcherLine.json().row.inningsPitched, '4.2');
       assert.equal(pitcherLine.json().row.decision, null);
+      const toggle = await app.inject({
+        method: 'PUT', url: '/api/admin/leagues/' + fx.league.id, headers, payload: { coachPitch: true },
+      });
+      assert.equal(toggle.statusCode, 409);
+      assert.equal((await readStats()).pitching.find((r: any) => r.playerId === fx.homePlayers[0]).inningsPitched, '4.2');
       const batch = (lines: unknown[]) => app.inject({
         method: 'PUT', url: `/api/admin/games/${fx.game.id}/stats`,
         headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload: { lines },
@@ -451,6 +437,155 @@ if (!TEST_DB_URL) {
       } finally {
         await app.close();
       }
+    }
+  });
+
+  test('delayed uploads cannot replace a different play, jump redo order or remove newer runs', async () => {
+    const app = await buildApp();
+    const fx = await createFixture();
+    const id = fx.game.id;
+    const url = '/api/admin/scoring/' + id;
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const state = async () => (await app.inject({ method: 'GET', url: url + '/state', headers })).json();
+    const send = async (action: string, key: string, prior: string, body: object, code = 200) => {
+      const result = await app.inject({
+        method: action === 'adjust-score' ? 'PUT' : 'POST',
+        url: url + '/' + action, headers,
+        payload: { clientOpId: key, expectedRevision: prior, ...body },
+      });
+      assert.equal(result.statusCode, code, result.body);
+      return result.json();
+    };
+    try {
+      await db.update(games).set({ status: 'live' }).where(eq(games.id, id));
+      const firstRevision = (await state()).game.bookRevision;
+      const atBat = { inning: 1, half: 'top', batterId: fx.awayPlayers[0], pitcherId: fx.homePlayers[0] };
+      const pitch = { ...atBat, eventType: 'pitch', eventDetail: 'ball' };
+      const legacy = await app.inject({
+        method: 'POST', url: url + '/event', headers, payload: { ...pitch, clientOpId: 'original-1' },
+      });
+      assert.equal(legacy.statusCode, 409);
+      assert.equal((await state()).events.length, 0);
+      await send('event', 'original-1', firstRevision, pitch);
+      await send('undo', 'undo-first', 'op:original-1', { targetEventNumber: 1 });
+      await send('event', 'replaced-1', 'op:undo-first', { ...pitch, eventDetail: 'called_strike' });
+      await send('undo', 'stale-undo', 'op:original-1', { targetEventNumber: 1 }, 409);
+      assert.equal((await state()).state.strikes, 1);
+      const single = { ...atBat, eventType: 'single', runnerFirstId: atBat.batterId };
+      await send('event', 'single-02', 'op:replaced-1', single);
+      await send('undo', 'undo-two', 'op:single-02', { targetEventNumber: 2 });
+      await send('undo', 'undo-one', 'op:undo-two', { targetEventNumber: 1 });
+      await send('redo', 'redo-two', 'op:undo-one', { targetEventNumber: 2 }, 409);
+      assert.equal((await state()).events.length, 0);
+      await send('redo', 'redo-one', 'op:undo-one', { targetEventNumber: 1 });
+      await send('redo', 'redo-two', 'op:redo-one', { targetEventNumber: 2 });
+
+      const score = { homeScore: 0, awayScore: 2 };
+      await send('adjust-score', 'score-02', 'op:redo-two', score);
+      await send('adjust-score', 'stale-change', 'op:redo-two', { homeScore: 1, awayScore: 0 }, 409);
+      assert.equal((await send('event', 'single-02', 'op:replaced-1', single)).duplicate, true);
+      const book = await state();
+      assert.equal(book.game.bookRevision, 'op:score-02');
+      assert.equal(book.state.awayScore, 2);
+      assert.equal(book.state.bases.first, atBat.batterId);
+      const list = (await app.inject('/api/public/games?leagueId=' + fx.league.id)).json();
+      assert.equal(list[0].bases.first, true);
+      assert.deepEqual(list[0].awayLineScore, [2]);
+      const lines = (await app.inject('/api/public/games/' + id + '/linescore')).json();
+      assert.deepEqual(lines.awayLineScore, [2]);
+      const pause = await app.inject({ method: 'POST', url: url + '/pause', headers });
+      assert.equal(pause.statusCode, 200, pause.body);
+      await send('undo', 'paused-undo', 'op:score-02', { targetEventNumber: 3 }, 409);
+      const paused = (await app.inject('/api/public/games?leagueId=' + fx.league.id)).json()[0];
+      assert.deepEqual(paused.awayLineScore, [2]);
+      assert.equal(paused.bases.first, true);
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
+  test('reclassifying final games refreshes standings and preserves official rows', async () => {
+    const app = await buildApp();
+    const fx = await createFixture();
+    const id = fx.game.id;
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const check = async (expected: number) => {
+      const rows = await db.select().from(standings).where(eq(standings.leagueId, fx.league.id));
+      assert.equal(rows.length, 2);
+      assert.ok(rows.every(row => row.gamesPlayed === expected));
+      const batting = await db.select().from(playerSeasonBatting).where(eq(playerSeasonBatting.seasonId, fx.season.id));
+      assert.equal(batting.length, expected);
+      if (expected) assert.equal(batting[0].homeRuns, 1);
+      const pitching = await db.select().from(playerSeasonPitching).where(eq(playerSeasonPitching.seasonId, fx.season.id));
+      assert.equal(pitching.length, expected);
+      if (expected) assert.equal(pitching[0].wildPitches, 1);
+      const fielding = await db.select().from(playerSeasonFielding).where(eq(playerSeasonFielding.seasonId, fx.season.id));
+      assert.equal(fielding.reduce((sum, line) => sum + (line.errors ?? 0), 0), 2 * expected);
+      const lines = await db.select().from(playerGameBatting).where(eq(playerGameBatting.gameId, id));
+      assert.equal(lines[0].homeRuns, 1);
+    };
+    try {
+      await db.update(games).set({ status: 'live', awayScore: 1 }).where(eq(games.id, id));
+      await db.insert(gameLineups).values([
+        { gameId: id, playerId: fx.homePlayers[0], teamId: fx.homeTeam.id, battingOrder: 1, position: 1 },
+        { gameId: id, playerId: fx.awayPlayers[0], teamId: fx.awayTeam.id, battingOrder: 1, position: 1 },
+      ]);
+      await db.insert(gameEvents).values({
+        gameId: id, eventType: 'home_run', inning: 1, half: 'top', eventNumber: 1,
+        batterId: fx.awayPlayers[0], pitcherId: fx.homePlayers[0], runsScored: 1, runnersScored: [fx.awayPlayers[0]],
+      });
+      await finalizeGame(id, fx.adminUser.id);
+      const statsUrl = '/api/admin/games/' + id + '/stats';
+      const stats = (await app.inject({ method: 'GET', url: statsUrl, headers })).json();
+      const playerId = fx.homePlayers[0];
+      const corrections = await app.inject({
+        method: 'PUT', url: statsUrl, headers, payload: { lines: [
+          { kind: 'pitching', playerId, original: stats.pitching.find((r: { playerId: number }) => r.playerId === playerId), patch: { pitchesThrown: 12, wildPitches: 1 } },
+          { kind: 'fielding', playerId, original: stats.fielding.find((r: { playerId: number }) => r.playerId === playerId), patch: { errors: 2 } },
+        ] },
+      });
+      assert.equal(corrections.statusCode, 200, corrections.body);
+      const publicGame = '/api/public/games/' + id;
+      const checkPublic = async () => {
+        const list = (await app.inject('/api/public/games?leagueId=' + fx.league.id)).json();
+        assert.equal(list[0].homeTeamErrors, 2);
+        assert.equal((await app.inject(publicGame)).json().homeTeamErrors, 2);
+        assert.equal((await app.inject(publicGame + '/pitching-boxscore')).json()[0].pitchesThrown, 12);
+      };
+      await checkPublic();
+      await check(1);
+      const [bracket] = await db.insert(schema.playoffs).values({ seasonId: fx.season.id, name: 'Finals' }).returning();
+      const [series] = await db.insert(schema.playoffSeries).values({ playoffsId: bracket.id, roundNumber: 1, seriesIndex: 1 }).returning();
+      const link = () => app.inject({ method: 'PUT', url: '/api/admin/games/' + id, headers, payload: { playoffSeriesId: series.id } });
+      assert.equal((await link()).statusCode, 200);
+      await check(0);
+      for (const seasonKind of ['playoff', 'regular']) {
+        const changed = await app.inject({
+          method: 'PUT', url: '/api/admin/seasons/' + fx.season.id, headers, payload: { seasonKind },
+        });
+        assert.equal(changed.statusCode, 200, changed.body);
+        await check(seasonKind === 'playoff' ? 1 : 0);
+      }
+      const incomplete = await app.inject({
+        method: 'POST', url: '/api/admin/games/bulk/playoff-series', headers,
+        payload: { gameIds: [id, 2147483647], playoffSeriesId: null },
+      });
+      assert.equal(incomplete.statusCode, 404);
+      await check(0);
+      const unlinked = await app.inject({
+        method: 'POST', url: '/api/admin/games/bulk/playoff-series', headers,
+        payload: { gameIds: [id], playoffSeriesId: null },
+      });
+      assert.equal(unlinked.statusCode, 200, unlinked.body);
+      await check(1);
+      assert.equal((await link()).statusCode, 200);
+      await check(0);
+      const removed = await app.inject({ method: 'DELETE', url: '/api/admin/playoffs/series/' + series.id, headers });
+      assert.equal(removed.statusCode, 200, removed.body);
+      await check(1);
+      await checkPublic();
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
     }
   });
 
@@ -637,10 +772,13 @@ if (!TEST_DB_URL) {
       });
       assert.equal((await updateLeague({ seasonId: fx.season.id + 1 })).statusCode, 409);
       assert.equal((await updateLeague({ coachPitch: 'true' })).statusCode, 400);
+      const gameLines = () => db.select().from(playerGamePitching).where(eq(playerGamePitching.gameId, second.id));
+      const seasonLines = () => db.select().from(playerSeasonPitching).where(eq(playerSeasonPitching.seasonId, fx.season.id));
+      const before = [await gameLines(), await seasonLines()];
+      assert.ok(before.every(rows => rows.length > 0));
       const changed = await updateLeague({ coachPitch: true });
-      assert.equal(changed.statusCode, 200, changed.body);
-      assert.equal((await db.select().from(playerSeasonPitching).where(eq(playerSeasonPitching.seasonId, fx.season.id))).length, 0);
-      assert.equal((await db.select().from(playerGamePitching).where(eq(playerGamePitching.gameId, second.id))).length, 0);
+      assert.equal(changed.statusCode, 409, changed.body);
+      assert.deepEqual([await gameLines(), await seasonLines()], before);
     } finally {
       try {
         if (secondId != null) {
@@ -690,6 +828,7 @@ if (!TEST_DB_URL) {
       assert.equal(ready.statusCode, 200);
       assert.equal(ready.headers['cache-control'], 'no-store');
       await db.insert(schema.scoringClientOps).values({ gameId: fx.game.id, clientOpId: 'test-retry-id' });
+      await db.update(games).set({ bookRevision: 'op:test-retry-id' }).where(eq(games.id, fx.game.id));
       const [edit] = await db.insert(schema.gameStatEdits).values({
         gameId: fx.game.id, editorId: fx.adminUser.id,
         changes: [{ kind: 'batting', playerId: fx.awayPlayers[0], teamId: fx.awayTeam.id, field: 'rbi', before: 0, after: 1 }],
@@ -721,6 +860,8 @@ if (!TEST_DB_URL) {
       assert.equal(restored.releasedAt, null);
       const [op] = await db.select().from(schema.scoringClientOps).where(eq(schema.scoringClientOps.gameId, fx.game.id));
       assert.equal(op.clientOpId, 'test-retry-id');
+      const [restoredGame] = await db.select().from(games).where(eq(games.id, fx.game.id));
+      assert.equal(restoredGame.bookRevision, 'op:test-retry-id');
       const [admin] = await db.select().from(users).where(eq(users.id, fx.adminUser.id));
       assert.equal(admin.passwordHash, fx.adminUser.passwordHash);
     } finally {

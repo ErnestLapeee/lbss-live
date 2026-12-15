@@ -54,7 +54,7 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/lbss_test
         run: |
           pnpm --filter @lbss/api build
-          pnpm --filter @lbss/api exec drizzle-kit push --dialect=postgresql --schema=./dist/db/schema/index.js --url="$TEST_DATABASE_URL" --force
+          DATABASE_URL="$TEST_DATABASE_URL" pnpm db:migrate
           pnpm --filter @lbss/api exec tsx --test --test-concurrency=1 src/lib/scoring-lifecycle.integration.test.ts src/lib/youth-stat-lines.integration.test.ts
 
       - name: Build

@@ -237,9 +237,12 @@ test('youth stats total each player once across teams without mixing age groups'
     assert.equal((await setLineup(teamB.id, namesake.id)).statusCode, 200);
 
     await db.update(games).set({ status: 'live' }).where(eq(games.id, gameId));
-    const substitute = (teamId: number, outPlayerId: number, inPlayerId: number) => app.inject({
+    const substitute = async (teamId: number, outPlayerId: number, inPlayerId: number) => app.inject({
       method: 'PUT', url: `${scoring}/substitute`,
-      payload: { teamId, outPlayerId, inPlayerId, position: 4, inning: 1, half: 'bottom' },
+      payload: {
+        teamId, outPlayerId, inPlayerId, position: 4, inning: 1, half: 'bottom',
+        clientOpId: randomUUID(), expectedRevision: (await app.inject(scoring + '/state')).json().game.bookRevision,
+      },
     });
     const ownTeam = await substitute(teamA.id, player.id, bench.id);
     assert.equal(ownTeam.statusCode, 200, ownTeam.payload);

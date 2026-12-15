@@ -106,3 +106,42 @@ export function formatLineScoreCell(value: number | null | undefined): string {
   if (value === LINE_SCORE_X_MARKER) return 'X';
   return String(value);
 }
+
+type RunEvent = {
+  eventType: string;
+  half: string;
+  eventDetail: string | null;
+  runsScored: number | null;
+};
+
+/** A team-only correction can affect either side, regardless of who bats. */
+export function scoreDeltasFromEvent(e: RunEvent) {
+  if (e.eventType === 'adjust_score') {
+    try {
+      const detail = JSON.parse(e.eventDetail ?? '{}');
+      const home = Number(detail?.homeDelta);
+      const away = Number(detail?.awayDelta);
+      return { home: Number.isSafeInteger(home) ? home : 0, away: Number.isSafeInteger(away) ? away : 0 };
+    } catch {
+      return { home: 0, away: 0 };
+    }
+  }
+  if (['pitch', 'substitution', 'end_half_inning'].includes(e.eventType)) return { home: 0, away: 0 };
+  const runs = e.runsScored ?? 0;
+  return e.half === 'top' ? { home: 0, away: runs } : { home: runs, away: 0 };
+}
+
+/** Mutates the two arrays owned by this projection, leaving padding for display. */
+export function addLineScoreEvent(
+  score: { homeLineScore: number[]; awayLineScore: number[] },
+  event: RunEvent & { inning: number },
+) {
+  const { home, away } = scoreDeltasFromEvent(event);
+  const add = (line: number[], delta: number) => {
+    if (!delta || !Number.isSafeInteger(event.inning) || event.inning < 1) return;
+    while (line.length < event.inning) line.push(0);
+    line[event.inning - 1] += delta;
+  };
+  add(score.homeLineScore, home);
+  add(score.awayLineScore, away);
+}

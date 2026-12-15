@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
+import { battingRows, gameDisplay, officialPitching } from '@/lib/game-display';
 import { useGameSocket } from '@/hooks/useGameSocket';
 import { formatPlayByPlay } from '@/lib/format-play';
 import type { ReplayCursor } from '@/components/game/game-replay-panel';
@@ -97,6 +98,8 @@ interface GameData {
   scheduledAt: string;
   /** Set on a youth age group. Pitching lines and the overlay pitcher are omitted. */
   coachPitch?: boolean;
+  homeTeamErrors?: number | null;
+  awayTeamErrors?: number | null;
 }
 
 function ScoreboardTeamLogo({
@@ -398,46 +401,8 @@ export function LiveGameClient({
   const displayInning = gameState?.inning ?? game?.currentInning ?? 1;
   const displayHalf = gameState?.half ?? game?.currentHalf ?? 'top';
   const displayOuts = gameState?.outs ?? game?.currentOuts ?? 0;
-  const displayBases = gameState?.bases ?? { first: null, second: null, third: null };
-
-  // Compute linescore from events as fallback (for final games without WebSocket)
-  const evtLineScore = useMemo(() => {
-    const home: number[] = [];
-    const away: number[] = [];
-    for (const e of events) {
-      if (e.eventType === 'pitch' || e.eventType === 'end_half_inning') continue;
-      if (e.eventType === 'substitution') continue;
-      if (e.eventType === 'adjust_score') {
-        let detail: { homeDelta?: number; awayDelta?: number } = {};
-        try {
-          detail = JSON.parse(e.eventDetail || '{}') as typeof detail;
-        } catch { /* ignore */ }
-        const hd = Number(detail.homeDelta) || 0;
-        const ad = Number(detail.awayDelta) || 0;
-        const idx = e.inning - 1;
-        if (hd !== 0) {
-          while (home.length <= idx) home.push(0);
-          home[idx] += hd;
-        }
-        if (ad !== 0) {
-          while (away.length <= idx) away.push(0);
-          away[idx] += ad;
-        }
-        continue;
-      }
-      const runs = e.runsScored ?? 0;
-      if (runs === 0) continue;
-      const idx = e.inning - 1;
-      if (e.half === 'top') {
-        while (away.length <= idx) away.push(0);
-        away[idx] += runs;
-      } else {
-        while (home.length <= idx) home.push(0);
-        home[idx] += runs;
-      }
-    }
-    return { home, away };
-  }, [events]);
+  const evtLineScore = useMemo(() => gameDisplay(events), [events]);
+  const displayBases = gameState?.bases ?? evtLineScore.bases;
 
   const lineBounds = useMemo(
     () =>
@@ -458,8 +423,8 @@ export function LiveGameClient({
     // half with 0. Played vs not-yet-reached is decided from the inning, not
     // from how long those arrays happen to be. Event totals cover the first
     // paint, before a game:update arrives.
-    const awayScoring = gameState?.awayLineScore ?? evtLineScore.away;
-    const homeScoring = gameState?.homeLineScore ?? evtLineScore.home;
+    const awayScoring = gameState?.awayLineScore ?? evtLineScore.awayLineScore;
+    const homeScoring = gameState?.homeLineScore ?? evtLineScore.homeLineScore;
     return buildPublicLineScores({
       awayScoring,
       homeScoring,
@@ -494,8 +459,11 @@ export function LiveGameClient({
         else awayErrors += errors; // bot = home batting, away fielding
       }
     }
-    return { home: homeErrors, away: awayErrors };
-  }, [events]);
+    return {
+      home: viewAsFinal ? game?.homeTeamErrors ?? homeErrors : homeErrors,
+      away: viewAsFinal ? game?.awayTeamErrors ?? awayErrors : awayErrors,
+    };
+  }, [events, game, viewAsFinal]);
 
   const positionMapsByEvent = useMemo(
     () =>
@@ -654,6 +622,7 @@ export function LiveGameClient({
         half: e.half,
         batterId: e.batterId,
         rbi: e.rbi,
+        runnerScoredReasons: e.runnerScoredReasons,
         outsRecorded: e.outsRecorded,
         runnersScored: e.runnersScored,
         runnerFirstId: e.runnerFirstId,
@@ -790,16 +759,7 @@ export function LiveGameClient({
     if (game?.coachPitch) return [];
     const finalized = pitchingBox.filter(p => p.teamId === game?.homeTeamId);
     if (status === 'final' && finalized.length > 0) {
-      return finalized.map(p => {
-        const live = livePitchingMap[p.playerId];
-        if (!live) return { ...p };
-        const b = live.balls;
-        const s = live.strikes;
-        const fromParts = b + s;
-        const pitchesThrown =
-          fromParts > 0 ? fromParts : live.np > 0 ? live.np : p.pitchesThrown ?? null;
-        return { ...p, pitchesThrown, balls: b, strikes: s };
-      });
+      return finalized.map(p => officialPitching(p, livePitchingMap[p.playerId]));
     }
     return Object.entries(livePitchingMap)
       .filter(([, v]) => v.teamId === game?.homeTeamId)
@@ -813,16 +773,7 @@ export function LiveGameClient({
     if (game?.coachPitch) return [];
     const finalized = pitchingBox.filter(p => p.teamId === game?.awayTeamId);
     if (status === 'final' && finalized.length > 0) {
-      return finalized.map(p => {
-        const live = livePitchingMap[p.playerId];
-        if (!live) return { ...p };
-        const b = live.balls;
-        const s = live.strikes;
-        const fromParts = b + s;
-        const pitchesThrown =
-          fromParts > 0 ? fromParts : live.np > 0 ? live.np : p.pitchesThrown ?? null;
-        return { ...p, pitchesThrown, balls: b, strikes: s };
-      });
+      return finalized.map(p => officialPitching(p, livePitchingMap[p.playerId]));
     }
     return Object.entries(livePitchingMap)
       .filter(([, v]) => v.teamId === game?.awayTeamId)
@@ -837,47 +788,14 @@ export function LiveGameClient({
   const awayBatting = useMemo(() =>
     battingBox.filter(b => b.teamId === game?.awayTeamId), [battingBox, game]);
 
-  const awayTeamHitsDisplay = useMemo(() => {
-    const rows =
-      awayLineup.length > 0
-        ? awayLineup
-        : awayBatting.map((b) => ({
-            playerId: b.playerId,
-            teamId: b.teamId,
-            battingOrder: 0,
-            position: 0,
-            isStarter: true,
-            isActive: true,
-            firstName: b.firstName,
-            lastName: b.lastName,
-          }));
-    const bmap = Object.fromEntries(awayBatting.map((b) => [b.playerId, b]));
-    return rows.reduce(
-      (s, p) => s + pickBattingStat(status, bmap[p.playerId], liveBattingMap[p.playerId], 'hits'),
-      0,
-    );
-  }, [awayLineup, awayBatting, liveBattingMap, status]);
-
-  const homeTeamHitsDisplay = useMemo(() => {
-    const rows =
-      homeLineup.length > 0
-        ? homeLineup
-        : homeBatting.map((b) => ({
-            playerId: b.playerId,
-            teamId: b.teamId,
-            battingOrder: 0,
-            position: 0,
-            isStarter: true,
-            isActive: true,
-            firstName: b.firstName,
-            lastName: b.lastName,
-          }));
-    const bmap = Object.fromEntries(homeBatting.map((b) => [b.playerId, b]));
-    return rows.reduce(
-      (s, p) => s + pickBattingStat(status, bmap[p.playerId], liveBattingMap[p.playerId], 'hits'),
-      0,
-    );
-  }, [homeLineup, homeBatting, liveBattingMap, status]);
+  function teamHits(lineup: LineupEntry[], batting: BattingBoxScore[]) {
+    const byId = new Map(batting.map(row => [row.playerId, row]));
+    const rows = lineup.length ? battingRows(lineup) : batting;
+    return rows.reduce((total, row) =>
+      total + pickBattingStat(status, byId.get(row.playerId), liveBattingMap[row.playerId], 'hits'), 0);
+  }
+  const awayTeamHitsDisplay = teamHits(awayLineup, awayBatting);
+  const homeTeamHitsDisplay = teamHits(homeLineup, homeBatting);
 
   if (!game) {
     return (
@@ -901,7 +819,7 @@ export function LiveGameClient({
     const battingMap: Record<number, BattingBoxScore> = {};
     for (const b of batting) battingMap[b.playerId] = b;
 
-    const rows = lineup.length > 0 ? lineup : batting.map(b => ({
+    const rows = lineup.length > 0 ? battingRows(lineup) : batting.map(b => ({
       playerId: b.playerId, teamId: b.teamId, battingOrder: 0, position: 0,
       isStarter: true, isActive: true, firstName: b.firstName, lastName: b.lastName,
     }));

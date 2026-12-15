@@ -18,7 +18,7 @@ import { eq, and, gte, lte, sql, desc, sum, inArray, or, gt, isNull } from 'driz
 import { rowsFromExecute } from '../../lib/pg-result.js';
 import { sqlIntArray } from '../../lib/sql-int-array.js';
 import { gamesTableHasOfficialColumns } from '../../lib/games-official-columns.js';
-import { buildPublicLineScores, initialGameState, reduceGameState, type GameEvent } from '@lbss/shared';
+import { addLineScoreEvent, buildPublicLineScores, initialGameState, reduceGameState, type GameEvent } from '@lbss/shared';
 import {
   broadcastMatchup,
   broadcastPlayerName,
@@ -91,6 +91,16 @@ async function leagueCoachPitch(leagueId: number | null | undefined): Promise<bo
     .where(eq(leagues.id, leagueId))
     .limit(1);
   return row?.coachPitch === true;
+}
+
+async function fieldingErrors(ids: number[]) {
+  const totals: Record<number, Record<number, number>> = {};
+  const rows = await db.select({
+    gameId: playerGameFielding.gameId, teamId: playerGameFielding.teamId, errors: sum(playerGameFielding.errors),
+  }).from(playerGameFielding).where(inArray(playerGameFielding.gameId, ids))
+    .groupBy(playerGameFielding.gameId, playerGameFielding.teamId);
+  for (const row of rows) (totals[row.gameId] ??= {})[row.teamId] = Number(row.errors ?? 0);
+  return totals;
 }
 
 export async function gamesRoutes(app: FastifyInstance) {
@@ -189,7 +199,7 @@ export async function gamesRoutes(app: FastifyInstance) {
       }
 
       // Batch fetch linescores + game state for live/final games
-      const scoredIds = gamesList.filter(g => g.status === 'live' || g.status === 'final').map(g => g.id);
+      const scoredIds = gamesList.filter(g => g.status === 'live' || g.status === 'suspended' || g.status === 'final').map(g => g.id);
       const linescoreMap: Record<number, { homeLineScore: number[]; awayLineScore: number[] }> = {};
       const boundsMap: Record<number, { maxTop: number; maxBot: number }> = {};
       for (const id of scoredIds) boundsMap[id] = { maxTop: 0, maxBot: 0 };
@@ -201,12 +211,14 @@ export async function gamesRoutes(app: FastifyInstance) {
           inning: gameEvents.inning,
           half: gameEvents.half,
           eventType: gameEvents.eventType,
+          eventDetail: gameEvents.eventDetail,
           runsScored: gameEvents.runsScored,
         }).from(gameEvents)
           .where(and(
             sql`${gameEvents.gameId} = ANY(${sqlIntArray(scoredIds)})`,
             eq(gameEvents.isDeleted, false),
             or(
+              eq(gameEvents.eventType, 'adjust_score'),
               eq(gameEvents.eventType, 'end_half_inning'),
               gt(gameEvents.runsScored, 0),
             ),
@@ -219,24 +231,13 @@ export async function gamesRoutes(app: FastifyInstance) {
             if (e.half === 'top') b.maxTop = Math.max(b.maxTop, e.inning);
             else b.maxBot = Math.max(b.maxBot, e.inning);
           }
-          if (e.eventType === 'pitch' || e.eventType === 'end_half_inning') continue;
-          const runs = e.runsScored ?? 0;
-          if (runs === 0) continue;
-          if (!linescoreMap[e.gameId]) linescoreMap[e.gameId] = { homeLineScore: [], awayLineScore: [] };
-          const ls = linescoreMap[e.gameId];
-          const idx = e.inning - 1;
-          if (e.half === 'top') {
-            while (ls.awayLineScore.length <= idx) ls.awayLineScore.push(0);
-            ls.awayLineScore[idx] += runs;
-          } else {
-            while (ls.homeLineScore.length <= idx) ls.homeLineScore.push(0);
-            ls.homeLineScore[idx] += runs;
-          }
+          const line = linescoreMap[e.gameId] ??= { homeLineScore: [], awayLineScore: [] };
+          addLineScoreEvent(line, e);
         }
       }
 
       // Batch fetch base occupancy + current batter for live games
-      const liveIds = gamesList.filter(g => g.status === 'live').map(g => g.id);
+      const liveIds = gamesList.filter(g => g.status === 'live' || g.status === 'suspended').map(g => g.id);
       const basesMap: Record<number, { first: boolean; second: boolean; third: boolean }> = {};
       const currentBatterMap: Record<number, { name: string; battingOrder: number } | null> = {};
       if (liveIds.length > 0) {
@@ -244,11 +245,11 @@ export async function gamesRoutes(app: FastifyInstance) {
         const [basesResult, battersResult] = await Promise.all([
           db.execute(sql`
           select distinct on (game_id)
-            game_id, runner_first_id, runner_second_id, runner_third_id
+            game_id, inning, half, runner_first_id, runner_second_id, runner_third_id
           from game_events
           where game_id = any(${liveIdArray})
             and is_deleted = false
-            and event_type != 'pitch'
+            and event_type not in ('pitch', 'adjust_score', 'substitution')
           order by game_id, event_number desc
         `),
           db.execute(sql`
@@ -262,11 +263,18 @@ export async function gamesRoutes(app: FastifyInstance) {
         ]);
         const baseRows = rowsFromExecute<{
           game_id: number;
+          inning: number;
+          half: string;
           runner_first_id: number | null;
           runner_second_id: number | null;
           runner_third_id: number | null;
         }>(basesResult);
+        const byId = new Map(gamesList.map(g => [g.id, g]));
         for (const row of baseRows) {
+          const game = byId.get(row.game_id);
+          // A third out can leave runners in the previous play's snapshot.
+          if ((game?.currentInning != null && game.currentInning !== row.inning) ||
+              (game?.currentHalf && game.currentHalf !== row.half)) continue;
           basesMap[row.game_id] = {
             first: !!row.runner_first_id,
             second: !!row.runner_second_id,
@@ -361,19 +369,7 @@ export async function gamesRoutes(app: FastifyInstance) {
           if (!hitsByGameTeam[r.gameId]) hitsByGameTeam[r.gameId] = {};
           hitsByGameTeam[r.gameId][r.teamId] = Number(r.totalHits ?? 0);
         }
-        const errRows = await db
-          .select({
-            gameId: playerGameFielding.gameId,
-            teamId: playerGameFielding.teamId,
-            totalErr: sum(playerGameFielding.errors),
-          })
-          .from(playerGameFielding)
-          .where(inArray(playerGameFielding.gameId, finalStatIds))
-          .groupBy(playerGameFielding.gameId, playerGameFielding.teamId);
-        for (const r of errRows) {
-          if (!errorsByGameTeam[r.gameId]) errorsByGameTeam[r.gameId] = {};
-          errorsByGameTeam[r.gameId][r.teamId] = Number(r.totalErr ?? 0);
-        }
+        Object.assign(errorsByGameTeam, await fieldingErrors(finalStatIds));
       }
 
       const result = gamesList.map(g => {
@@ -381,7 +377,7 @@ export async function gamesRoutes(app: FastifyInstance) {
         const at = teamMap[g.awayTeamId];
         const ls = linescoreMap[g.id];
         const paddedLines =
-          g.status === 'live' || g.status === 'final'
+          g.status === 'live' || g.status === 'suspended' || g.status === 'final'
             ? buildPublicLineScores({
                 awayScoring: ls?.awayLineScore ?? [],
                 homeScoring: ls?.homeLineScore ?? [],
@@ -499,8 +495,11 @@ export async function gamesRoutes(app: FastifyInstance) {
       const homeTeam = teamById.get(game.homeTeamId);
       const awayTeam = teamById.get(game.awayTeamId);
 
+      const errors = game.status === 'final' ? (await fieldingErrors([id]))[id] : undefined;
       return reply.send({
         ...game,
+        homeTeamErrors: game.status === 'final' ? (errors?.[game.homeTeamId] ?? 0) : null,
+        awayTeamErrors: game.status === 'final' ? (errors?.[game.awayTeamId] ?? 0) : null,
         homeTeamName: homeTeam?.name ?? null,
         awayTeamName: awayTeam?.name ?? null,
         homeTeamSlug: homeTeam?.slug ?? null,
@@ -970,6 +969,7 @@ export async function gamesRoutes(app: FastifyInstance) {
           inning: gameEvents.inning,
           half: gameEvents.half,
           eventType: gameEvents.eventType,
+          eventDetail: gameEvents.eventDetail,
           runsScored: gameEvents.runsScored,
         })
         .from(gameEvents)
@@ -979,19 +979,7 @@ export async function gamesRoutes(app: FastifyInstance) {
       const homeLineScore: number[] = [];
       const awayLineScore: number[] = [];
 
-      for (const e of evts) {
-        if (e.eventType === 'pitch' || e.eventType === 'end_half_inning') continue;
-        const runs = e.runsScored ?? 0;
-        if (runs === 0) continue;
-        const idx = e.inning - 1;
-        if (e.half === 'top') {
-          while (awayLineScore.length <= idx) awayLineScore.push(0);
-          awayLineScore[idx] += runs;
-        } else {
-          while (homeLineScore.length <= idx) homeLineScore.push(0);
-          homeLineScore[idx] += runs;
-        }
-      }
+      for (const e of evts) addLineScoreEvent({ homeLineScore, awayLineScore }, e);
 
       return reply.send({ homeLineScore, awayLineScore });
     } catch (err) {
