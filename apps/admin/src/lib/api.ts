@@ -21,6 +21,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
   try {
     res = await fetch(`${getApiBase()}${path}`, {
       credentials: 'include',
+      cache: 'no-store',
       ...options,
       headers,
     });

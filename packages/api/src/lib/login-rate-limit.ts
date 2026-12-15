@@ -1,41 +1,50 @@
-/**
- * In-memory login failures per client IP.
- * One Railway proxy sits in front of the API, and `request.ip` is that proxy's client.
- * Do not read X-Forwarded-For here: the visitor can put any address in the first hop.
- */
-const WINDOW_MS = 15 * 60 * 1000;
-const MAX_FAILURES = 8;
+// Reserve before lookup and verification. Allow multiple staff on one club network.
+const WINDOW = 15 * 60_000;
+type Bucket = { attempts: number; expires: number };
+type Reservation = { ok: false; retryAfterSec: number } | { ok: true; finish: (failed: boolean) => void };
 
-type Bucket = { count: number; windowStart: number };
-const buckets = new Map<string, Bucket>();
-
-const MAX_TRACKED_IPS = 10_000;
-
-function pruneExpired(now: number) {
-  for (const [ip, bucket] of buckets) {
-    if (now - bucket.windowStart >= WINDOW_MS) buckets.delete(ip);
-  }
+export function createLoginLimiter(maxKeys = 10_000, maxConcurrent = 3) {
+  const buckets = new Map<string, Bucket>();
+  let running = 0;
+  return (email: string, ip: string, now = Date.now()): Reservation => {
+    if (running >= maxConcurrent) return { ok: false, retryAfterSec: 2 };
+    // Fixed windows are ordered by insertion. Each expired entry is visited once.
+    for (const [key, b] of buckets) {
+      if (b.expires > now) break;
+      buckets.delete(key);
+    }
+    const keys: [string, number][] = [[ip, 80], [ip + '|' + email.trim().toLowerCase(), 8]];
+    for (const [key, limit] of keys) {
+      const bucket = buckets.get(key);
+      if (bucket && bucket.attempts >= limit) {
+        return { ok: false, retryAfterSec: Math.max(1, Math.ceil((bucket.expires - now) / 1000)) };
+      }
+    }
+    if (buckets.size + keys.filter(([k]) => !buckets.has(k)).length > maxKeys) {
+      return { ok: false, retryAfterSec: 30 };
+    }
+    const reserved = keys.map(([key]) => {
+      const bucket = buckets.get(key) ?? { attempts: 0, expires: now + WINDOW };
+      bucket.attempts++;
+      buckets.set(key, bucket);
+      return { key, bucket };
+    });
+    running++;
+    let done = false;
+    return {
+      ok: true,
+      finish(failed) {
+        if (done) return;
+        done = true;
+        running--;
+        if (!failed) {
+          for (const { key, bucket } of reserved) {
+            if (--bucket.attempts === 0 && buckets.get(key) === bucket) buckets.delete(key);
+          }
+        }
+      },
+    };
+  };
 }
 
-function bucketFor(ip: string, now: number): Bucket {
-  if (buckets.size > MAX_TRACKED_IPS) pruneExpired(now);
-  let bucket = buckets.get(ip);
-  if (!bucket || now - bucket.windowStart >= WINDOW_MS) {
-    bucket = { count: 0, windowStart: now };
-    buckets.set(ip, bucket);
-  }
-  return bucket;
-}
-
-export function loginAttemptAllowed(ip: string): { ok: true } | { ok: false; retryAfterSec: number } {
-  const now = Date.now();
-  const bucket = bucketFor(ip || 'unknown', now);
-  if (bucket.count < MAX_FAILURES) return { ok: true };
-  const retryAfterSec = Math.max(1, Math.ceil((WINDOW_MS - (now - bucket.windowStart)) / 1000));
-  return { ok: false, retryAfterSec };
-}
-
-export function noteLoginFailure(ip: string): void {
-  const bucket = bucketFor(ip || 'unknown', Date.now());
-  bucket.count += 1;
-}
+export const reserveLogin = createLoginLimiter();

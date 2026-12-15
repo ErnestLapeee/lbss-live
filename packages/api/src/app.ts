@@ -36,7 +36,41 @@ export async function buildApp() {
   await ensureOptionalSchemaColumns();
 
   // One trusted hop: Railway's proxy. Trusting the whole chain would let a visitor pick their own client address.
-  const app = Fastify({ logger: true, bodyLimit: 5 * 1024 * 1024, trustProxy: 1 });
+  const app = Fastify({
+    bodyLimit: 5 * 1024 * 1024,
+    trustProxy: 1,
+    requestTimeout: 120_000,
+    logger: {
+      redact: ['req.headers.cookie', 'req.headers.authorization', 'password', 'passwordHash', 'sessionId'],
+      serializers: {
+        req: request => ({ method: request.method, route: request.routeOptions?.url }),
+        err: err => ({ name: err?.name, code: err?.code ?? err?.cause?.code }),
+      },
+      hooks: {
+        // Driver messages may include bound values. Avoid Pino's default error message.
+        logMethod(args, method) {
+          if (args[0] instanceof Error) {
+            method.call(this, { err: args[0] }, 'Request failed');
+            return;
+          }
+          method.apply(this, args);
+        },
+      },
+    },
+  });
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    if (reply.statusCode >= 400) reply.header('Cache-Control', 'no-store');
+    return payload;
+  });
+  app.setErrorHandler((err, request, reply) => {
+    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
+      return reply.status(err.statusCode).send({ message: err.statusCode === 413 ? 'Request too large' : 'Invalid request' });
+    }
+    request.log.error(err);
+    return reply.status(500).send({ message: 'Unexpected server error', requestId: request.id });
+  });
 
   const corsOrigins = [
     ...parseOriginList(process.env.WEB_URL, 'http://localhost:3000'),
@@ -47,7 +81,7 @@ export async function buildApp() {
     origin: corsOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-LBSS-CSRF'],
   });
 
   await app.register(cookie);

@@ -637,6 +637,37 @@ if (!TEST_DB_URL) {
     }
   });
 
+  test('role changes revoke sessions atomically and protect the final active administrator', async () => {
+    const app = await buildApp();
+    const fx = await createFixture();
+    const second = await createFixture();
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const who = (cookie: string) => app.inject({ method: 'GET', url: '/api/admin/auth/me', headers: { cookie } });
+    try {
+      const me = await who(fx.cookie);
+      assert.equal(me.statusCode, 200);
+      assert.equal(me.headers['cache-control'], 'private, no-store');
+      assert.equal('passwordHash' in me.json(), false);
+      const duplicate = await app.inject({ method: 'PUT', url: '/api/admin/users/' + second.adminUser.id,
+        headers, payload: { email: fx.adminUser.email.toUpperCase() } });
+      assert.equal(duplicate.statusCode, 409);
+      const roles = await Promise.all([fx, second].map(item => app.inject({
+        method: 'PUT', url: '/api/admin/users/' + item.adminUser.id, headers: { ...headers, cookie: item.cookie },
+        payload: { role: 'league_official' },
+      })));
+      assert.deepEqual(roles.map(r => r.statusCode).sort(), [200, 409]);
+      const demoted = roles[0].statusCode === 200 ? fx : second;
+      assert.equal((await who(demoted.cookie)).statusCode, 401);
+      const [session] = await db.select().from(sessions).where(eq(sessions.userId, demoted.adminUser.id));
+      assert.equal(session, undefined);
+      const other = demoted === fx ? second : fx;
+      await db.update(sessions).set({ expiresAt: new Date(0) }).where(eq(sessions.userId, other.adminUser.id));
+      assert.equal((await who(other.cookie)).statusCode, 401);
+    } finally {
+      try { await fx.cleanup(); await second.cleanup(); } finally { await app.close(); }
+    }
+  });
+
   test('retired season preview and apply are unavailable even to administrators', async () => {
     const app = await buildApp();
     const fx = await createFixture();

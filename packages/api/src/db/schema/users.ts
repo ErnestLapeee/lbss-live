@@ -21,7 +21,7 @@ export const users = pgTable('users', {
 });
 
 /** Authenticated admin user row (session → requireAuth). */
-export type AuthUser = InferSelectModel<typeof users>;
+export type AuthUser = Omit<InferSelectModel<typeof users>, 'passwordHash'>;
 
 export const sessions = pgTable('sessions', {
   id: varchar('id', { length: 255 }).primaryKey(),
