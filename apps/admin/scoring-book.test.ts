@@ -125,3 +125,22 @@ test('queued plays stay in order until they are sent', () => {
   assert.equal(second.pending, 2);
   discardBook(99);
 });
+
+test('the offline revision chain survives partial upload and rejects a competing tab', () => {
+  const snapshot = base();
+  snapshot.game.bookRevision = 'initial';
+  const event = { eventType: 'pitch', eventDetail: 'ball', inning: 1, half: 'top' };
+  const first = enqueueOp(104, snapshot, { id: 'my-pitch', kind: 'event', expectedRevision: 'initial', body: event });
+  assert.equal(first.game.bookRevision, 'op:my-pitch');
+  assert.equal(snapshot.game.bookRevision, 'initial');
+  assert.throws(() => enqueueOp(104, snapshot, {
+    id: 'other-tab', kind: 'event', expectedRevision: 'initial', body: event,
+  }), /changed/);
+  const undo = enqueueOp(104, first, { id: 'undo-pitch', kind: 'undo', targetEventNumber: 1, expectedRevision: 'op:my-pitch' });
+  assert.equal(undo.game.bookRevision, 'op:undo-pitch');
+  const next = shiftPending(104, 'my-pitch')!;
+  assert.equal(next.base.game.bookRevision, 'op:my-pitch');
+  assert.equal(next.pending[0].expectedRevision, 'op:my-pitch');
+  assert.equal(replayBook(next.base, next.pending).game.bookRevision, 'op:undo-pitch');
+  discardBook(104);
+});

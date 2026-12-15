@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { db } from '../db/index.js';
 import {
   games,
@@ -19,6 +20,7 @@ import {
 import { eq, and, isNull, sql, desc, inArray, notInArray } from 'drizzle-orm';
 import {
   buildGameStatRows,
+  scoreDeltasFromEvent,
   inningsFromOuts,
   isNumberedFielder,
   pickoffCreditPlayerId,
@@ -273,23 +275,6 @@ function errorPositionsFromSegment(seg: string): number[] {
     if (!isNaN(p) && p >= 1 && p <= 9) positions.push(p);
   }
   return positions;
-}
-
-function scoreDeltasFromEvent(e: any): { home: number; away: number } {
-  if (e.eventType === 'adjust_score') {
-    try {
-      const detail = JSON.parse(e.eventDetail || '{}') as { homeDelta?: number; awayDelta?: number };
-      return {
-        home: Number(detail.homeDelta) || 0,
-        away: Number(detail.awayDelta) || 0,
-      };
-    } catch {
-      return { home: 0, away: 0 };
-    }
-  }
-  const runs = Number(e.runsScored ?? 0) || 0;
-  if (runs <= 0) return { home: 0, away: 0 };
-  return e.half === 'top' ? { home: 0, away: runs } : { home: runs, away: 0 };
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -686,6 +671,7 @@ export async function finalizeGameInTransaction(
       .update(games)
       .set({
         isFinalized: true,
+        bookRevision: randomUUID(),
         status: 'final',
         finalizedAt: new Date(),
         finalizedBy: userId ?? null,

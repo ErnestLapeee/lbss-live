@@ -28,6 +28,20 @@ export async function ensureOptionalSchemaColumns(): Promise<void> {
   await db.execute(sql`ALTER TABLE game_lineups ALTER COLUMN player_id DROP NOT NULL`);
   await db.execute(sql`ALTER TABLE game_lineups ALTER COLUMN position DROP NOT NULL`);
 
+  // Some deployments start the API before running migrations. Keep these
+  // idempotent additions in sync with the forward repair in migration 0018.
+  await db.execute(sql`ALTER TABLE player_game_pitching
+    ADD COLUMN IF NOT EXISTS balls integer DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS strikes integer DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS first_pitch_strikes integer DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS first_pitch_total integer DEFAULT 0`);
+  await db.execute(sql`ALTER TABLE player_season_pitching
+    ADD COLUMN IF NOT EXISTS balls integer DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS strikes integer DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS first_pitch_strikes integer DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS first_pitch_total integer DEFAULT 0`);
+  await db.execute(sql`ALTER TABLE games ADD COLUMN IF NOT EXISTS book_revision varchar(90) NOT NULL DEFAULT 'initial'`);
+
   await ensurePlayoffsTables();
 
   /** Migration 0012 — lineup / scoring officials on games row (backup export selects these). */

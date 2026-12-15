@@ -38,6 +38,7 @@ interface LineupAdjustRow { id: number; playerId: number | null; battingOrder: n
 interface GameState { inning: number; half: 'top' | 'bot'; outs: number; homeScore: number; awayScore: number; bases: { first: number | null; second: number | null; third: number | null }; homeLineScore: number[]; awayLineScore: number[]; eventCount: number; balls: number; strikes: number }
 interface GameEvent { id: number; eventNumber: number; eventType: string; batterId?: number; batterSide?: string | null; pitcherId?: number; inning: number; half: string; balls?: number; strikes?: number; runsScored?: number; rbi?: number; outsRecorded?: number; errorsOnPlay?: number; eventDetail?: string; fieldingSequence?: string; putoutFielderIds?: number[]; assistFielderIds?: number[]; errorFielderIds?: number[]; pitchCount?: number | null; pitchSequence?: string | null; hitLocationX?: string | null; hitLocationY?: string | null; hitType?: string | null; hitHardness?: string | null; runnerFirstId?: number | null; runnerSecondId?: number | null; runnerThirdId?: number | null; runnersScored?: number[]; runnerScoredReasons?: string[]; isDeleted?: boolean }
 interface GameData {
+  bookRevision: string;
   id: number;
   status: string;
   homeTeamId: number;
@@ -498,30 +499,32 @@ function uploadUnconfirmed(err: unknown) {
 }
 
 function materializeOp(draft: ScoringDraft, live: ScoringSnapshot): ScoringOp {
-  const id = newOpId();
+  const expectedRevision = live.game.bookRevision;
+  if (typeof expectedRevision !== 'string') throw new Error('Reload the game before recording more plays.');
+  const operation = { id: newOpId(), expectedRevision };
   if (draft.kind === 'undo') {
     const target = lastActiveEventNumber(live.events);
     if (target == null) throw new Error('No plays to undo');
-    return { id, kind: 'undo', targetEventNumber: target };
+    return { ...operation, kind: 'undo', targetEventNumber: target };
   }
   if (draft.kind === 'redo') {
     const target = nextRedoEventNumber(live.events);
     if (target == null) throw new Error('No plays to redo');
-    return { id, kind: 'redo', targetEventNumber: target };
+    return { ...operation, kind: 'redo', targetEventNumber: target };
   }
 
   if (draft.kind === 'event') {
     const tail = [...live.events].reverse().find(e => !e.isDeleted);
-    return { id, kind: 'event', body: {
+    return { ...operation, kind: 'event', body: {
       ...draft.body,
       expectedLastEventNumber: tail?.eventNumber ?? 0,
       // Unsynced plays have temporary negative IDs until the server assigns one.
       ...(tail && tail.id > 0 ? { expectedLastEventId: tail.id } : {}),
     } };
   }
-  if (draft.kind === 'substitute') return { id, kind: 'substitute', body: draft.body };
-  if (draft.kind === 'swap') return { id, kind: 'swap', body: draft.body };
-  return { id, kind: 'adjust-score', body: draft.body };
+  if (draft.kind === 'substitute') return { ...operation, kind: 'substitute', body: draft.body };
+  if (draft.kind === 'swap') return { ...operation, kind: 'swap', body: draft.body };
+  return { ...operation, kind: 'adjust-score', body: draft.body };
 }
 
 function snapshotFrom(game: GameData, events: GameEvent[], homeLineup: LineupEntry[], awayLineup: LineupEntry[], homeRoster: ScoringSnapshot['homeRoster'], awayRoster: ScoringSnapshot['awayRoster']): ScoringSnapshot {
@@ -768,18 +771,19 @@ function ScoringSession({ gameIdStr }: { gameIdStr?: string }) {
   }, []);
 
   const sendScoringOp = useCallback(async (op: ScoringOp) => {
+    const guard = { clientOpId: op.id, expectedRevision: op.expectedRevision };
     if (op.kind === 'event') {
-      await apiPost(`/admin/scoring/${gameId}/event`, { ...op.body, clientOpId: op.id });
+      await apiPost(`/admin/scoring/${gameId}/event`, { ...op.body, ...guard });
     } else if (op.kind === 'undo') {
-      await apiPost(`/admin/scoring/${gameId}/undo`, { clientOpId: op.id, targetEventNumber: op.targetEventNumber });
+      await apiPost(`/admin/scoring/${gameId}/undo`, { ...guard, targetEventNumber: op.targetEventNumber });
     } else if (op.kind === 'redo') {
-      await apiPost(`/admin/scoring/${gameId}/redo`, { clientOpId: op.id, targetEventNumber: op.targetEventNumber });
+      await apiPost(`/admin/scoring/${gameId}/redo`, { ...guard, targetEventNumber: op.targetEventNumber });
     } else if (op.kind === 'substitute') {
-      await apiPut(`/admin/scoring/${gameId}/substitute`, { ...op.body, clientOpId: op.id });
+      await apiPut(`/admin/scoring/${gameId}/substitute`, { ...op.body, ...guard });
     } else if (op.kind === 'swap') {
-      await apiPut(`/admin/scoring/${gameId}/swap-positions`, { ...op.body, clientOpId: op.id });
+      await apiPut(`/admin/scoring/${gameId}/swap-positions`, { ...op.body, ...guard });
     } else {
-      await apiPut(`/admin/scoring/${gameId}/adjust-score`, { ...op.body, clientOpId: op.id });
+      await apiPut(`/admin/scoring/${gameId}/adjust-score`, { ...op.body, ...guard });
     }
   }, [gameId]);
 
@@ -823,7 +827,12 @@ function ScoringSession({ gameIdStr }: { gameIdStr?: string }) {
       }
       if (draft.kind === 'redo' && nextRedoEventNumber(live.events) == null) {
         if (flushed === 'offline') throw new Error('No plays to redo on this phone');
-        await apiPost(`/admin/scoring/${gameId}/redo`, { clientOpId: newOpId() });
+        try {
+          await apiPost(`/admin/scoring/${gameId}/redo`, { clientOpId: newOpId(), expectedRevision: live.game.bookRevision });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) await loadState();
+          throw err;
+        }
         await loadState();
         return 'synced';
       }
@@ -2079,13 +2088,19 @@ function needsRunnerAdvanceErrorFieldingPrompt(
       cancelWizard();
     } catch (err: any) { alert(err.message || 'Failed'); } finally { setSubmitting(false); }
   };
+  const adjustmentRevision = useRef<unknown>(null);
   const openAdjustScore = () => {
+    adjustmentRevision.current = liveRef.current?.game.bookRevision;
     setAdjustHome(gameState?.homeScore ?? 0);
     setAdjustAway(gameState?.awayScore ?? 0);
     setStep('adjust_score');
   };
   const submitAdjustScore = async () => {
     try {
+      if (adjustmentRevision.current !== liveRef.current?.game.bookRevision) {
+        cancelWizard();
+        throw new Error('The game changed. Review the current score before adjusting it.');
+      }
       if (!confirm('Adjust the team score only? Player runs, RBIs, and pitcher runs are not changed by this correction.')) return;
       await saveScoringOp({ kind: 'adjust-score', body: { homeScore: adjustHome, awayScore: adjustAway } });
       cancelWizard();
@@ -2853,6 +2868,18 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                 }
               }, gameId);
             }}>Retry upload</button>
+          )}
+          {uploadProblem && (
+            <button type="button" className="ml-2 underline" onClick={() => {
+              const pending = readBook(gameId)?.pending;
+              if (!pending?.length) return;
+              const url = URL.createObjectURL(new Blob([JSON.stringify({ gameId, pending }, null, 2)], { type: 'application/json' }));
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `game-${gameId}-unsent-plays.json`;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }}>Download unsent plays</button>
           )}
           {uploadProblem && (
             <button

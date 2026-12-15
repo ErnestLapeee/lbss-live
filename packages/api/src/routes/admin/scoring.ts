@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../../db/index.js';
 import {
@@ -366,7 +367,7 @@ async function lockBookForWrite(
   }
   await lockScoringGame(tx, gameId);
   const [game] = await tx.select({
-    leagueId: games.leagueId, isFinalized: games.isFinalized, status: games.status,
+    leagueId: games.leagueId, isFinalized: games.isFinalized, status: games.status, bookRevision: games.bookRevision,
   }).from(games).where(eq(games.id, gameId)).limit(1);
   if (!game) throw new ScoringAbortReply(404, 'Game not found');
   if (scorer && (game.isFinalized || game.status === 'final')) {
@@ -376,8 +377,13 @@ async function lockBookForWrite(
 }
 
 /** First delivery wins. A phone retry of the same play returns false and must not be applied again. */
-async function claimClientOp(conn: Pick<typeof db, 'execute'>, gameId: number, clientOpId: unknown): Promise<boolean> {
-  if (clientOpId === undefined) return true; // Older clients omit the key.
+async function claimClientOp(
+  conn: Pick<typeof db, 'execute' | 'update'>,
+  gameId: number,
+  revision: string,
+  body: { clientOpId?: string; expectedRevision?: string } | undefined,
+): Promise<boolean> {
+  const clientOpId = body?.clientOpId;
   if (typeof clientOpId !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(clientOpId)) {
     throw new ScoringAbortReply(400, 'Invalid scoring operation ID');
   }
@@ -387,7 +393,16 @@ async function claimClientOp(conn: Pick<typeof db, 'execute'>, gameId: number, c
     ON CONFLICT (game_id, client_op_id) DO NOTHING
     RETURNING client_op_id
   `);
-  return firstRowFromExecute(inserted) != null;
+  // A retry can arrive after newer plays. Acknowledge it before comparing
+  // revisions. Any failure below rolls back the claim along with the play.
+  if (!firstRowFromExecute(inserted)) return false;
+  if (body?.expectedRevision !== revision) {
+    throw new ScoringAbortReply(409, 'The scorebook changed. Review the latest plays before making this change.');
+  }
+  // An offline phone can predict this token and use it for the next queued
+  // action. Operation IDs are unique per game, even after an undo.
+  await conn.update(games).set({ bookRevision: 'op:' + clientOpId }).where(eq(games.id, gameId));
+  return true;
 }
 
 export async function adminScoringRoutes(app: FastifyInstance) {
@@ -528,7 +543,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       : entry);
     const resultingLineupError = validateLineupEntries(
       resultingLineup,
-      await lineupRulesForLeague(gameContext.leagueId),
+      await lineupRulesForLeague(gameContext.leagueId, conn),
     );
     if (resultingLineupError) return { ok: false, message: resultingLineupError };
 
@@ -715,6 +730,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
   interface GameCoreRow extends Record<string, unknown> {
     id: number;
     leagueId: number;
+    bookRevision: string;
     homeTeamId: number;
     awayTeamId: number;
     scheduledAt: Date | string;
@@ -742,6 +758,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         SELECT
           id,
           league_id as "leagueId",
+          book_revision as "bookRevision",
           home_team_id as "homeTeamId",
           away_team_id as "awayTeamId",
           scheduled_at as "scheduledAt",
@@ -768,6 +785,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         SELECT
           id,
           league_id as "leagueId",
+          book_revision as "bookRevision",
           home_team_id as "homeTeamId",
           away_team_id as "awayTeamId",
           scheduled_at as "scheduledAt",
@@ -797,84 +815,91 @@ export async function adminScoringRoutes(app: FastifyInstance) {
   app.get<{ Params: { gameId: string } }>('/:gameId/state', async (request, reply) => {
     try {
       const gameId = parseInt(request.params.gameId, 10);
-      const game = await getGameCore(gameId);
-      if (!game) return reply.status(404).send({ message: 'Game not found' });
+      // Run metadata probes before reserving a connection for the snapshot.
+      await Promise.all([gamesTableHasOfficialColumns(), getSeasonsColumnFlagsCached()]);
+      // The revision, events and lineups must describe the same snapshot.
+      const snapshot = await db.transaction(async tx => {
+        const game = await getGameCore(gameId, tx);
+        if (!game) return null;
 
-      const events = await db.select().from(gameEvents)
-        .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
-        .orderBy(gameEvents.eventNumber);
+        const events = await tx.select().from(gameEvents)
+          .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)))
+          .orderBy(gameEvents.eventNumber);
 
-      const [league] = await db
-        .select({ seasonId: leagues.seasonId })
-        .from(leagues)
-        .where(eq(leagues.id, game.leagueId))
-        .limit(1);
-      const seasonId = league?.seasonId ?? null;
+        const [league] = await tx
+          .select({ seasonId: leagues.seasonId })
+          .from(leagues)
+          .where(eq(leagues.id, game.leagueId))
+          .limit(1);
+        const seasonId = league?.seasonId ?? null;
 
-      const lineupRaw = await db.select({
-        id: gameLineups.id,
-        teamId: gameLineups.teamId,
-        playerId: gameLineups.playerId,
-        battingOrder: gameLineups.battingOrder,
-        position: gameLineups.position,
-        enteredInning: gameLineups.enteredInning,
-        enteredHalf: gameLineups.enteredHalf,
-        exitedInning: gameLineups.exitedInning,
-        exitedHalf: gameLineups.exitedHalf,
-        isStarter: gameLineups.isStarter,
-        isActive: gameLineups.isActive,
-        firstName: players.firstName,
-        lastName: players.lastName,
-        bats: players.bats,
-        jerseyNumber: playerSeasons.jerseyNumber,
-      })
-        .from(gameLineups)
-        .leftJoin(players, eq(gameLineups.playerId, players.id))
-        .leftJoin(
-          playerSeasons,
-          and(
-            eq(playerSeasons.playerId, gameLineups.playerId),
-            eq(playerSeasons.teamId, gameLineups.teamId),
-            seasonId != null ? eq(playerSeasons.seasonId, seasonId) : sql`false`,
-          ),
-        )
-        .where(eq(gameLineups.gameId, gameId))
-        .orderBy(gameLineups.battingOrder);
+        const lineupRaw = await tx.select({
+          id: gameLineups.id,
+          teamId: gameLineups.teamId,
+          playerId: gameLineups.playerId,
+          battingOrder: gameLineups.battingOrder,
+          position: gameLineups.position,
+          enteredInning: gameLineups.enteredInning,
+          enteredHalf: gameLineups.enteredHalf,
+          exitedInning: gameLineups.exitedInning,
+          exitedHalf: gameLineups.exitedHalf,
+          isStarter: gameLineups.isStarter,
+          isActive: gameLineups.isActive,
+          firstName: players.firstName,
+          lastName: players.lastName,
+          bats: players.bats,
+          jerseyNumber: playerSeasons.jerseyNumber,
+        })
+          .from(gameLineups)
+          .leftJoin(players, eq(gameLineups.playerId, players.id))
+          .leftJoin(
+            playerSeasons,
+            and(
+              eq(playerSeasons.playerId, gameLineups.playerId),
+              eq(playerSeasons.teamId, gameLineups.teamId),
+              seasonId != null ? eq(playerSeasons.seasonId, seasonId) : sql`false`,
+            ),
+          )
+          .where(eq(gameLineups.gameId, gameId))
+          .orderBy(gameLineups.battingOrder);
 
-      const lineupRows = lineupRaw.map((row) => ({
-        ...row,
-        firstName: row.firstName ?? '—',
-        lastName: row.lastName ?? 'Vacant slot',
-        bats: row.bats ?? null,
-      }));
+        const lineupRows = lineupRaw.map((row) => ({
+          ...row,
+          firstName: row.firstName ?? '—',
+          lastName: row.lastName ?? 'Vacant slot',
+          bats: row.bats ?? null,
+        }));
 
-      const teamRows = await db
-        .select({ id: teams.id, name: teams.name })
-        .from(teams)
-        .where(inArray(teams.id, [game.homeTeamId, game.awayTeamId]));
-      const teamById = new Map(teamRows.map((t) => [t.id, t]));
-      const homeTeam = teamById.get(game.homeTeamId);
-      const awayTeam = teamById.get(game.awayTeamId);
+        const teamRows = await tx
+          .select({ id: teams.id, name: teams.name })
+          .from(teams)
+          .where(inArray(teams.id, [game.homeTeamId, game.awayTeamId]));
+        const teamById = new Map(teamRows.map((t) => [t.id, t]));
+        const homeTeam = teamById.get(game.homeTeamId);
+        const awayTeam = teamById.get(game.awayTeamId);
 
-      const state = computeGameState(events);
-      const rules = await lineupRulesForLeague(game.leagueId);
+        const state = computeGameState(events);
+        const rules = await lineupRulesForLeague(game.leagueId, tx);
 
-      return reply.send({
-        game: {
-          ...game,
-          homeTeamName: homeTeam?.name,
-          awayTeamName: awayTeam?.name,
-          leagueLevel: rules.youth ? 'youth' : 'adult',
-          youthFielders: rules.youth ? rules.maxFielders : null,
-          maxRunsPerInning: rules.maxRunsPerInning,
-        },
-        state,
-        events,
-        lineups: {
-          home: lineupRows.filter(l => l.teamId === game.homeTeamId),
-          away: lineupRows.filter(l => l.teamId === game.awayTeamId),
-        },
-      });
+        return {
+          game: {
+            ...game,
+            homeTeamName: homeTeam?.name,
+            awayTeamName: awayTeam?.name,
+            leagueLevel: rules.youth ? 'youth' : 'adult',
+            youthFielders: rules.youth ? rules.maxFielders : null,
+            maxRunsPerInning: rules.maxRunsPerInning,
+          },
+          state,
+          events,
+          lineups: {
+            home: lineupRows.filter(l => l.teamId === game.homeTeamId),
+            away: lineupRows.filter(l => l.teamId === game.awayTeamId),
+          },
+        };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      if (!snapshot) return reply.status(404).send({ message: 'Game not found' });
+      return reply.send(snapshot);
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to get game state' });
@@ -1449,6 +1474,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           })
         );
       }
+      await tx.update(games).set({ bookRevision: randomUUID(), updatedAt: new Date() }).where(eq(games.id, gameId));
       });
 
       return reply.send({ success: true });
@@ -1514,6 +1540,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
             .update(games)
             .set({
               status: 'live',
+              bookRevision: randomUUID(),
               currentInning: 1,
               currentHalf: 'top',
               currentOuts: 0,
@@ -1531,6 +1558,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
             .update(games)
             .set({
               status: 'live',
+              bookRevision: randomUUID(),
               currentInning: 1,
               currentHalf: 'top',
               currentOuts: 0,
@@ -1574,7 +1602,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         });
         if (transitionError) throw new ScoringAbortReply(409, transitionError);
         await tx.update(games)
-          .set({ status: 'suspended', updatedAt: new Date() })
+          .set({ status: 'suspended', bookRevision: randomUUID(), updatedAt: new Date() })
           .where(eq(games.id, gameId));
       });
       try { getIO().to(`game:${gameId}`).emit('game:update', { status: 'suspended' }); } catch {}
@@ -1608,7 +1636,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         });
         if (transitionError) throw new ScoringAbortReply(409, transitionError);
         await tx.update(games)
-          .set({ status: 'live', updatedAt: new Date() })
+          .set({ status: 'live', bookRevision: randomUUID(), updatedAt: new Date() })
           .where(eq(games.id, gameId));
       });
       try { getIO().to(`game:${gameId}`).emit('game:update', { status: 'live' }); } catch {}
@@ -1627,6 +1655,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
     Params: { gameId: string };
     Body: {
       clientOpId?: string;
+      expectedRevision?: string;
       expectedLastEventNumber?: number;
       expectedLastEventId?: number;
       eventType: string;
@@ -1683,7 +1712,6 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const rawSide = body.batterSide;
       const batterSideNorm =
         rawSide === 'L' || rawSide === 'R' ? rawSide : null;
-      const clientOpId = body.clientOpId;
 
       const runNorm = normalizeIncomingRunScoring(body);
       if (!runNorm.ok) return reply.status(400).send({ message: runNorm.message });
@@ -1694,7 +1722,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       try {
         result = await db.transaction(async (tx) => {
           const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
-          if (!(await claimClientOp(tx, gameId, clientOpId))) {
+          if (!(await claimClientOp(tx, gameId, lockedBook.bookRevision, request.body))) {
             return { duplicate: true as const };
           }
           if (lockedBook.status !== 'live' && lockedBook.status !== 'suspended' && lockedBook.status !== 'final') {
@@ -1887,7 +1915,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
   });
 
   // ── POST /:gameId/undo ── Soft-delete last event
-  app.post<{ Params: { gameId: string }; Body: { clientOpId?: string; targetEventNumber?: number } }>('/:gameId/undo', async (request, reply) => {
+  app.post<{ Params: { gameId: string }; Body: { clientOpId?: string; expectedRevision?: string; targetEventNumber?: number } }>('/:gameId/undo', async (request, reply) => {
     try {
       const gameId = parseInt(request.params.gameId, 10);
       if (Number.isNaN(gameId)) return reply.status(400).send({ message: 'Invalid game id' });
@@ -1895,7 +1923,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const user = request.user;
       const result = await db.transaction(async (tx) => {
         const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
-        if (!(await claimClientOp(tx, gameId, request.body?.clientOpId))) {
+        if (!(await claimClientOp(tx, gameId, lockedBook.bookRevision, request.body))) {
           return { duplicate: true as const };
         }
 
@@ -1905,14 +1933,8 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           .orderBy(desc(gameEvents.eventNumber))
           .limit(1);
 
-        if (!lastEvent || (Number.isFinite(targetEventNumber) && targetEventNumber > 0 && lastEvent.eventNumber !== targetEventNumber)) {
-          if (Number.isFinite(targetEventNumber) && targetEventNumber > 0) {
-            const [already] = await tx.select({ id: gameEvents.id }).from(gameEvents)
-              .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.eventNumber, targetEventNumber), eq(gameEvents.isDeleted, true)))
-              .limit(1);
-            if (already) return { duplicate: true as const };
-          }
-          if (!lastEvent) throw new ScoringAbortReply(400, 'No events to undo');
+        if (!lastEvent) throw new ScoringAbortReply(400, 'No events to undo');
+        if (lastEvent.eventNumber !== targetEventNumber) {
           throw new ScoringAbortReply(409, 'The last play does not match this phone. Refresh the game.');
         }
 
@@ -1960,7 +1982,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
   });
 
   // ── POST /:gameId/redo ── Un-delete last soft-deleted event
-  app.post<{ Params: { gameId: string }; Body: { clientOpId?: string; targetEventNumber?: number } }>('/:gameId/redo', async (request, reply) => {
+  app.post<{ Params: { gameId: string }; Body: { clientOpId?: string; expectedRevision?: string; targetEventNumber?: number } }>('/:gameId/redo', async (request, reply) => {
     try {
       const gameId = parseInt(request.params.gameId, 10);
       if (Number.isNaN(gameId)) return reply.status(400).send({ message: 'Invalid game id' });
@@ -1968,16 +1990,9 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const user = request.user;
       const result = await db.transaction(async (tx) => {
         const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
-        if (!(await claimClientOp(tx, gameId, request.body?.clientOpId))) {
+        if (!(await claimClientOp(tx, gameId, lockedBook.bookRevision, request.body))) {
           return { duplicate: true as const };
         }
-        if (Number.isFinite(targetEventNumber) && targetEventNumber > 0) {
-          const [target] = await tx.select().from(gameEvents)
-            .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.eventNumber, targetEventNumber)))
-            .limit(1);
-          if (target && !target.isDeleted) return { duplicate: true as const };
-        }
-
         const [activeTail] = await tx.select({ maxNumber: sql<number | null>`MAX(${gameEvents.eventNumber})` })
           .from(gameEvents)
           .where(and(eq(gameEvents.gameId, gameId), eq(gameEvents.isDeleted, false)));
@@ -1992,6 +2007,9 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           .orderBy(asc(gameEvents.eventNumber))
           .limit(1);
         if (!lastDeleted) throw new ScoringAbortReply(400, 'No events to redo');
+        if (request.body?.targetEventNumber !== undefined && lastDeleted.eventNumber !== targetEventNumber) {
+          throw new ScoringAbortReply(409, 'The next redo does not match this phone. Refresh the game.');
+        }
 
         if (lastDeleted.eventType === 'substitution' && lastDeleted.eventDetail) {
           const replayed = await redoSubstitutionLineupChanges(gameId, lastDeleted, tx);
@@ -2207,6 +2225,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       await tx.update(gameEvents).set(updates).where(eq(gameEvents.id, eventId));
 
       await tx.update(games).set({
+        bookRevision: randomUUID(),
         homeScore: state.homeScore,
         awayScore: state.awayScore,
         currentInning: state.inning,
@@ -2261,6 +2280,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         }
 
         await tx.update(games).set({
+          bookRevision: randomUUID(),
           homeScore: state.homeScore,
           awayScore: state.awayScore,
           currentInning: state.inning,
@@ -2322,6 +2342,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       /** Distinguishes pinch-hit / pinch-run style subs from defensive replacements in play-by-play. */
       subKind?: 'offensive' | 'defensive';
       clientOpId?: string;
+      expectedRevision?: string;
     };
   }>('/:gameId/substitute', async (request, reply) => {
     try {
@@ -2337,7 +2358,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const inningNum = Math.max(1, Math.floor(Number(inning)) || 1);
       const newState = await db.transaction(async (tx) => {
         const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
-        if (!(await claimClientOp(tx, gameId, request.body.clientOpId))) return { duplicate: true as const };
+        if (!(await claimClientOp(tx, gameId, lockedBook.bookRevision, request.body))) return { duplicate: true as const };
 
         const substitutionRules = await lineupRulesForLeague(lockedBook.leagueId, tx);
         if (substitutionRules.youth) {
@@ -2482,6 +2503,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
     Body: {
       changes: Array<{ playerId: number; newPosition: number }>;
       clientOpId?: string;
+      expectedRevision?: string;
     };
   }>('/:gameId/swap-positions', async (request, reply) => {
     try {
@@ -2502,7 +2524,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       const user = request.user;
       const newState = await db.transaction(async (tx) => {
         const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
-        if (!(await claimClientOp(tx, gameId, request.body.clientOpId))) return { duplicate: true as const };
+        if (!(await claimClientOp(tx, gameId, lockedBook.bookRevision, request.body))) return { duplicate: true as const };
 
         const [swapGame] = await tx
           .select({ leagueId: games.leagueId })
@@ -2685,7 +2707,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
   // ── PUT /:gameId/adjust-score ── Manually adjust the score
   app.put<{
     Params: { gameId: string };
-    Body: { homeScore: number; awayScore: number; clientOpId?: string };
+    Body: { homeScore: number; awayScore: number; clientOpId?: string; expectedRevision?: string };
   }>('/:gameId/adjust-score', async (request, reply) => {
     try {
       const gameId = parseInt(request.params.gameId, 10);
@@ -2699,7 +2721,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       const result = await db.transaction(async (tx) => {
         const lockedBook = await lockBookForWrite(tx, gameId, isStatistician(request));
-        if (!(await claimClientOp(tx, gameId, request.body?.clientOpId))) {
+        if (!(await claimClientOp(tx, gameId, lockedBook.bookRevision, request.body))) {
           return { duplicate: true as const };
         }
         const allEvents = await tx.select().from(gameEvents)
@@ -2949,6 +2971,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
               ),
             );
         }
+        await tx.update(games).set({ bookRevision: randomUUID(), updatedAt: new Date() }).where(eq(games.id, gameId));
       });
 
       try {

@@ -36,6 +36,7 @@ export const games = pgTable(
     currentInning: integer('current_inning'),
     currentHalf: varchar('current_half', { length: 3 }),
     currentOuts: integer('current_outs').default(0),
+    bookRevision: varchar('book_revision', { length: 90 }).notNull().default('initial'),
     isFinalized: boolean('is_finalized').default(false),
     finalizedAt: timestamp('finalized_at', { withTimezone: true }),
     finalizedBy: integer('finalized_by').references(() => users.id),

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { db } from '../../db/index.js';
-import { playoffs, playoffSeries, games, seasons, teams } from '../../db/schema/index.js';
+import { unlinkSeries } from '../../services/playoff-games.js';
+import { playoffs, playoffSeries, seasons, teams } from '../../db/schema/index.js';
 import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { getSeasonsColumnFlagsCached } from '../../lib/seasons-playoff-columns-cache.js';
 import { seasonsRowSelectShape } from '../../lib/seasons-drizzle-select.js';
@@ -164,15 +165,11 @@ export async function adminPlayoffsRoutes(app: FastifyInstance) {
       const id = parseInt(request.params.id, 10);
       if (isNaN(id)) return reply.status(400).send({ message: 'Invalid playoffs id' });
 
-      // Unlink games that reference series in this playoffs.
-      const seriesIds = await db.select({ id: playoffSeries.id }).from(playoffSeries).where(eq(playoffSeries.playoffsId, id));
-      if (seriesIds.length > 0) {
-        await db.update(games)
-          .set({ playoffSeriesId: null })
-          .where(inArray(games.playoffSeriesId, seriesIds.map(s => s.id)));
-      }
-
-      const [deleted] = await db.delete(playoffs).where(eq(playoffs.id, id)).returning({ id: playoffs.id });
+      const [deleted] = await db.transaction(async tx => {
+        await tx.select({ id: playoffs.id }).from(playoffs).where(eq(playoffs.id, id)).for('update');
+        await unlinkSeries(tx, { bracket: id });
+        return tx.delete(playoffs).where(eq(playoffs.id, id)).returning({ id: playoffs.id });
+      });
       if (!deleted) return reply.status(404).send({ message: 'Playoffs not found' });
       return reply.send({ message: 'Playoffs deleted' });
     } catch (err) {
@@ -237,16 +234,10 @@ export async function adminPlayoffsRoutes(app: FastifyInstance) {
       const replace = raw.replaceExisting === true;
 
       await db.transaction(async (tx) => {
+        await tx.select({ id: playoffs.id }).from(playoffs).where(eq(playoffs.id, playoffsId)).for('update');
         if (replace) {
-          const seriesIds = await tx
-            .select({ id: playoffSeries.id })
-            .from(playoffSeries)
-            .where(eq(playoffSeries.playoffsId, playoffsId));
-          if (seriesIds.length > 0) {
-            const ids = seriesIds.map((s) => s.id);
-            await tx.update(games).set({ playoffSeriesId: null }).where(inArray(games.playoffSeriesId, ids));
-            await tx.delete(playoffSeries).where(eq(playoffSeries.playoffsId, playoffsId));
-          }
+          await unlinkSeries(tx, { bracket: playoffsId });
+          await tx.delete(playoffSeries).where(eq(playoffSeries.playoffsId, playoffsId));
         } else {
           const existingRows = await tx
             .select({ id: playoffSeries.id })
@@ -396,8 +387,10 @@ export async function adminPlayoffsRoutes(app: FastifyInstance) {
     try {
       const seriesId = parseInt(request.params.seriesId, 10);
       if (isNaN(seriesId)) return reply.status(400).send({ message: 'Invalid series id' });
-      await db.update(games).set({ playoffSeriesId: null }).where(eq(games.playoffSeriesId, seriesId));
-      const [row] = await db.delete(playoffSeries).where(eq(playoffSeries.id, seriesId)).returning({ id: playoffSeries.id });
+      const [row] = await db.transaction(async tx => {
+        await unlinkSeries(tx, { series: seriesId });
+        return tx.delete(playoffSeries).where(eq(playoffSeries.id, seriesId)).returning({ id: playoffSeries.id });
+      });
       if (!row) return reply.status(404).send({ message: 'Series not found' });
       return reply.send({ message: 'Series deleted' });
     } catch (err) {

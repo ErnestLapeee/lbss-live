@@ -54,7 +54,8 @@ export type ScoringSnapshot = {
   awayRoster: BookPlayer[];
 };
 
-export type ScoringOp =
+// Older persisted queues may lack a revision. Never silently rebase them.
+export type ScoringOp = { expectedRevision?: string } & (
   | { id: string; kind: 'event'; body: Record<string, unknown> }
   | { id: string; kind: 'undo'; targetEventNumber: number }
   | { id: string; kind: 'redo'; targetEventNumber: number }
@@ -72,7 +73,8 @@ export type ScoringOp =
       };
     }
   | { id: string; kind: 'swap'; body: { changes: Array<{ playerId: number; newPosition: number }> } }
-  | { id: string; kind: 'adjust-score'; body: { homeScore: number; awayScore: number } };
+  | { id: string; kind: 'adjust-score'; body: { homeScore: number; awayScore: number } }
+);
 
 type StoredBook = { base: ScoringSnapshot; pending: ScoringOp[] };
 
@@ -320,13 +322,15 @@ export function replayBook(base: ScoringSnapshot, pending: ScoringOp[]): Scoring
   let events = base.events.map((e) => ({ ...e }));
   let homeLineup = base.homeLineup.map((row) => ({ ...row }));
   let awayLineup = base.awayLineup.map((row) => ({ ...row }));
-  const game = base.game;
+  const game = { ...base.game };
   const homeRoster = base.homeRoster;
   const awayRoster = base.awayRoster;
 
   const current = (): ScoringSnapshot => ({ game, events, homeLineup, awayLineup, homeRoster, awayRoster });
 
   for (const op of pending) {
+    // The server sets exactly this token when it accepts the operation.
+    game.bookRevision = 'op:' + op.id;
     if (op.kind === 'event') {
       const body = op.body;
       events = appendEvent(events, {
@@ -407,6 +411,11 @@ export function enqueueOp(gameId: number, live: ScoringSnapshot, op: ScoringOp):
     : baseSource;
   if (Number(base.game.id) !== gameId && typeof window !== 'undefined') {
     throw new Error('The saved scorebook belongs to a different game. Reload before continuing.');
+  }
+  const previousOp = existing?.pending.at(-1);
+  const revision = previousOp ? 'op:' + previousOp.id : base.game.bookRevision;
+  if (op.expectedRevision !== undefined && op.expectedRevision !== revision) {
+    throw new Error('The saved plays changed. Reload the game before continuing.');
   }
   const pending = [...(existing?.pending ?? []), op];
   const view = replayBook(base, pending);

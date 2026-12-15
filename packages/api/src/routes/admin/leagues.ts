@@ -1,8 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { db } from '../../db/index.js';
-import { games, leagueTeams, leagues, playerGamePitching, playerSeasons, seasons, standings, teams } from '../../db/schema/index.js';
+import { games, leagueTeams, leagues, playerSeasons, seasons, standings, teams } from '../../db/schema/index.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { lockSeasonStats, recomputeSeasonPitching } from '../../services/finalize-game.js';
 
 export async function adminLeaguesRoutes(app: FastifyInstance) {
   // GET / - list all leagues
@@ -269,9 +268,13 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
           .from(leagues).where(eq(leagues.id, id)).for('update');
         if (!existing) return { error: 'League not found', status: 404 } as const;
 
-        if (seasonId !== undefined && Number(seasonId) !== existing.seasonId) {
+        const changesPitching = coachPitch !== undefined && coachPitch !== existing.coachPitch;
+        if (changesPitching || (seasonId !== undefined && Number(seasonId) !== existing.seasonId)) {
           const [final] = await tx.select({ id: games.id }).from(games)
             .where(and(eq(games.leagueId, id), eq(games.isFinalized, true))).limit(1);
+          if (final && changesPitching) {
+            return { error: 'Coach pitch cannot change after a game has been finalized. This would change official pitching records.', status: 409 } as const;
+          }
           if (final) return { error: 'A league with finalized games cannot move between seasons.', status: 409 } as const;
         }
         const [league] = await tx.update(leagues)
@@ -285,12 +288,6 @@ export async function adminLeaguesRoutes(app: FastifyInstance) {
           })
           .where(eq(leagues.id, id)).returning();
 
-        if (coachPitch === true && existing.coachPitch !== true) {
-          const scope = await lockSeasonStats(tx, id);
-          const ids = tx.select({ id: games.id }).from(games).where(eq(games.leagueId, id));
-          await tx.delete(playerGamePitching).where(inArray(playerGamePitching.gameId, ids));
-          await recomputeSeasonPitching(scope.seasonId, tx);
-        }
         return { league };
       });
       if (result.status !== undefined) return reply.status(result.status).send({ message: result.error });
