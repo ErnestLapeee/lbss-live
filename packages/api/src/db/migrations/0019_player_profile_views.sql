@@ -1,0 +1,1 @@
+ALTER TABLE players ADD COLUMN IF NOT EXISTS profile_views bigint NOT NULL DEFAULT 0;

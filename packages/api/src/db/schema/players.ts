@@ -1,6 +1,7 @@
 import {
   pgTable,
   serial,
+  bigint,
   integer,
   varchar,
   text,
@@ -25,6 +26,7 @@ export const players = pgTable('players', {
   weightKg: integer('weight_kg'),
   photoUrl: varchar('photo_url', { length: 500 }),
   bio: text('bio'),
+  profileViews: bigint('profile_views', { mode: 'number' }).notNull().default(0),
   isActive: boolean('is_active').default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
 });

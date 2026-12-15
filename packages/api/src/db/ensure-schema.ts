@@ -42,6 +42,8 @@ export async function ensureOptionalSchemaColumns(): Promise<void> {
     ADD COLUMN IF NOT EXISTS first_pitch_total integer DEFAULT 0`);
   await db.execute(sql`ALTER TABLE games ADD COLUMN IF NOT EXISTS book_revision varchar(90) NOT NULL DEFAULT 'initial'`);
 
+  await db.execute(sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS profile_views bigint NOT NULL DEFAULT 0`);
+
   await ensurePlayoffsTables();
 
   /** Migration 0012 — lineup / scoring officials on games row (backup export selects these). */
