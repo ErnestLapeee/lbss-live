@@ -1386,7 +1386,7 @@ export function LiveGameClient({
                     const isCurrent = status === 'live' && i + 1 === displayInning && displayHalf === 'top';
                     return (
                       <td key={i} className={`py-2 text-center tabular-nums ${isCurrent ? 'text-live font-bold' : cell != null ? 'text-text-muted' : 'text-text-faint'}`}>
-                        {formatLineScoreCell(cell)}
+                        {formatLineScoreCell(cell, false)}
                       </td>
                     );
                   })}
@@ -1410,7 +1410,7 @@ export function LiveGameClient({
                     const isCurrent = status === 'live' && i + 1 === displayInning && displayHalf === 'bot';
                     return (
                       <td key={i} className={`py-2 text-center tabular-nums ${isCurrent ? 'text-live font-bold' : cell != null ? 'text-text-muted' : 'text-text-faint'}`}>
-                        {formatLineScoreCell(cell)}
+                        {formatLineScoreCell(cell, displayLineScores.homeSkippedLast && i === homeLineScore.length - 1)}
                       </td>
                     );
                   })}

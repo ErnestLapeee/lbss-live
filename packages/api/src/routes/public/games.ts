@@ -413,6 +413,7 @@ export async function gamesRoutes(app: FastifyInstance) {
           homeTeamLogoUrl: ht?.logoUrl ?? null,
           awayTeamLogoUrl: at?.logoUrl ?? null,
           homeLineScore: paddedLines?.homeLineScore ?? null,
+          homeSkippedLast: paddedLines?.homeSkippedLast ?? false,
           awayLineScore: paddedLines?.awayLineScore ?? null,
           homeTeamHits: g.status === 'final' ? (hitsByGameTeam[g.id]?.[g.homeTeamId] ?? 0) : null,
           awayTeamHits: g.status === 'final' ? (hitsByGameTeam[g.id]?.[g.awayTeamId] ?? 0) : null,

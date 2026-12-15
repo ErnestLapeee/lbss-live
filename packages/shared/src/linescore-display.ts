@@ -1,5 +1,5 @@
 /**
- * Sentinel stored in homeLineScore when the home team does not bat the bottom
+ * Legacy numeric marker in homeLineScore when the home team does not bat the bottom
  * of an inning (e.g. visitor wins in top of 9). Render as "X" in the UI.
  */
 export const LINE_SCORE_X_MARKER = -1;
@@ -47,7 +47,7 @@ export function buildPublicLineScores(input: {
   homeRuns: number;
   currentInning: number | null;
   currentHalf: string | null;
-}): { awayLineScore: number[]; homeLineScore: number[] } {
+}): { awayLineScore: number[]; homeLineScore: number[]; homeSkippedLast: boolean } {
   const isFinal = input.gameStatus === 'final' || input.isFinalized;
   const inProgress = !isFinal && (input.gameStatus === 'live' || input.gameStatus === 'suspended');
 
@@ -93,17 +93,18 @@ export function buildPublicLineScores(input: {
   const home = Array.from({ length: homeLen }, (_, i) => Number(input.homeScoring[i] ?? 0));
   if (homeSkippedLast) home[maxTop - 1] = LINE_SCORE_X_MARKER;
 
-  return { awayLineScore: away, homeLineScore: home };
+  return { awayLineScore: away, homeLineScore: home, homeSkippedLast };
 }
 
 /**
  * "0" is a half that has started, including the one at bat, with no runs.
  * Null or undefined is a half that has not been reached.
- * LINE_SCORE_X_MARKER is the unplayed bottom of a game the visitors already won.
+ * A team-only correction can also produce -1. Only a skipped bottom should
+ * display X. Support old responses that only provided the numeric marker.
  */
-export function formatLineScoreCell(value: number | null | undefined): string {
+export function formatLineScoreCell(value: number | null | undefined, allowSkipMarker = true): string {
   if (value == null) return '';
-  if (value === LINE_SCORE_X_MARKER) return 'X';
+  if (allowSkipMarker && value === LINE_SCORE_X_MARKER) return 'X';
   return String(value);
 }
 

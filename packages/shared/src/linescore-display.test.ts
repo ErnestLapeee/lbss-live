@@ -1,4 +1,4 @@
-import { buildPublicLineScores, formatLineScoreCell } from './linescore-display.js';
+import { addLineScoreEvent, buildPublicLineScores, formatLineScoreCell } from './linescore-display.js';
 
 function assert(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -113,3 +113,20 @@ assert(formatLineScoreCell(visitorWinsWithoutBotMarker.homeLineScore[7]) === '0'
 assert(formatLineScoreCell(visitorWinsWithoutBotMarker.homeLineScore[8]) === 'X', 'equal bounds still become X when the visitors win in the top');
 assert(formatLineScoreCell(0) === '0', 'zero runs render as 0');
 assert(formatLineScoreCell(null) === '', 'a half not reached renders blank');
+
+const adjusted = { awayLineScore: [2], homeLineScore: [2] };
+addLineScoreEvent(adjusted, {
+  eventType: 'adjust_score', inning: 2, half: 'bot', runsScored: 0,
+  eventDetail: JSON.stringify({ homeDelta: -1, awayDelta: -1 }),
+});
+const corrected = buildPublicLineScores({
+  awayScoring: adjusted.awayLineScore,
+  homeScoring: adjusted.homeLineScore,
+  bounds: { maxTop: 2, maxBot: 2 },
+  gameStatus: 'final', isFinalized: true, awayRuns: 1, homeRuns: 1,
+  currentInning: 2, currentHalf: 'bot',
+});
+assert(!corrected.homeSkippedLast, 'a one-run correction must not mark the bottom as skipped');
+assert(formatLineScoreCell(corrected.homeLineScore[1], corrected.homeSkippedLast) === '-1', 'show a home run deduction');
+assert(formatLineScoreCell(corrected.awayLineScore[1], false) === '-1', 'show a visitor run deduction');
+assert(formatLineScoreCell(visitorWins.homeLineScore[8], visitorWins.homeSkippedLast) === 'X', 'keep the skipped half marker');

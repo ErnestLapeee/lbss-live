@@ -43,6 +43,7 @@ interface Game {
   bases: { first: boolean; second: boolean; third: boolean } | null;
   currentBatter: { name: string; battingOrder: number } | null;
   homeLineScore: number[] | null;
+  homeSkippedLast?: boolean;
   awayLineScore: number[] | null;
   homeTeamHits?: number | null;
   awayTeamHits?: number | null;
@@ -508,6 +509,7 @@ function FinalCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: 
   const homeWon = (game.homeScore ?? 0) > (game.awayScore ?? 0);
   const awayLS = game.awayLineScore ?? [];
   const homeLS = game.homeLineScore ?? [];
+  const homeSkippedLast = game.homeSkippedLast ?? awayWon;
   const maxInn = Math.max(awayLS.length, homeLS.length, 1);
 
   return (
@@ -566,7 +568,7 @@ function FinalCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: 
                   <tr>
                     <td className="pr-1 font-bold text-text-faint/80">{game.awayTeamShort || game.awayTeamName?.slice(0, 3)?.toUpperCase()}</td>
                     {Array.from({ length: maxInn }, (_, i) => (
-                      <td key={i} className="text-center tabular-nums">{formatLineScoreCell(awayLS[i] ?? 0)}</td>
+                      <td key={i} className="text-center tabular-nums">{formatLineScoreCell(awayLS[i] ?? 0, false)}</td>
                     ))}
                     <td className={`text-center border-l border-border/50 ${awayWon ? 'font-bold text-text' : ''}`}>{game.awayScore ?? 0}</td>
                     <td className="text-center tabular-nums">{game.awayTeamHits ?? '—'}</td>
@@ -575,7 +577,7 @@ function FinalCard({ game, showAgeGroup = false }: { game: Game; showAgeGroup?: 
                   <tr>
                     <td className="pr-1 font-bold text-text-faint/80">{game.homeTeamShort || game.homeTeamName?.slice(0, 3)?.toUpperCase()}</td>
                     {Array.from({ length: maxInn }, (_, i) => (
-                      <td key={i} className="text-center tabular-nums">{formatLineScoreCell(homeLS[i] ?? 0)}</td>
+                      <td key={i} className="text-center tabular-nums">{formatLineScoreCell(homeLS[i] ?? 0, homeSkippedLast && i === homeLS.length - 1)}</td>
                     ))}
                     <td className={`text-center border-l border-border/50 ${homeWon ? 'font-bold text-text' : ''}`}>{game.homeScore ?? 0}</td>
                     <td className="text-center tabular-nums">{game.homeTeamHits ?? '—'}</td>
