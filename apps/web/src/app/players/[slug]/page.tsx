@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { derivePrimaryPositionLabel } from '@/lib/derive-primary-position';
 import { PlayerProfileBackLink } from '@/components/player-profile-back-link';
 import { PlayerProfileClient } from './player-profile-client';
+import { ProfileViews } from './profile-views';
 import { fill } from '@/lib/i18n/format';
 import { getI18n } from '@/lib/i18n/server';
 
@@ -78,9 +79,14 @@ export default async function PlayerProfilePage({ params }: Props) {
               />
             ) : null}
             <div className="flex-1 min-w-0">
-              <h1 className="font-heading text-3xl font-bold text-text tracking-tight">
-                {player.firstName} {player.lastName}
-              </h1>
+              <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                <h1 className="min-w-0 break-words font-heading text-3xl font-bold text-text tracking-tight">
+                  {player.firstName} {player.lastName}
+                </h1>
+                {Number.isSafeInteger(player.profileViews) && (
+                  <ProfileViews key={player.id} playerId={player.id} initialCount={player.profileViews} />
+                )}
+              </div>
               {infoPills.length > 0 && (
                 <div className="flex flex-wrap gap-2 mt-3">
                   {infoPills.map((pill: string, i: number) => (

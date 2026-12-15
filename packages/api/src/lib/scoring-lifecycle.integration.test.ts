@@ -1,4 +1,5 @@
 import test, { after } from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { eq, and } from 'drizzle-orm';
 
@@ -792,6 +793,43 @@ if (!TEST_DB_URL) {
     }
   });
 
+  test('profile reads are free and concurrent visits count once per profile and operation', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const [id, other] = fx.awayPlayers;
+    const post = (playerId: number, visit = randomUUID()) => app.inject({
+      method: 'POST', url: '/api/public/players/' + playerId + '/views',
+      headers: { 'x-lbss-view-id': visit }, payload: {},
+    });
+    try {
+      const [player] = await db.select().from(players).where(eq(players.id, id));
+      const read = async () => (await app.inject('/api/public/players/' + player.slug)).json();
+      assert.equal((await read()).profileViews, 0);
+      assert.equal((await read()).profileViews, 0);
+      assert.equal((await app.inject({ method: 'POST', url: '/api/public/players/' + id + '/views' })).statusCode, 400);
+      assert.equal((await post(0)).statusCode, 400);
+      const key = randomUUID();
+      const repeats = await Promise.all([post(id, key), post(id, key), post(id, key)]);
+      for (const result of repeats) {
+        assert.equal(result.statusCode, 200, result.payload);
+        assert.equal(result.headers['cache-control'], 'no-store');
+        assert.deepEqual(result.json(), { profileViews: 1 });
+      }
+      const visits = await Promise.all(Array.from({ length: 8 }, () => post(id)));
+      assert.deepEqual(visits.map(v => v.json().profileViews).sort((a, b) => a - b), [2, 3, 4, 5, 6, 7, 8, 9]);
+      assert.equal((await post(id, key)).json().profileViews, 9);
+      assert.equal((await post(other, key)).json().profileViews, 1);
+      assert.equal((await read()).profileViews, 9);
+      await db.update(players).set({ isActive: false }).where(eq(players.id, id));
+      assert.equal((await post(id, key)).statusCode, 404);
+      assert.equal((await post(id)).statusCode, 404);
+      const [hidden] = await db.select().from(players).where(eq(players.id, id));
+      assert.equal(hidden.profileViews, 9);
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
   test('inactive profiles also hide individual player stat pages', async () => {
     const fx = await createFixture();
     const app = await buildApp();
@@ -829,6 +867,7 @@ if (!TEST_DB_URL) {
       assert.equal(ready.headers['cache-control'], 'no-store');
       await db.insert(schema.scoringClientOps).values({ gameId: fx.game.id, clientOpId: 'test-retry-id' });
       await db.update(games).set({ bookRevision: 'op:test-retry-id' }).where(eq(games.id, fx.game.id));
+      await db.update(players).set({ profileViews: 1942 }).where(eq(players.id, fx.awayPlayers[0]));
       const [edit] = await db.insert(schema.gameStatEdits).values({
         gameId: fx.game.id, editorId: fx.adminUser.id,
         changes: [{ kind: 'batting', playerId: fx.awayPlayers[0], teamId: fx.awayTeam.id, field: 'rbi', before: 0, after: 1 }],
@@ -862,6 +901,8 @@ if (!TEST_DB_URL) {
       assert.equal(op.clientOpId, 'test-retry-id');
       const [restoredGame] = await db.select().from(games).where(eq(games.id, fx.game.id));
       assert.equal(restoredGame.bookRevision, 'op:test-retry-id');
+      const [restoredPlayer] = await db.select().from(players).where(eq(players.id, fx.awayPlayers[0]));
+      assert.equal(restoredPlayer.profileViews, 1942);
       const [admin] = await db.select().from(users).where(eq(users.id, fx.adminUser.id));
       assert.equal(admin.passwordHash, fx.adminUser.passwordHash);
     } finally {

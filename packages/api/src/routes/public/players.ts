@@ -22,6 +22,7 @@ import { rowsFromExecute } from '../../lib/pg-result.js';
 import { seasonLeagueFields, seasonWithPlayoffDefaults } from '../../lib/season-playoff-response.js';
 import { getSeasonsColumnFlagsCached } from '../../lib/seasons-playoff-columns-cache.js';
 import { formatOpponentBattingAvgPitch } from '../../lib/opponent-batting-avg.js';
+import { createProfileViewRecorder } from '../../lib/profile-views.js';
 import { accoladesForPlayer } from '../../lib/season-honors.js';
 
 /** A chosen season includes children's games. All-time leaves them out. */
@@ -215,11 +216,28 @@ export async function playersRoutes(app: FastifyInstance) {
     }
   });
 
+  // Keep reads side-effect free. Metadata, link prefetches and statistics
+  // requests all share the public profile GET.
+  const recordView = createProfileViewRecorder();
+  app.post<{ Params: { playerId: string } }>('/:playerId/views', { bodyLimit: 256 }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const id = Number(request.params.playerId);
+    const visit = request.headers['x-lbss-view-id'];
+    if (!Number.isInteger(id) || id < 1 || id > 2147483647 || String(id) !== request.params.playerId ||
+        typeof visit !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(visit)) {
+      return reply.status(400).send({ message: 'Invalid profile visit' });
+    }
+    const result = await recordView(id, visit.toLowerCase());
+    if (result === 'busy') return reply.status(429).send({ message: 'Please try again later' });
+    if (!result) return reply.status(404).send({ message: 'Player not found' });
+    return reply.send(result);
+  });
+
   // GET /:slug - get player by slug
   app.get<{ Params: { slug: string } }>('/:slug', async (request, reply) => {
     try {
       const [player] = await db
-        .select(publicPlayerFields)
+        .select({ ...publicPlayerFields, profileViews: players.profileViews })
         .from(players)
         .where(eq(players.slug, request.params.slug))
         .limit(1);

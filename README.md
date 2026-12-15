@@ -116,6 +116,12 @@ pnpm dev
 
 The API requires a unique `clientOpId` and the scorebook's `expectedRevision` for each queued action. Start with `game.bookRevision` from the state endpoint. The revision after a successful operation is `op:` followed by its ID. Retry a lost response using the original ID. On a conflict, review the saved plays against a fresh snapshot before continuing.
 
+### Player profile views
+
+Migration 0019 starts each player at zero. A visible profile sends one anonymous visit. Reading the profile, requesting metadata and prefetching links do not increment the count. The browser remembers up to 200 recent profiles and counts a return visit after 30 minutes. A refresh can use the last confirmed total while the server-rendered page is cached.
+
+The database stores only the total on the player row. A short-lived request ID helps one API instance recognize retries. Counts are approximate visits. Clearing browser storage, using another device or retrying across API instances can add another view. If the count request fails, the rest of the profile remains available.
+
 ## API Routes
 
 ### Health
