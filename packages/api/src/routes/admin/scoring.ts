@@ -1453,7 +1453,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       return reply.send({ success: true });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -1546,7 +1546,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       return reply.send(game);
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -1580,7 +1580,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       try { getIO().to(`game:${gameId}`).emit('game:update', { status: 'suspended' }); } catch {}
       return reply.send({ success: true });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -1614,7 +1614,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       try { getIO().to(`game:${gameId}`).emit('game:update', { status: 'live' }); } catch {}
       return reply.send({ success: true });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -1849,10 +1849,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           return { event, state };
         });
       } catch (err) {
-        if (err instanceof ScoringAbortReply) {
-          return reply.status(err.statusCode).send({ message: err.message });
-        }
-        if (err instanceof FinalizeGameError) {
+        if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
           return reply.status(err.statusCode).send({ message: err.message });
         }
         if (pgUniqueViolationCode(err)) {
@@ -1954,7 +1951,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         state: result.state,
       });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -2036,7 +2033,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         state: result.state,
       });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -2227,7 +2224,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
       try { getIO().to(`game:${gameId}`).emit('game:update', { state: result.state }); } catch {}
       return reply.send({ updated: eventId, state: result.state });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -2281,7 +2278,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       return reply.send({ deleted: eventId, state: result.state });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -2468,7 +2465,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       return reply.send({ success: true });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       if (err instanceof Error && err.message.startsWith('SUBSTITUTION_VALIDATION:')) {
@@ -2673,7 +2670,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       return reply.send({ success: true });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       if (err instanceof Error && err.message.startsWith('POSITION_SWAP_VALIDATION:')) {
@@ -2770,7 +2767,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       return reply.send({ success: true, state: result.state });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -2960,7 +2957,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
 
       return reply.send({ success: true });
     } catch (err) {
-      if (err instanceof ScoringAbortReply) {
+      if (err instanceof ScoringAbortReply || err instanceof FinalizeGameError) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
@@ -2992,7 +2989,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
-      return reply.status(500).send({ message: err.message || 'Failed to finalize game' });
+      return reply.status(500).send({ message: 'Failed to finalize game' });
     }
   });
 }

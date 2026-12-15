@@ -4,6 +4,8 @@ import { db } from '../../db/index.js';
 import {
   games,
   gameEvents,
+  gameStatEdits,
+  type StatEditChange,
   gameLineups,
   leagues,
   leagueTeams,
@@ -16,7 +18,7 @@ import {
   standings,
   playoffSeries,
 } from '../../db/schema/index.js';
-import { eq, and, sql, inArray, desc } from 'drizzle-orm';
+import { eq, and, sql, inArray, desc, isNull } from 'drizzle-orm';
 import {
   finalizeGame,
   lockSeasonStats,
@@ -40,15 +42,6 @@ class AdminGameAbortError extends Error {
     super(message);
     this.statusCode = statusCode;
   }
-}
-
-function pgErrorMessage(err: unknown): string {
-  if (!err || typeof err !== 'object') return err instanceof Error ? err.message : String(err);
-  const e = err as Record<string, unknown>;
-  const cause = e.cause as Record<string, unknown> | undefined;
-  const code = e.code ?? cause?.code;
-  const msg = (e.message as string) || (cause?.message as string) || 'Database error';
-  return code != null ? `${msg} (${String(code)})` : msg;
 }
 
 /** Columns safe for all deployed DBs (avoid RETURNING/select * on newer schema fields before migrations run). */
@@ -252,7 +245,7 @@ export async function adminGamesRoutes(app: FastifyInstance) {
       return reply.status(201).send(game);
     } catch (err) {
       request.log.error(err);
-      return reply.status(500).send({ message: `Failed to create game: ${pgErrorMessage(err)}` });
+      return reply.status(500).send({ message: 'Failed to create game' });
     }
   });
 
@@ -511,7 +504,7 @@ export async function adminGamesRoutes(app: FastifyInstance) {
         return reply.status(err.statusCode).send({ message: err.message });
       }
       request.log.error(err);
-      return reply.status(500).send({ message: err.message || 'Failed to finalize game' });
+      return reply.status(500).send({ message: 'Failed to finalize game' });
     }
   });
 
@@ -521,13 +514,16 @@ export async function adminGamesRoutes(app: FastifyInstance) {
       const id = parseInt(request.params.id, 10);
       if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
 
-      const [batting, pitching, fielding] = await Promise.all([
-        db.select().from(playerGameBatting).where(eq(playerGameBatting.gameId, id)),
-        db.select().from(playerGamePitching).where(eq(playerGamePitching.gameId, id)),
-        db.select().from(playerGameFielding).where(eq(playerGameFielding.gameId, id)),
-      ]);
-
-      return reply.send({ batting, pitching, fielding });
+      // All three categories and the revision on screen belong to one snapshot.
+      const data = await db.transaction(async (tx) => {
+        const batting = await tx.select().from(playerGameBatting).where(eq(playerGameBatting.gameId, id));
+        const pitching = await tx.select().from(playerGamePitching).where(eq(playerGamePitching.gameId, id));
+        const fielding = await tx.select().from(playerGameFielding).where(eq(playerGameFielding.gameId, id));
+        const history = isStatistician(request) ? [] : await tx.select().from(gameStatEdits)
+          .where(eq(gameStatEdits.gameId, id)).orderBy(desc(gameStatEdits.id));
+        return { batting, pitching, fielding, history };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return reply.send(data);
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch game stats' });
@@ -561,8 +557,27 @@ export async function adminGamesRoutes(app: FastifyInstance) {
   const isRecord = (value: unknown): value is RecordBody =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
-  // Both clients use the same allowlist, lock and season recalculation. A batch
-  // also includes the rows the editor reviewed, so stale edits fail together.
+  // Releasing protection records authorization only. No play or stat changes here.
+  app.post<{ Params: { id: string }; Body: { revision?: number } }>('/:id/stats/release', async (request, reply) => {
+    if (isStatistician(request)) return reply.status(403).send({ message: 'Official access required.' });
+    const id = Number(request.params.id);
+    const revision = request.body?.revision;
+    if (!Number.isInteger(id) || id < 1 || id > 2147483647 || !Number.isSafeInteger(revision)) {
+      return reply.status(400).send({ message: 'Check the game and revision.' });
+    }
+    const released = await db.transaction(async (tx) => {
+      await lockScoringGame(tx, id);
+      const active = and(eq(gameStatEdits.gameId, id), isNull(gameStatEdits.releasedAt));
+      const [latest] = await tx.select({ id: gameStatEdits.id }).from(gameStatEdits)
+        .where(active).orderBy(desc(gameStatEdits.id)).limit(1);
+      if (!latest || latest.id !== revision) return false;
+      await tx.update(gameStatEdits).set({ releasedAt: new Date(), releasedBy: request.user!.id }).where(active);
+      return true;
+    });
+    if (!released) return reply.status(409).send({ message: 'Edits changed. Reload the totals before releasing.' });
+    return reply.send({ success: true });
+  });
+
   async function saveStats(request: FastifyRequest<StatRequest>, reply: FastifyReply) {
     try {
       if (isStatistician(request)) {
@@ -571,8 +586,16 @@ export async function adminGamesRoutes(app: FastifyInstance) {
       const id = Number(request.params.id);
       if (!Number.isSafeInteger(id) || id < 1) return reply.status(400).send({ message: 'Invalid game id' });
       const batch = request.params.kind === undefined;
+      const reason = request.body?.reason;
+      if (reason !== undefined && (typeof reason !== 'string' || reason.length > 240)) {
+        return reply.status(400).send({ message: 'Edit notes may contain up to 240 characters.' });
+      }
+      if (!batch && !isRecord(request.body?.original)) {
+        return reply.status(428).send({ message: 'Send the original row and a patch to avoid replacing newer edits.' });
+      }
       const lines: unknown = batch ? request.body?.lines : [{
-        kind: request.params.kind, playerId: Number(request.params.playerId), patch: request.body,
+        kind: request.params.kind, playerId: Number(request.params.playerId),
+        patch: request.body?.patch, original: request.body?.original,
       }];
       if (!Array.isArray(lines) || !lines.length || lines.length > 200) {
         return reply.status(400).send({ message: 'Send between 1 and 200 stat lines.' });
@@ -581,7 +604,7 @@ export async function adminGamesRoutes(app: FastifyInstance) {
       const changes = lines.map((line: unknown) => {
         if (!isRecord(line) || typeof line.kind !== 'string' || !Object.hasOwn(fields, line.kind) ||
             typeof line.playerId !== 'number' || !Number.isSafeInteger(line.playerId) || line.playerId < 1 ||
-            !isRecord(line.patch) || (batch && !isRecord(line.original))) {
+            !isRecord(line.patch) || !isRecord(line.original)) {
           throw new AdminGameAbortError(400, 'Invalid player, category or stat line.');
         }
         const kind = line.kind as Kind;
@@ -595,28 +618,29 @@ export async function adminGamesRoutes(app: FastifyInstance) {
           if (!parsed.ok) throw new AdminGameAbortError(400, field + ': ' + parsed.message);
           updates[field] = parsed.value;
         }
-        if (!Object.keys(updates).length || (batch && Object.keys(updates).length !== Object.keys(line.patch).length)) {
+        if (!Object.keys(updates).length || Object.keys(updates).length !== Object.keys(line.patch).length) {
           throw new AdminGameAbortError(400, 'Check the fields on the stat line.');
         }
-        return { kind, playerId: line.playerId, updates, original: batch ? line.original as RecordBody : null };
+        return { kind, playerId: line.playerId, updates, original: line.original };
       });
 
-      const rows = await db.transaction(async (tx) => {
+      const { rows, edit } = await db.transaction(async (tx) => {
         await lockScoringGame(tx, id);
         const [game] = await tx.select(adminGameListSelect).from(games).where(eq(games.id, id)).limit(1);
         if (!game) throw new AdminGameAbortError(404, 'Game not found');
 
+        if (!game.isFinalized) throw new AdminGameAbortError(409, 'Finalize the game before editing official totals.');
         const { seasonId } = await lockSeasonStats(tx, game.leagueId);
         const saved = [];
+        const history: StatEditChange[] = [];
         for (const { kind, playerId, updates, original } of changes) {
           const table = kind === 'batting' ? playerGameBatting : kind === 'pitching' ? playerGamePitching : playerGameFielding;
           const condition = and(eq(table.gameId, id), eq(table.playerId, playerId));
-          if (original) {
-            const [current] = await tx.select().from(table).where(condition).limit(1);
-            const recorded: RecordBody | undefined = current;
-            if (!recorded || ['id', 'teamId', ...fields[kind]].some((field) => original[field] !== recorded[field])) {
-              throw new AdminGameAbortError(409, 'Official totals changed while you were editing. Reload and review your changes. No lines were saved.');
-            }
+          const [current] = await tx.select().from(table).where(condition).limit(1);
+          if (!current) throw new AdminGameAbortError(404, 'This stat line no longer exists.');
+          const recorded: RecordBody = current;
+          if (['id', 'teamId', ...fields[kind]].some((field) => original[field] !== recorded[field])) {
+            throw new AdminGameAbortError(409, 'Official totals changed while you were editing. Reload and review your changes. No lines were saved.');
           }
           const [updated] = await tx.update(table).set(updates).where(condition).returning();
           if (!updated) throw new AdminGameAbortError(404, 'This player no longer has a stat line in this category.');
@@ -639,22 +663,31 @@ export async function adminGamesRoutes(app: FastifyInstance) {
           if (kind !== 'fielding') {
             check('intentionalWalks', kind === 'pitching' ? 'walksAllowed' : 'walks', 'Intentional walks exceed walks.');
           }
+          for (const field of Object.keys(updates)) {
+            if (recorded[field] === row[field]) continue;
+            history.push({ kind, playerId, teamId: updated.teamId, field,
+              before: recorded[field] as StatEditChange['before'], after: row[field] as StatEditChange['after'] });
+          }
           saved.push({ kind, row: updated });
         }
 
+        if (!history.length) return { rows: saved, edit: null };
+        const [edit] = await tx.insert(gameStatEdits).values({
+          gameId: id, editorId: request.user!.id, reason: reason?.trim() || null, changes: history,
+        }).returning();
         // Official game scores drive standings. Line edits only affect the
         // edited categories, once per batch, regardless of the player count.
         const kinds = new Set(changes.map((change) => change.kind));
         if (kinds.has('batting')) await recomputeSeasonBatting(seasonId, tx);
         if (kinds.has('pitching')) await recomputeSeasonPitching(seasonId, tx);
         if (kinds.has('fielding')) await recomputeSeasonFielding(seasonId, tx);
-        return saved;
+        return { rows: saved, edit };
       });
 
       return reply.send({
-        success: true, manualOverride: true,
+        success: true, manualOverride: true, edit,
         ...(batch ? { rows } : { row: rows[0].row }),
-        message: 'Saved official totals. Recalculating the game from plays can overwrite these edits.',
+        message: 'Official totals saved. New edits are protected from play corrections.',
       });
     } catch (err) {
       if (err instanceof AdminGameAbortError) {

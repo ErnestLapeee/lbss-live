@@ -377,10 +377,15 @@ if (!TEST_DB_URL) {
       assert.equal(corrected.singles, 0);
       assert.equal(corrected.doubles, 1);
 
-      const manual = (kind: string, playerId: number, payload: Record<string, unknown>) => app.inject({
-        method: 'PUT', url: `/api/admin/games/${fx.game.id}/stats/${kind}/${playerId}`,
-        headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload,
-      });
+      const statsUrl = `/api/admin/games/${fx.game.id}/stats`;
+      const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+      const readStats = async () => (await app.inject({ method: 'GET', url: statsUrl, headers })).json();
+      const manual = async (kind: string, playerId: number, patch: Record<string, unknown>) => {
+        const original = (await readStats())[kind]?.find((r: { playerId: number }) => r.playerId === playerId) ?? {};
+        return app.inject({ method: 'PUT', url: statsUrl + '/' + kind + '/' + playerId, headers, payload: { original, patch } });
+      };
+      const blind = await app.inject({ method: 'PUT', url: statsUrl + '/batting/' + corrected.playerId, headers, payload: { rbi: 5 } });
+      assert.equal(blind.statusCode, 428);
       for (const value of ['', -1, 1.5, 'not a number', false]) {
         const invalid = await manual('batting', fx.awayPlayers[0], { doubles: 2, runs: value });
         assert.equal(invalid.statusCode, 400, invalid.body);
@@ -418,6 +423,28 @@ if (!TEST_DB_URL) {
       assert.equal(seasonLine.rbi, 2);
       const [eventAfterManual] = await db.select().from(gameEvents).where(eq(gameEvents.id, eventsAfterDup[0].id));
       assert.equal(eventAfterManual.rbi, eventsAfterDup[0].rbi);
+      const history = (await readStats()).history;
+      assert.equal(history.length, 2, 'invalid batches and stale changes leave no history');
+      assert.equal(history[0].editorId, fx.adminUser.id);
+      assert.equal(history[0].changes[0].before, corrected.rbi);
+      assert.equal(history[0].changes[0].after, 2);
+      const correct = () => app.inject({
+        method: 'PUT', url: `/api/admin/scoring/${fx.game.id}/event/${eventsAfterDup[0].id}`,
+        headers, payload: { eventType: 'single', runnerFirstId: fx.awayPlayers[0], runnerSecondId: null },
+      });
+      const blocked = await correct();
+      assert.equal(blocked.statusCode, 409, blocked.body);
+      const [stillDouble] = await db.select().from(gameEvents).where(eq(gameEvents.id, eventsAfterDup[0].id));
+      assert.equal(stillDouble.eventType, 'double');
+      const release = (revision: number) => app.inject({ method: 'POST', url: statsUrl + '/release', headers, payload: { revision } });
+      assert.equal((await release(history[1].id)).statusCode, 409);
+      await db.update(users).set({ role: 'statistician' }).where(eq(users.id, fx.adminUser.id));
+      assert.equal((await release(history[0].id)).statusCode, 403);
+      await db.update(users).set({ role: 'admin' }).where(eq(users.id, fx.adminUser.id));
+      assert.equal((await release(history[0].id)).statusCode, 200);
+      const changed = await correct();
+      assert.equal(changed.statusCode, 200, changed.body);
+      assert.equal((await readStats()).history[0].releasedBy, fx.adminUser.id);
     } finally {
       try {
         await fx.cleanup();

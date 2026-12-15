@@ -30,6 +30,7 @@ import {
   playerAccolades,
   statRecomputeBackups,
   statRecomputeAudits,
+  gameStatEdits,
 } from '../../db/schema/index.js';
 import { InvalidBackup, restoreFullBackup, type BackupPayload } from '../../services/backup-restore.js';
 
@@ -96,6 +97,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         playerAccoladesData,
         archivedBackups,
         archivedAudits,
+        statEdits,
       ] = await db.transaction(async (tx) => Promise.all([
         tx.select().from(seasons),
         tx.select().from(leagues),
@@ -131,6 +133,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         tx.select().from(playerAccolades),
         tx.select().from(statRecomputeBackups),
         tx.select().from(statRecomputeAudits),
+        tx.select().from(gameStatEdits),
       ]), { isolationLevel: 'repeatable read', accessMode: 'read only' });
 
       const backup = {
@@ -159,6 +162,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
           users: usersData,
           statRecomputeBackups: archivedBackups,
           statRecomputeAudits: archivedAudits,
+          gameStatEdits: statEdits,
           playoffs: playoffsData,
           playoffSeries: playoffSeriesData,
           playerAccolades: playerAccoladesData,
