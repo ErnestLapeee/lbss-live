@@ -20,9 +20,10 @@ export type QualificationThresholds = {
 export async function getQualificationThresholds(
   seasonId: number | null,
   includePlayoffs: boolean,
+  conn: Pick<typeof db, 'execute'> = db,
 ): Promise<QualificationThresholds> {
   const seasonFilter = seasonId != null ? sql`s_psb.id = ${seasonId}` : sqlAllTimeSeasonWhere(includePlayoffs);
-  const res = await db.execute(sql`
+  const res = await conn.execute(sql`
     WITH team_games AS (
       SELECT l.season_id, tg.team_id, COUNT(*)::int AS g
       FROM games g

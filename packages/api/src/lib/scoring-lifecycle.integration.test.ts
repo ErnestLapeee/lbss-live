@@ -609,6 +609,28 @@ if (!TEST_DB_URL) {
       assert.equal(f.putouts, 2);
       assert.equal(s.wins, 2);
 
+      const stats = (path: string) => app.inject({ method: 'GET', url: '/api/public/stats/' + path });
+      for (const query of ['seasonId=all', `seasonId=${fx.season.id}`, `leagueId=${fx.league.id}`]) {
+        const response = await stats('overview?' + query);
+        assert.equal(response.statusCode, 200, response.payload);
+        const bundle = response.json();
+        assert.equal(bundle.batting.find((row: { playerId: number }) => row.playerId === away).homeRuns, 2);
+        for (const [section, key] of Object.entries({
+          batting: 'batting', pitching: 'pitching', fielding: 'fielding',
+          leaders: 'battingLeaders', 'pitching-leaders': 'pitchingLeaders',
+        })) {
+          const direct = await stats(section + '?' + query);
+          assert.equal(direct.statusCode, 200, direct.payload);
+          assert.deepEqual(bundle[key], direct.json());
+        }
+      }
+      for (const invalid of ['seasonId=2z', 'seasonId=0', 'seasonId=2147483648', 'seasonId=2&seasonId=3',
+        'leagueId=-2', 'leagueId=1.5', 'leagueId=1&leagueId=2', 'includePlayoffs=1&includePlayoffs=0']) {
+        const response = await stats('overview?' + invalid);
+        assert.equal(response.statusCode, 400, invalid);
+        assert.equal(response.headers['cache-control'], 'no-store');
+      }
+
       const updateLeague = (payload: Record<string, unknown>) => app.inject({
         method: 'PUT', url: `/api/admin/leagues/${fx.league.id}`,
         headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' }, payload,
@@ -629,6 +651,23 @@ if (!TEST_DB_URL) {
         }
         await fx.cleanup();
       } finally { await app.close(); }
+    }
+  });
+
+  test('inactive profiles also hide individual player stat pages', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    try {
+      const [hidden] = await db.update(players).set({ isActive: false })
+        .where(eq(players.id, fx.awayPlayers[0])).returning();
+      for (const suffix of ['', '/pitching-stats', '/fielding-stats', '/fielding-by-position',
+        '/game-log', '/splits', '/spray-chart']) {
+        const response = await app.inject(`/api/public/players/${hidden.slug}${suffix}`);
+        assert.equal(response.statusCode, 404, suffix);
+        assert.equal(response.json().message, 'Player not found');
+      }
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
     }
   });
 
