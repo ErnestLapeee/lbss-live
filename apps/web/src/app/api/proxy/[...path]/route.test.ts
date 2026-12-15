@@ -26,6 +26,22 @@ describe('API proxy', () => {
     fetchSpy.mockRestore();
   });
 
+  it('bounds response time, refuses redirects and never caches failed or invalid reads', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce(new Response('<html>maintenance</html>'));
+    try {
+      for (const path of [['public', 'teams', '1', 'logo'], ['public', 'stats', 'overview']]) {
+        const res = await call(path);
+        expect(res.status).toBe(502);
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+        const options = fetchSpy.mock.calls.at(-1)?.[1];
+        expect(options?.redirect).toBe('error');
+        expect(options?.signal).toBeInstanceOf(AbortSignal);
+      }
+    } finally { fetchSpy.mockRestore(); }
+  });
+
   it('keeps individual game responses fresh and skips compression for small scorebug reads', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ status: 'live' }));
     try {

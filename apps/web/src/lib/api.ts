@@ -24,6 +24,8 @@ export async function apiFetch<T>(path: string, options?: ApiFetchOptions): Prom
   const { noCache, revalidate, ...fetchOptions } = options ?? {};
   const res = await fetch(`${API_BASE}${path}`, {
     ...fetchOptions,
+    signal: fetchOptions.signal ?? AbortSignal.timeout(15_000),
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       ...fetchOptions?.headers,

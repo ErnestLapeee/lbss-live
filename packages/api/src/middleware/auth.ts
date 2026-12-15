@@ -1,7 +1,7 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { db } from '../db/index.js';
 import { sessions, users } from '../db/schema/index.js';
-import { eq, and, gt } from 'drizzle-orm';
+import { eq, and, gt, sql } from 'drizzle-orm';
 
 /** Roles allowed into the admin API at all; `public` accounts are not staff. */
 export const STAFF_ROLES = new Set(['admin', 'league_official', 'statistician']);
@@ -30,4 +30,16 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
 
   request.user = user;
   request.sessionId = sessionId;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export async function lockDirectory(tx: Tx, request: FastifyRequest) {
+  // Serialize the last-admin check and case-insensitive email uniqueness.
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(1276316498, 1)`);
+  const [actor] = await tx.select({ id: users.id }).from(users)
+    .innerJoin(sessions, eq(sessions.userId, users.id))
+    .where(and(eq(sessions.id, request.sessionId!), gt(sessions.expiresAt, new Date()),
+      eq(users.id, request.user!.id), eq(users.role, 'admin'), eq(users.isActive, true))).for('share');
+  return Boolean(actor);
 }

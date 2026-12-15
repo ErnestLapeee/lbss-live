@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { hash, argon2id } from 'argon2';
 import { z } from 'zod';
+import { lockDirectory } from '../../middleware/auth.js';
 import { db } from '../../db/index.js';
 import {
   seasons,
@@ -31,10 +32,11 @@ import {
   statRecomputeBackups,
   statRecomputeAudits,
   gameStatEdits,
+  scoringClientOps,
 } from '../../db/schema/index.js';
 import { InvalidBackup, restoreFullBackup, type BackupPayload } from '../../services/backup-restore.js';
 
-const BACKUP_VERSION = 3;
+const BACKUP_VERSION = 4;
 
 function jsonReplacer(_key: string, value: unknown): unknown {
   if (typeof value === 'bigint') return value.toString();
@@ -98,6 +100,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         archivedBackups,
         archivedAudits,
         statEdits,
+        scoringOps,
       ] = await db.transaction(async (tx) => Promise.all([
         tx.select().from(seasons),
         tx.select().from(leagues),
@@ -134,6 +137,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         tx.select().from(statRecomputeBackups),
         tx.select().from(statRecomputeAudits),
         tx.select().from(gameStatEdits),
+        tx.select().from(scoringClientOps),
       ]), { isolationLevel: 'repeatable read', accessMode: 'read only' });
 
       const backup = {
@@ -163,6 +167,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
           statRecomputeBackups: archivedBackups,
           statRecomputeAudits: archivedAudits,
           gameStatEdits: statEdits,
+          scoringClientOps: scoringOps,
           playoffs: playoffsData,
           playoffSeries: playoffSeriesData,
           playerAccolades: playerAccoladesData,
@@ -212,8 +217,10 @@ export async function adminBackupRoutes(app: FastifyInstance) {
       const adminId = request.user!.id;
       const disabledHash = await hash(randomBytes(32), { type: argon2id });
       const result = await db.transaction(async (tx) => {
+        if (!await lockDirectory(tx, request)) return null;
         return restoreFullBackup(tx, payload, { adminId, disabledHash });
       });
+      if (!result) return reply.status(403).send({ message: 'Administrator access required' });
 
       return reply.send({
         ok: true,

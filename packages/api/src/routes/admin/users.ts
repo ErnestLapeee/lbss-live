@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { hash } from 'argon2';
 import { db } from '../../db/index.js';
 import { sessions, users } from '../../db/schema/index.js';
-import { and, eq, gt, ne, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
+import { lockDirectory } from '../../middleware/auth.js';
 import { validatePasswordStrength } from '../../lib/password-policy.js';
 import { z } from 'zod';
 
@@ -17,16 +18,6 @@ const identifier = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.numbe
 const safeFields = { id: users.id, email: users.email, displayName: users.displayName, role: users.role };
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Changes = Partial<z.infer<typeof fields>> & { isActive?: false };
-
-async function lockDirectory(tx: Tx, request: FastifyRequest) {
-  // Serialize the last-admin check and case-insensitive email uniqueness.
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(1276316498, 1)`);
-  const [actor] = await tx.select({ id: users.id }).from(users)
-    .innerJoin(sessions, eq(sessions.userId, users.id))
-    .where(and(eq(sessions.id, request.sessionId!), gt(sessions.expiresAt, new Date()),
-      eq(users.id, request.user!.id), eq(users.role, 'admin'), eq(users.isActive, true))).for('share');
-  return Boolean(actor);
-}
 
 async function emailTaken(tx: Tx, email: string, except = 0) {
   const [match] = await tx.select({ id: users.id }).from(users)

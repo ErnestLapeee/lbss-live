@@ -1,5 +1,6 @@
 import {
   pgTable,
+  primaryKey,
   serial,
   integer,
   varchar,
@@ -399,3 +400,10 @@ export const gameStatEdits = pgTable('game_stat_edits', {
   releasedAt: timestamp('released_at', { withTimezone: true }),
   releasedBy: integer('released_by').references(() => users.id),
 }, t => [index('game_stat_edits_game_idx').on(t.gameId, t.id)]);
+
+// Existing scoring retry keys must survive a full backup and restore.
+export const scoringClientOps = pgTable('scoring_client_ops', {
+  gameId: integer('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  clientOpId: varchar('client_op_id', { length: 80 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+}, t => [primaryKey({ columns: [t.gameId, t.clientOpId] })]);

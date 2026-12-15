@@ -1,4 +1,6 @@
 import Fastify from 'fastify';
+import { sql } from 'drizzle-orm';
+import { db } from './db/index.js';
 import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
 import compress from '@fastify/compress';
@@ -99,6 +101,24 @@ export async function buildApp() {
   // Health check
   app.get('/api/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }));
 
+  // Share an outstanding probe during outages. Keep liveness independent of the database.
+  let probe: Promise<boolean> | undefined;
+  app.get('/api/ready', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    probe ??= db.execute(sql`SELECT 1`).then(() => true, () => false).finally(() => { probe = undefined; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const ready = await Promise.race([
+        probe,
+        new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 2500); }),
+      ]);
+      if (!ready) return reply.status(503).send({ status: 'unavailable' });
+      return { status: 'ready' };
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // Public API routes
   await app.register(publicRoutes, { prefix: '/api/public' });
 
@@ -157,7 +177,11 @@ export async function buildApp() {
     app.log.info('Socket.io server attached');
   });
 
-  // Cleanup on close
+  // Disconnect upgraded sockets before waiting for HTTP requests to drain.
+  app.addHook('preClose', async () => {
+    io?.disconnectSockets(true);
+    io?.engine.close();
+  });
   app.addHook('onClose', async () => {
     if (io) {
       io.close();

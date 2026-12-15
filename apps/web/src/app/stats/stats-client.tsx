@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
+import { readStatRows, requireOverview } from './stats-response';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { getStatAbbreviationMeaning } from '@/lib/stat-abbreviations';
 import { seasonOptionLabel } from '@/lib/season-label';
@@ -357,19 +358,12 @@ function formatStatValue(value: string | number | null | undefined): string {
 /* ── Main Component ── */
 
 export type AgeGroupOption = { id: number; name: string; slug: string };
-export type AgeGroupLeaders = {
-  id: number;
-  name: string;
-  batting: LeadersData | null;
-  pitching: LeadersData | null;
-};
-
 interface StatsClientProps {
   audience?: 'lbl' | 'juniori';
   hideSeasonSelect?: boolean;
   leagueId?: number | null;
   ageGroups?: AgeGroupOption[];
-  ageGroupLeaders?: AgeGroupLeaders[];
+  initialStatsError: boolean;
   initialSeasons: Season[];
   initialSeasonId: number | null;
   initialBatting: BattingStat[];
@@ -384,7 +378,7 @@ export function StatsClient({
   hideSeasonSelect = false,
   leagueId = null,
   ageGroups = [],
-  ageGroupLeaders = [],
+  initialStatsError,
   initialSeasons, initialSeasonId,
   initialBatting, initialPitching, initialFielding,
   initialBattingLeaders, initialPitchingLeaders,
@@ -435,6 +429,10 @@ export function StatsClient({
   const [battingLeaders, setBattingLeaders] = useState<LeadersData | null>(initialBattingLeaders);
   const [pitchingLeaders, setPitchingLeaders] = useState<LeadersData | null>(initialPitchingLeaders);
   const [loading, setLoading] = useState(false);
+  const [statsError, setStatsError] = useState(initialStatsError);
+  const [contactError, setContactError] = useState(false);
+  const [fieldingError, setFieldingError] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [sortKey, setSortKey] = useState<string>('battingAvg');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
 
@@ -451,6 +449,7 @@ export function StatsClient({
     }
     const request = new AbortController();
     setLoading(true);
+    setStatsError(false);
     // Never leave the previous season under the new season's label.
     setBattingStats([]);
     setPitchingStats([]);
@@ -468,6 +467,7 @@ export function StatsClient({
         pitchingLeaders?: LeadersData | null;
       }) => {
         if (request.signal.aborted) return;
+        requireOverview(data);
         setAllFielding(Array.isArray(data.fielding) ? data.fielding.map(f => ({
           ...f, sba: (f.catcherStolenBases || 0) + (f.catcherCaughtStealing || 0),
         })) : []);
@@ -480,13 +480,14 @@ export function StatsClient({
         setPitchingStats(Array.isArray(pitching) ? (pitching as PitchingStat[]) : []);
         setPitchingLeaders(pLeaders && typeof pLeaders === 'object' && !Array.isArray(pLeaders) ? pLeaders : null);
       })
-      .catch(() => {})
+      .catch(() => { if (!request.signal.aborted) setStatsError(true); })
       .finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
-  }, [seasonParam]);
+  }, [seasonParam, retry]);
 
   // Fetch fielding stats by position/category when filter changes
   useEffect(() => {
+    setFieldingError(false);
     if (tab !== 'fielding' || showAllFielding) {
       setFieldingByPosLoading(false);
       return;
@@ -502,20 +503,21 @@ export function StatsClient({
     const request = new AbortController();
     setFieldingByPosLoading(true);
     fetch(`/api/proxy/public/stats/${path}`, { signal: request.signal })
-      .then(r => r.json())
+      .then(readStatRows)
       .then(data => { if (!request.signal.aborted) setFilteredFielding(mapSba(data)); })
-      .catch(() => { if (!request.signal.aborted) setFilteredFielding([]); })
+      .catch(() => { if (!request.signal.aborted) setFieldingError(true); })
       .finally(() => { if (!request.signal.aborted) setFieldingByPosLoading(false); });
     return () => request.abort();
-  }, [showAllFielding, fieldingPosition, fieldingCategory, seasonParam, tab]);
+  }, [showAllFielding, fieldingPosition, fieldingCategory, seasonParam, tab, retry]);
 
   // Fetch batting/pitching contact when Hit type view is selected
   useEffect(() => {
     const request = new AbortController();
+    setContactError(false);
     if (tab === 'batting' && battingCategory === 'hittype') {
       setBattingContactStats([]);
       fetch(`/api/proxy/public/stats/batting-contact?${seasonParam}`, { signal: request.signal })
-        .then(r => r.json())
+        .then(readStatRows)
         .then((data: BattingContactStat[]) => {
           const withPct = (Array.isArray(data) ? data : []).map(row => {
             const bip = row.bip ?? 0;
@@ -533,12 +535,12 @@ export function StatsClient({
           });
           if (!request.signal.aborted) setBattingContactStats(withPct);
         })
-        .catch(() => { if (!request.signal.aborted) setBattingContactStats([]); });
+        .catch(() => { if (!request.signal.aborted) setContactError(true); });
     }
     if (tab === 'pitching' && pitchingCategory === 'hittype') {
       setPitchingContactStats([]);
       fetch(`/api/proxy/public/stats/pitching-contact?${seasonParam}`, { signal: request.signal })
-        .then(r => r.json())
+        .then(readStatRows)
         .then((data: PitchingContactStat[]) => {
           const withPct = (Array.isArray(data) ? data : []).map(row => {
             const bip = row.bip ?? 0;
@@ -556,10 +558,10 @@ export function StatsClient({
           });
           if (!request.signal.aborted) setPitchingContactStats(withPct);
         })
-        .catch(() => { if (!request.signal.aborted) setPitchingContactStats([]); });
+        .catch(() => { if (!request.signal.aborted) setContactError(true); });
     }
     return () => request.abort();
-  }, [tab, battingCategory, pitchingCategory, seasonParam]);
+  }, [tab, battingCategory, pitchingCategory, seasonParam, retry]);
 
   // Reset fielding position/category when season changes
   useEffect(() => {
@@ -624,25 +626,14 @@ export function StatsClient({
   const hideLeaderCards =
     (tab === 'batting' && battingCategory === 'hittype') ||
     (tab === 'pitching' && pitchingCategory === 'hittype') ||
-    (tab === 'fielding' && ageGroupLeaders.length > 0);
-  const selectedAgeGroupId = activeLeagueId ?? ageGroups[0]?.id ?? null;
-  const leadersForSelectedGroup =
-    selectedAgeGroupId == null
-      ? ageGroupLeaders
-      : ageGroupLeaders.filter((group) => group.id === selectedAgeGroupId);
-  const leaderBlocks = (leadersForSelectedGroup.length > 0
-    ? leadersForSelectedGroup.map((group) => ({
-        key: String(group.id),
-        title: `${tab === 'batting' ? m.stats.leadersBatting : m.stats.leadersPitching} — ${group.name}`,
-        leaders: tab === 'batting' ? group.batting : group.pitching,
-      }))
-    : [{
-        key: 'season',
-        title: tab === 'batting' ? m.stats.leadersBatting : tab === 'pitching' ? m.stats.leadersPitching : m.stats.leadersFielding,
-        leaders: currentLeaders,
-      }]
-  ).filter((block) => block.leaders && Object.keys(block.leaders).length > 0);
+    tab === 'fielding';
   const activeAgeGroupName = ageGroups.find((group) => group.id === (activeLeagueId ?? ageGroups[0]?.id))?.name ?? null;
+  const leaderTitle = tab === 'batting' ? m.stats.leadersBatting : m.stats.leadersPitching;
+  const leaderBlocks = currentLeaders && Object.keys(currentLeaders).length > 0 ? [{
+    key: seasonParam,
+    title: activeAgeGroupName ? `${leaderTitle} — ${activeAgeGroupName}` : leaderTitle,
+    leaders: currentLeaders,
+  }] : [];
   const hasData = tab === 'batting'
     ? (battingCategory === 'hittype' ? battingContactStats.length > 0 : battingStats.length > 0)
     : tab === 'pitching'
@@ -786,11 +777,19 @@ export function StatsClient({
         </div>
       </div>
 
-      {ageGroupLeaders.length === 0 && loading ? (
+      {statsError || fieldingError || contactError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-4 py-12 text-sm">
+          <span>{locale === 'lv' ? 'Neizdevās ielādēt statistiku.' : 'Unable to load statistics.'}</span>
+          <button type="button" className="font-semibold text-accent underline underline-offset-4"
+            onClick={() => setRetry(value => value + 1)}>
+            {locale === 'lv' ? 'Mēģināt vēlreiz' : 'Try again'}
+          </button>
+        </div>
+      ) : loading ? (
         <div className="flex items-center justify-center py-20">
           <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
         </div>
-      ) : ageGroupLeaders.length === 0 && !hasData && !currentLeaders ? (
+      ) : !hasData && !currentLeaders ? (
         <div className="rounded-xl border border-dashed border-border bg-surface-alt p-16 text-center">
           <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-white/[0.05] flex items-center justify-center">
             <svg className="w-8 h-8 text-text-faint" fill="none" stroke="currentColor" viewBox="0 0 24 24">

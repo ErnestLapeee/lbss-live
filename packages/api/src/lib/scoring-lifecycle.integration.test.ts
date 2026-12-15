@@ -671,6 +671,63 @@ if (!TEST_DB_URL) {
     }
   });
 
+  // This exercises actual replacement. Only the ephemeral PostgreSQL service in
+  // GitHub Actions may run it. A developer-set TEST_DATABASE_URL is insufficient.
+  test('full restore rolls back on insert failure and preserves protections and retry keys on success', {
+    skip: process.env.GITHUB_ACTIONS !== 'true'
+      || TEST_DB_URL !== 'postgres://postgres:postgres@127.0.0.1:5432/lbss_test',
+  }, async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const download = () => app.inject({ method: 'GET', url: '/api/admin/backup/export', headers });
+    const restore = (backup: object) => app.inject({
+      method: 'POST', url: '/api/admin/backup/import', headers,
+      payload: { confirm: 'LBSS_REPLACE_ALL_DATA', backup },
+    });
+    try {
+      const ready = await app.inject('/api/ready');
+      assert.equal(ready.statusCode, 200);
+      assert.equal(ready.headers['cache-control'], 'no-store');
+      await db.insert(schema.scoringClientOps).values({ gameId: fx.game.id, clientOpId: 'test-retry-id' });
+      const [edit] = await db.insert(schema.gameStatEdits).values({
+        gameId: fx.game.id, editorId: fx.adminUser.id,
+        changes: [{ kind: 'batting', playerId: fx.awayPlayers[0], teamId: fx.awayTeam.id, field: 'rbi', before: 0, after: 1 }],
+      }).returning();
+      const backup = (await download()).json();
+      assert.equal(backup.version, 4);
+      assert.equal(backup.data.users.length, 1, 'restore test requires an isolated database');
+      const incomplete = structuredClone(backup);
+      delete incomplete.data.gameStatEdits;
+      assert.equal((await restore(incomplete)).statusCode, 400);
+      const invalid = structuredClone(backup);
+      invalid.data.gameStatEdits[0].changes = [];
+      assert.equal((await restore(invalid)).statusCode, 400);
+
+      // A duplicate primary key fails after TRUNCATE. Data and sessions must roll back together.
+      const duplicate = structuredClone(backup);
+      duplicate.data.games.push(duplicate.data.games[0]);
+      assert.equal((await restore(duplicate)).statusCode, 500);
+      assert.equal((await download()).statusCode, 200);
+      assert.equal((await db.select().from(games).where(eq(games.id, fx.game.id))).length, 1);
+
+      await db.delete(schema.gameStatEdits).where(eq(schema.gameStatEdits.id, edit.id));
+      await db.delete(schema.scoringClientOps).where(eq(schema.scoringClientOps.gameId, fx.game.id));
+      const result = await restore(backup);
+      assert.equal(result.statusCode, 200, result.payload);
+      assert.equal((await download()).statusCode, 401);
+      const [restored] = await db.select().from(schema.gameStatEdits).where(eq(schema.gameStatEdits.id, edit.id));
+      assert.deepEqual(restored.changes, edit.changes);
+      assert.equal(restored.releasedAt, null);
+      const [op] = await db.select().from(schema.scoringClientOps).where(eq(schema.scoringClientOps.gameId, fx.game.id));
+      assert.equal(op.clientOpId, 'test-retry-id');
+      const [admin] = await db.select().from(users).where(eq(users.id, fx.adminUser.id));
+      assert.equal(admin.passwordHash, fx.adminUser.passwordHash);
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
   test('backup export is admin-only and incomplete restores preserve the game', async () => {
     const fx = await createFixture();
     const app = await buildApp();

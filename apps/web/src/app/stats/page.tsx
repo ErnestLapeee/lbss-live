@@ -51,6 +51,7 @@ export default async function StatsPage({ searchParams }: Props) {
           audience="lbl"
           initialSeasons={seasons}
           initialSeasonId={seasonId ?? null}
+          initialStatsError={bundle.initialStatsError}
           initialBatting={bundle.initialBatting}
           initialPitching={bundle.initialPitching}
           initialFielding={bundle.initialFielding}

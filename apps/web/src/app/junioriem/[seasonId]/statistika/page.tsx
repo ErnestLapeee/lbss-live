@@ -1,11 +1,10 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
-import { apiFetch, API_REVALIDATE_STANDINGS } from '@/lib/api';
-import { StatsClient, type AgeGroupLeaders, type LeadersData } from '../../../stats/stats-client';
+import { StatsClient } from '../../../stats/stats-client';
 import { fetchStatsBundle } from '../../../stats/load-stats-page';
 import { JunioriemSection } from '../../section';
-import { loadAgeGroups, loadJunioriemGroups, type AgeGroup } from '../../groups';
+import { loadAgeGroups, loadJunioriemGroups } from '../../groups';
 
 export const metadata: Metadata = {
   title: 'Statistika Junioriem - LBSS',
@@ -14,31 +13,6 @@ export const metadata: Metadata = {
 export const revalidate = 60;
 
 type Props = { params: Promise<{ seasonId: string }>; searchParams: Promise<{ group?: string }> };
-
-function asLeaders(value: unknown): LeadersData | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as LeadersData) : null;
-}
-
-async function loadAgeGroupLeaders(seasonId: number, ageGroups: AgeGroup[]): Promise<AgeGroupLeaders[]> {
-  return Promise.all(
-    ageGroups.map(async (group) => {
-      const [batting, pitching] = await Promise.all([
-        apiFetch(`/api/public/stats/leaders?seasonId=${seasonId}&leagueId=${group.id}`, {
-          revalidate: API_REVALIDATE_STANDINGS,
-        }).catch(() => null),
-        apiFetch(`/api/public/stats/pitching-leaders?seasonId=${seasonId}&leagueId=${group.id}`, {
-          revalidate: API_REVALIDATE_STANDINGS,
-        }).catch(() => null),
-      ]);
-      return {
-        id: group.id,
-        name: group.name,
-        batting: asLeaders(batting),
-        pitching: asLeaders(pitching),
-      };
-    }),
-  );
-}
 
 export default async function JunioriemStatistikaPage({ params, searchParams }: Props) {
   const { seasonId: raw } = await params;
@@ -53,10 +27,7 @@ export default async function JunioriemStatistikaPage({ params, searchParams }: 
     redirect(`/junioriem/${seasonId}/statistika?group=${encodeURIComponent(active!.slug)}`);
   }
 
-  const [bundle, ageGroupLeaders] = await Promise.all([
-    active ? fetchStatsBundle(seasonId, active.id) : Promise.resolve(null),
-    loadAgeGroupLeaders(seasonId, ageGroups),
-  ]);
+  const bundle = active ? await fetchStatsBundle(seasonId, active.id) : null;
 
   return (
     <JunioriemSection groups={groups} seasonId={seasonId} section="statistika" ageGroups={ageGroups}>
@@ -67,7 +38,7 @@ export default async function JunioriemStatistikaPage({ params, searchParams }: 
             hideSeasonSelect
             leagueId={active.id}
             ageGroups={ageGroups}
-            ageGroupLeaders={ageGroupLeaders}
+            initialStatsError={bundle.initialStatsError}
             initialSeasons={groups}
             initialSeasonId={seasonId}
             initialBatting={bundle.initialBatting}
