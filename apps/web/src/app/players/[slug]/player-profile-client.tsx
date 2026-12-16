@@ -186,6 +186,7 @@ interface PlayerAccolade {
 interface PlayerProfileClientProps {
   slug: string;
   initialBattingStats: any[];
+  initialFieldingByPos: any[] | null;
   seasons: Season[];
   accolades: PlayerAccolade[];
 }
@@ -461,7 +462,42 @@ const COUNT_SPLIT_ROWS = [
   ['0-2', '0-2'], ['1-2', '1-2'], ['2-2', '2-2'], ['3-2', 'Full Count'],
 ] as const;
 
-export function PlayerProfileClient({ slug, initialBattingStats, seasons, accolades }: PlayerProfileClientProps) {
+// Keep only the last successful response per panel. A slow previous season
+// must never replace the current one, even if cancellation races with JSON parsing.
+function usePanel<T>(url: string, active: boolean, parse: (raw: any) => T | null) {
+  const [result, setResult] = useState<{ url: string; data: T | null; expires: number } | null>(null);
+  useEffect(() => {
+    if (!active || (result?.url === url && result.expires > Date.now())) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch(url, { signal })
+      .then(res => res.ok ? res.json() : null)
+      .then(parse)
+      .catch(() => null)
+      .then(data => {
+        if (!signal.aborted) setResult({ url, data, expires: Date.now() + (data === null ? 3_000 : 30_000) });
+      });
+    return () => controller.abort();
+  }, [url, active, parse, result]);
+  return result?.url === url ? result.data : undefined;
+}
+
+const rows = (raw: any) => Array.isArray(raw) ? raw : null;
+const matchups = (raw: any) => rows(raw?.rows);
+type GameLog = { batting: any[]; pitching: any[] };
+const logData = (raw: any): GameLog | null =>
+  Array.isArray(raw?.batting) && Array.isArray(raw?.pitching) ? raw : null;
+type CountSplits = { firstPitch?: any; counts?: any[]; reachedCounts?: any[] };
+type Splits = {
+  batting: Record<string, any>;
+  pitching: Record<string, any>;
+  battingCounts?: CountSplits;
+  pitchingCounts?: CountSplits;
+};
+const splits = (raw: any): Splits | null => raw?.batting && raw?.pitching ? raw : null;
+const emptyLog: GameLog = { batting: [], pitching: [] };
+
+export function PlayerProfileClient({ slug, initialBattingStats, initialFieldingByPos, seasons, accolades }: PlayerProfileClientProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { locale, messages: m } = useI18n();
@@ -470,103 +506,32 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
     return qs ? `${pathname}?${qs}` : pathname;
   }, [pathname, searchParams]);
 
-  async function fetchJson(path: string) {
-    const proxyPath = path.replace(/^\/api\//, '/api/proxy/');
-    const res = await fetch(proxyPath);
-    if (!res.ok) return null;
-    return res.json();
-  }
-
   const [tab, setTab] = useState<Tab>('batting');
   useTrafficTab(tab);
   const [selectedSeasonId, setSelectedSeasonId] = useState<number | null>(null); // null = All time
   /** Season filter for Fielding → By Position only (null = all seasons). */
   const [fieldingPosSeasonId, setFieldingPosSeasonId] = useState<number | null>(null);
-  const [battingStats, setBattingStats] = useState<any[]>(initialBattingStats);
-  const [pitchingStats, setPitchingStats] = useState<any[] | null>(null);
-  const [fieldingStats, setFieldingStats] = useState<any[] | null>(null);
+  const base = '/api/proxy/public/players/' + encodeURIComponent(slug);
+  const seasonQuery = selectedSeasonId === null ? '' : '?seasonId=' + selectedSeasonId;
+  const posQuery = fieldingPosSeasonId === null ? '' : '?seasonId=' + fieldingPosSeasonId;
+  const battingStats = initialBattingStats;
+  const pitchingStats = usePanel(base + '/pitching-stats', tab === 'pitching', rows);
+  const fieldingStats = usePanel(base + '/fielding-stats', tab === 'fielding', rows);
+  const initialPositions = posQuery ? null : initialFieldingByPos;
+  const positions = usePanel(base + '/fielding-by-position' + posQuery, tab === 'fielding' && !initialPositions, rows);
+  const fieldingByPos = initialPositions ?? positions ?? null;
+  const log = usePanel(base + '/game-log' + seasonQuery, tab === 'gamelog', logData);
+  const gameLog = log === undefined ? null : log ?? emptyLog;
+  const sprayData = usePanel(base + '/spray-chart' + seasonQuery, tab === 'spraychart', rows);
+  const platoonSplits = usePanel(base + '/splits' + seasonQuery, tab === 'batting' || tab === 'pitching', splits);
+  const battingByPitcher = usePanel(base + '/batting-by-pitcher' + seasonQuery, tab === 'batting', matchups) ?? [];
+
   const adultBatting = battingStats.filter((row) => row.leagueLevel !== 'youth');
   const youthBatting = battingStats.filter((row) => row.leagueLevel === 'youth');
   const adultPitching = (pitchingStats ?? []).filter((row) => row.leagueLevel !== 'youth');
   const youthPitching = (pitchingStats ?? []).filter((row) => row.leagueLevel === 'youth');
   const adultFielding = (fieldingStats ?? []).filter((row) => row.leagueLevel !== 'youth');
   const youthFielding = (fieldingStats ?? []).filter((row) => row.leagueLevel === 'youth');
-  const [fieldingByPos, setFieldingByPos] = useState<any[] | null>(null);
-  const [gameLog, setGameLog] = useState<{ batting: any[]; pitching: any[] } | null>(null);
-  const [sprayData, setSprayData] = useState<any[] | null>(null);
-  const [splitsResponse, setSplitsResponse] = useState<{
-    url: string;
-    data: {
-      batting: Record<string, any>;
-      pitching: Record<string, any>;
-      battingCounts?: { firstPitch?: any; counts?: any[]; reachedCounts?: any[] };
-      pitchingCounts?: { firstPitch?: any; counts?: any[]; reachedCounts?: any[] };
-    };
-  } | null>(null);
-  const [matchupsResponse, setMatchupsResponse] = useState<{ url: string; rows: any[] } | null>(null);
-
-  // Season filter: splits, game log, spray chart (career tables stay all-time)
-  const filterParam = selectedSeasonId != null ? `seasonId=${selectedSeasonId}` : '';
-  const seasonQuery = filterParam ? `?${filterParam}` : '';
-  const splitsUrl = `/api/public/players/${slug}/splits${seasonQuery}`;
-  const matchupsUrl = `/api/public/players/${slug}/batting-by-pitcher${seasonQuery}`;
-  const platoonSplits = splitsResponse?.url === splitsUrl ? splitsResponse.data : null;
-  const battingByPitcher = matchupsResponse?.url === matchupsUrl ? matchupsResponse.rows : [];
-
-  // Batting: use server-provided all-time only (no refetch on season change)
-  // Pitching / fielding: fetch all-time once when tab is first viewed
-  useEffect(() => {
-    if (tab !== 'pitching') return;
-    if (pitchingStats !== null) return;
-    fetchJson(`/api/public/players/${slug}/pitching-stats`).then(d => setPitchingStats(Array.isArray(d) ? d : []));
-  }, [tab, slug, pitchingStats]);
-
-  useEffect(() => {
-    if (tab !== 'fielding') return;
-    if (fieldingStats !== null) return;
-    fetchJson(`/api/public/players/${slug}/fielding-stats`).then(d => setFieldingStats(Array.isArray(d) ? d : []));
-  }, [tab, slug, fieldingStats]);
-
-  useEffect(() => {
-    if (tab !== 'fielding') return;
-    const q = fieldingPosSeasonId != null ? `?seasonId=${fieldingPosSeasonId}` : '';
-    fetchJson(`/api/public/players/${slug}/fielding-by-position${q}`).then(d => setFieldingByPos(Array.isArray(d) ? d : []));
-  }, [tab, slug, fieldingPosSeasonId]);
-
-  // Game log: respects season filter
-  useEffect(() => {
-    if (tab !== 'gamelog') return;
-    const url = filterParam ? `/api/public/players/${slug}/game-log?${filterParam}` : `/api/public/players/${slug}/game-log`;
-    fetchJson(url).then(d => setGameLog(d && typeof d === 'object' && !Array.isArray(d) ? d : { batting: [], pitching: [] }));
-  }, [tab, slug, filterParam]);
-
-  // Spray chart: respects season filter
-  useEffect(() => {
-    if (tab !== 'spraychart') return;
-    const url = filterParam ? `/api/public/players/${slug}/spray-chart?${filterParam}` : `/api/public/players/${slug}/spray-chart`;
-    fetchJson(url).then(d => setSprayData(Array.isArray(d) ? d : []));
-  }, [tab, slug, filterParam]);
-
-  // Event-derived splits from game_events (platoon, count, first-pitch)
-  useEffect(() => {
-    if (tab !== 'batting' && tab !== 'pitching') return;
-    let ignore = false;
-    fetchJson(splitsUrl).catch(() => null).then((data) => {
-      if (!ignore) setSplitsResponse(data?.batting && data?.pitching ? { url: splitsUrl, data } : null);
-    });
-    return () => { ignore = true; };
-  }, [tab, splitsUrl]);
-
-  // Batting vs each opposing pitcher (same season filter as splits / game log)
-  useEffect(() => {
-    if (tab !== 'batting') return;
-    let ignore = false;
-    fetchJson(matchupsUrl).catch(() => null).then((data) => {
-      if (!ignore) setMatchupsResponse({ url: matchupsUrl, rows: Array.isArray(data?.rows) ? data.rows : [] });
-    });
-    return () => { ignore = true; };
-  }, [tab, matchupsUrl]);
-
   const honorLines = groupedHonors(accolades);
   const tabs: { key: Tab; label: string }[] = [
     { key: 'batting', label: m.players.batting },
@@ -732,6 +697,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
                       const name = `${row.pitcherFirstName ?? ''} ${row.pitcherLastName ?? ''}`.trim() || m.players.unknown;
                       const inner = row.pitcherSlug ? (
                         <Link
+                          prefetch={false}
                           href={playerProfilePath(row.pitcherSlug, profileReturnTo)}
                           className="font-semibold text-accent hover:text-accent-light hover:underline"
                         >
@@ -926,7 +892,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
       {/* PITCHING TAB */}
       {tab === 'pitching' && (
         <div>
-          {pitchingStats === null ? (
+          {pitchingStats === undefined ? (
             <p className="text-sm text-text-muted py-4">{m.common.loading}</p>
           ) : adultPitching.length === 0 && youthPitching.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">
@@ -1168,7 +1134,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
       {/* FIELDING TAB */}
       {tab === 'fielding' && (
         <div>
-          {fieldingStats === null ? (
+          {fieldingStats === undefined ? (
             <p className="text-sm text-text-muted py-4">{m.common.loading}</p>
           ) : adultFielding.length === 0 && youthFielding.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">

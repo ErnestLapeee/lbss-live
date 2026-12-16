@@ -1010,6 +1010,7 @@ export function StatsClient({
                                   />
                                 )}
                                 <Link
+                                  prefetch={false}
                                   href={playerProfilePath(stat.playerSlug || stat.slug || '#', statsReturnTo)}
                                   className="font-semibold text-[#111] hover:text-[#136cb2] hover:underline transition-colors"
                                 >

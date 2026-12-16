@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiGet } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
+import { SeasonRebuild } from '@/components/SeasonRebuild';
 import { useAdminSeason } from '@/context/AdminSeasonContext';
 import { useAuth } from '@/lib/auth';
 import { formatShortDateTime } from '@/lib/localeDisplay';
@@ -10,98 +11,44 @@ function getApiBase(): string {
   return (raw && raw.replace(/\/$/, '')) || '/api';
 }
 
-interface DashboardStats {
-  seasons: number;
+interface Summary {
+  seasonId: number;
   teams: number;
   players: number;
-  games: number;
+  games: DashGame[];
 }
 
 interface DashGame {
   id: number;
-  homeTeamId: number;
-  awayTeamId: number;
+  homeName: string;
+  awayName: string;
   scheduledAt: string;
   status: string;
   homeScore: number;
   awayScore: number;
 }
 
-interface DashTeam {
-  id: number;
-  name: string;
-}
-
 export function Dashboard() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
-  const { selectedSeasonId, seasonsLoading } = useAdminSeason();
-  const [stats, setStats] = useState<DashboardStats>({ seasons: 0, teams: 0, players: 0, games: 0 });
-  const [seasonGames, setSeasonGames] = useState<DashGame[]>([]);
-  const [teamNames, setTeamNames] = useState<Record<number, string>>({});
-  const [loading, setLoading] = useState(true);
+  const { selectedSeasonId, selectedSeason, seasons, seasonsLoading, seasonsError } = useAdminSeason();
+  const [response, setResponse] = useState<Summary | null>(null);
+  const [failed, setFailed] = useState<number | null>(null);
   const [backupLoading, setBackupLoading] = useState(false);
+  const summary = response?.seasonId === selectedSeasonId ? response : null;
+  const error = seasonsError || (failed && failed === selectedSeasonId ? 'Could not load the dashboard.' : null);
+  const loading = seasonsLoading || (!!selectedSeasonId && !summary && !error);
 
   useEffect(() => {
-    if (seasonsLoading) return;
-
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      try {
-        const seasonsRes = await apiGet<any[]>('/admin/seasons').catch(() => []);
-        const totalSeasons = Array.isArray(seasonsRes) ? seasonsRes.length : 0;
-
-        if (!selectedSeasonId) {
-          if (!cancelled) {
-            setStats({ seasons: totalSeasons, teams: 0, players: 0, games: 0 });
-            setSeasonGames([]);
-            setTeamNames({});
-          }
-          return;
-        }
-
-        const [gamesRes, rostersRes, teamsRes] = await Promise.all([
-          apiGet<DashGame[]>(`/admin/games?seasonId=${selectedSeasonId}`).catch(() => []),
-          apiGet<any[]>(`/admin/teams/rosters?seasonId=${selectedSeasonId}`).catch(() => []),
-          apiGet<DashTeam[]>(`/admin/teams?seasonId=${selectedSeasonId}`).catch(() => []),
-        ]);
-
-        const games = Array.isArray(gamesRes) ? gamesRes : [];
-        const rosters = Array.isArray(rostersRes) ? rostersRes : [];
-
-        const rosteredIds = new Set<number>();
-        for (const t of rosters) {
-          for (const p of t.players ?? []) {
-            rosteredIds.add(p.playerId);
-          }
-        }
-
-        const names: Record<number, string> = {};
-        for (const team of Array.isArray(teamsRes) ? teamsRes : []) {
-          names[team.id] = team.name;
-        }
-
-        if (!cancelled) {
-          setStats({
-            seasons: totalSeasons,
-            teams: rosters.length,
-            players: rosteredIds.size,
-            games: games.length,
-          });
-          setSeasonGames(games as DashGame[]);
-          setTeamNames(names);
-        }
-      } catch {
-        if (!cancelled) setStats({ seasons: 0, teams: 0, players: 0, games: 0 });
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    setFailed(null);
+    setResponse(null);
+    if (seasonsLoading || !selectedSeasonId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    apiFetch<Summary>('/admin/seasons/' + selectedSeasonId + '/summary', { signal })
+      .then(data => { if (!signal.aborted) setResponse(data); })
+      .catch(() => { if (!signal.aborted) setFailed(selectedSeasonId); });
+    return () => controller.abort();
   }, [selectedSeasonId, seasonsLoading]);
 
   const handleBackup = async () => {
@@ -136,28 +83,30 @@ export function Dashboard() {
   };
 
   const cards = [
-    { label: 'Seasons (total)', value: stats.seasons },
-    { label: 'Teams (workspace)', value: stats.teams },
-    { label: 'Players rostered (workspace)', value: stats.players },
-    { label: 'Games (workspace)', value: stats.games },
+    { label: 'Seasons (total)', value: seasons.length },
+    { label: 'Teams (workspace)', value: summary?.teams ?? 0 },
+    { label: 'Players rostered (workspace)', value: summary?.players ?? 0 },
+    { label: 'Games (workspace)', value: summary?.games.length ?? 0 },
   ];
 
   return (
     <div>
       <h1 className="font-heading text-2xl font-bold mb-6">Dashboard</h1>
-      <SeasonGames games={seasonGames} teamNames={teamNames} loading={loading || seasonsLoading} />
+      {error ? <p role="alert" className="mb-6 text-red-500">{error}</p> :
+        <SeasonGames games={summary?.games ?? []} loading={loading} />}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
         {cards.map((card) => (
           <div key={card.label} className="bg-surface rounded-xl border border-border p-5">
             <div className="text-sm text-text-muted">{card.label}</div>
             <div className="mt-1 font-heading text-3xl font-bold">
-              {loading || seasonsLoading ? '...' : card.value}
+              {loading ? '...' : error ? '—' : card.value}
             </div>
           </div>
         ))}
       </div>
       {isAdmin && (
         <div className="space-y-6">
+          {selectedSeason && !seasonsLoading && <SeasonRebuild key={selectedSeason.id} season={selectedSeason} />}
           <div className="bg-surface rounded-xl border border-border p-6">
             <h2 className="font-heading text-lg font-semibold mb-4">Data backup</h2>
             <button
@@ -175,21 +124,19 @@ export function Dashboard() {
   );
 }
 
-function SeasonGames({ games, teamNames, loading }: { games: DashGame[]; teamNames: Record<number, string>; loading: boolean }) {
+function SeasonGames({ games, loading }: { games: DashGame[]; loading: boolean }) {
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
-  const live = games.filter((game) => game.status === 'live' || game.status === 'warmup');
+  const live = games.filter((game) => game.status === 'live' || game.status === 'warmup' || game.status === 'suspended');
   const upcoming = games
     .filter((game) => {
-      if (game.status !== 'scheduled' && game.status !== 'suspended' && game.status !== 'postponed') return false;
+      if (game.status !== 'scheduled' && game.status !== 'postponed') return false;
       return new Date(game.scheduledAt).getTime() >= startOfToday.getTime();
     })
     .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
-  const active = [...live, ...upcoming.filter((game) => !live.some((item) => item.id === game.id))];
-  const recent = [...games].sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()).slice(0, 6);
-  const rows = active.length > 0 ? active.slice(0, 8) : recent;
+  const active = [...live, ...upcoming];
+  const rows = active.length > 0 ? active.slice(0, 8) : games.slice(0, 6);
   const showingRecent = active.length === 0 && rows.length > 0;
-  const team = (id: number) => teamNames[id] || `Team #${id}`;
 
   return (
     <div className="mb-8 bg-surface rounded-xl border border-border">
@@ -207,13 +154,13 @@ function SeasonGames({ games, teamNames, loading }: { games: DashGame[]; teamNam
             <li key={game.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">
                 <div className="font-medium">
-                  {team(game.awayTeamId)} <span className="text-text-muted">at</span> {team(game.homeTeamId)}
+                  {game.awayName} <span className="text-text-muted">at</span> {game.homeName}
                 </div>
                 <div className="mt-0.5 text-sm text-text-muted">
                   {formatShortDateTime(game.scheduledAt)}
                   <span className="mx-2">·</span>
                   <span className="capitalize">{game.status}</span>
-                  {(showingRecent || game.status === 'live' || game.status === 'final' || game.status === 'warmup') && (
+                  {(showingRecent || game.status === 'live' || game.status === 'final' || game.status === 'warmup' || game.status === 'suspended') && (
                     <span className="ml-2 tabular-nums">{game.awayScore}–{game.homeScore}</span>
                   )}
                 </div>

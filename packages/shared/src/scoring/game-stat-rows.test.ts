@@ -257,6 +257,23 @@ for (const eventType of ['error', 'fielders_choice']) {
   assert(afterMixed?.runsAllowed === 2 && afterMixed.earnedRuns === 0, 'an out plus an error ends the reconstructed inning on ' + eventType);
 }
 for (const named of [true, false]) {
+  const twoOuts = [
+    { ...half, eventNumber: 1, eventType: 'double_play', outsRecorded: 2 },
+    { ...half, eventNumber: 2, eventType: 'triple', batterId: 10, runnerThirdId: 10 },
+  ];
+  const scoringPlay = { ...score, eventNumber: 3, runnersScored: named ? [10] : [] };
+  for (const eventType of ['sacrifice_fly', 'ground_out', 'single']) {
+    const third = { ...scoringPlay, eventType, outsRecorded: 1, runnerFirstId: eventType === 'single' ? 11 : null };
+    const totals = line([...twoOuts, third, { ...score, eventNumber: 4, batterId: 12, runnersScored: [11] }], 7);
+    assert(totals?.earnedRuns === 1 && totals.runsAllowed === 2, eventType + ' scores before the out only, named=' + named);
+    assert(line([...twoOuts, { ...third, runnerScoredReasons: ['passed_ball'] }], 7)?.earnedRuns === 0,
+      'a scoring reason can still make a run unearned');
+  }
+  for (const eventType of ['error', 'sac_bunt_error', 'dropped_third_strike', 'fielders_choice']) {
+    const third = { ...scoringPlay, eventType, runnerScoredReasons: ['wild_pitch'],
+      outsRecorded: eventType === 'fielders_choice' ? 1 : 0, errorsOnPlay: eventType === 'fielders_choice' ? 1 : 0 };
+    assert(line([...twoOuts, third], 7)?.earnedRuns === 0, eventType + ' misses the third out, named=' + named);
+  }
   const onThirdOut = line([
     { ...half, eventNumber: 1, eventType: 'triple', batterId: 10, runnerThirdId: 10 },
     { ...half, eventNumber: 2, eventType: 'error', batterId: 12, runnerFirstId: 12, runnerThirdId: 10 },
@@ -264,7 +281,7 @@ for (const named of [true, false]) {
     { ...score, eventNumber: 4, eventType: 'sacrifice_fly', outsRecorded: 1, runnerFirstId: 12,
       runnersScored: named ? [10] : [] },
   ], 7);
-  assert(onThirdOut?.runsAllowed === 1 && onThirdOut.earnedRuns === 0, 'the reconstructed third out includes its own play, named=' + named);
+  assert(onThirdOut?.runsAllowed === 1 && onThirdOut.earnedRuns === 1, 'an earlier missed out does not disqualify a clean scoring play, named=' + named);
 }
 assert(line([
   { ...half, eventNumber: 0, eventType: 'ground_out', outsRecorded: 1 },

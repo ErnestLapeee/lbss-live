@@ -106,30 +106,32 @@ proxy.on('error', (err, req, res) => {
 });
 
 function sendFile(req, res, filePath) {
-  fs.stat(filePath, (err, st) => {
-    if (err || !st.isFile()) {
-      const idx = path.join(distDir, 'index.html');
-      fs.stat(idx, (e2, st2) => {
-        if (e2 || !st2.isFile()) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-          return res.end('Not found');
-        }
-        if (req.method === 'HEAD') {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': st2.size });
-          return res.end();
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        fs.createReadStream(idx).pipe(res);
+  const asset = filePath.startsWith(path.join(distDir, 'assets') + path.sep);
+  const immutable = asset && /-[\w-]{8,}\.(js|css)$/.test(filePath);
+  const gzip = immutable && (req.headers['accept-encoding'] ?? '').split(',')
+    .some(coding => coding.trim().toLowerCase() === 'gzip');
+
+  function serve(file, compressed = false) {
+    fs.stat(file, (err, st) => {
+      if (err || !st.isFile()) {
+        if (compressed) return serve(filePath);
+        const index = path.join(distDir, 'index.html');
+        if (!asset && file !== index) return serve(index);
+        res.writeHead(404, { 'Cache-Control': 'no-store' });
+        return res.end('Not found');
+      }
+      if (immutable) res.setHeader('Vary', 'Accept-Encoding');
+      if (compressed) res.setHeader('Content-Encoding', 'gzip');
+      res.writeHead(200, {
+        'Content-Type': contentType(compressed ? filePath : file),
+        'Content-Length': st.size,
+        'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
       });
-      return;
-    }
-    if (req.method === 'HEAD') {
-      res.writeHead(200, { 'Content-Type': contentType(filePath), 'Content-Length': st.size });
-      return res.end();
-    }
-    res.writeHead(200, { 'Content-Type': contentType(filePath) });
-    fs.createReadStream(filePath).pipe(res);
-  });
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    });
+  }
+  serve(gzip ? filePath + '.gz' : filePath, gzip);
 }
 
 const server = http.createServer((req, res) => {
