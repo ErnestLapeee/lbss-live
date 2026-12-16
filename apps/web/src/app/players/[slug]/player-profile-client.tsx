@@ -1,5 +1,7 @@
 'use client';
 
+import { useTrafficTab } from '@/components/traffic';
+
 import { opponentAverage, pitchingRatesFromOuts } from '@lbss/shared';
 import dynamic from 'next/dynamic';
 import { useState, useEffect, useMemo } from 'react';
@@ -476,6 +478,7 @@ export function PlayerProfileClient({ slug, initialBattingStats, seasons, accola
   }
 
   const [tab, setTab] = useState<Tab>('batting');
+  useTrafficTab(tab);
   const [selectedSeasonId, setSelectedSeasonId] = useState<number | null>(null); // null = All time
   /** Season filter for Fielding → By Position only (null = all seasons). */
   const [fieldingPosSeasonId, setFieldingPosSeasonId] = useState<number | null>(null);

@@ -13,3 +13,4 @@ export * from './lineups.js';
 export * from './playoffs.js';
 export * from './playoff-series.js';
 export * from './player-accolades.js';
+export * from './audience.js';

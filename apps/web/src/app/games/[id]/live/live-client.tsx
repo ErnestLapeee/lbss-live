@@ -1,5 +1,7 @@
 'use client';
 
+import { useTrafficTab } from '@/components/traffic';
+
 import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { battingRows, gameDisplay, officialPitching } from '@/lib/game-display';
@@ -272,6 +274,7 @@ export function LiveGameClient({
   const [pendingPitching, setPendingPitching] = useState(true);
   const seasonCtx = initialSeasonCtx;
   const [tab, setTab] = useState<Tab>('plays');
+  useTrafficTab(tab);
   const currentTab = useRef(tab);
   currentTab.current = tab;
   const [playMode, setPlayMode] = useState<'compact' | 'expanded'>('compact');

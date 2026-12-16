@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
-import { and, desc, eq, gt, gte, sql } from 'drizzle-orm';
+import { audienceReport, reportQuery } from '../../services/audience-report.js';
+import { desc, eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { db } from '../../db/index.js';
-import { articles, articleComments, players, siteTraffic } from '../../db/schema/index.js';
+import { articles, articleComments } from '../../db/schema/index.js';
 import { postFields, positiveId } from '../../lib/media.js';
 import { slugify } from '../../utils/slugify.js';
 
@@ -40,17 +41,10 @@ export async function adminArticlesRoutes(app: FastifyInstance) {
       where ${articleComments.articleId} = ${articles.id} and not ${articleComments.approved})`,
   }).from(articles).orderBy(desc(articles.updatedAt), desc(articles.id)));
 
-  app.get('/analytics', async () => {
-    const today = sql`(now() at time zone 'Europe/Riga')::date`;
-    const [traffic, topPlayers, [calendar]] = await Promise.all([
-      db.select().from(siteTraffic).where(gte(siteTraffic.day, sql`${today} - 29`)),
-      db.select({ firstName: players.firstName, lastName: players.lastName, slug: players.slug,
-        views: players.profileViews }).from(players)
-        .where(and(eq(players.isActive, true), gt(players.profileViews, 0)))
-        .orderBy(desc(players.profileViews), players.id).limit(10),
-      db.select({ today: sql<string>`${today}::text`, since: sql<string | null>`min(${siteTraffic.day})::text` }).from(siteTraffic),
-    ]);
-    return { traffic, topPlayers, ...calendar };
+  app.get('/analytics', async (request, reply) => {
+    const parsed = reportQuery.safeParse(request.query);
+    if (!parsed.success) return reply.code(400).send({ message: 'Choose a valid date range and country.' });
+    return audienceReport(parsed.data);
   });
 
   app.get<Id>('/:id', async (request, reply) => {
