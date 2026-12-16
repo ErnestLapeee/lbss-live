@@ -27,7 +27,7 @@ export const rigaTime = (at: string, full = false) => new Date(at).toLocaleStrin
   ...(full ? { month: 'short', day: 'numeric' } : {}),
 });
 const titles: Record<string, string> = {
-  junioriem: 'Youth', home: 'Homepage', gamelog: 'Game log', spraychart: 'Spray chart',
+  news: 'Media', junioriem: 'Youth', home: 'Homepage', gamelog: 'Game log', spraychart: 'Spray chart',
   plays: 'Play by play', boxscore: 'Box score', 'hit-locations': 'Hit locations',
   'batting-contact': 'Batting · contact', 'pitching-contact': 'Pitching · contact',
   infield: 'Fielding · infield', outfield: 'Fielding · outfield', legend: 'Stat definitions',

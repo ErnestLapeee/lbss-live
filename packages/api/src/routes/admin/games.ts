@@ -10,6 +10,9 @@ import {
   gameLineups,
   leagues,
   leagueTeams,
+  teams,
+  seasons,
+  playoffs,
   playerGameBatting,
   playerGamePitching,
   playerGameFielding,
@@ -19,7 +22,7 @@ import {
   standings,
   playoffSeries,
 } from '../../db/schema/index.js';
-import { eq, and, sql, inArray, desc, isNull } from 'drizzle-orm';
+import { eq, and, or, sql, inArray, desc, isNull, isNotNull } from 'drizzle-orm';
 import {
   finalizeGame,
   lockSeasonStats,
@@ -107,6 +110,42 @@ async function lockSeries(tx: Parameters<Parameters<typeof db.transaction>[0]>[0
 }
 
 export async function adminGamesRoutes(app: FastifyInstance) {
+  // Only the labels and identifiers needed by the game editor. Scorers
+  // cannot query the admin season, team, league or bracket directories.
+  app.get('/seasons', async () => db.select({
+    id: seasons.id, year: seasons.year, name: seasons.name, isActive: seasons.isActive,
+    seasonKind: seasons.seasonKind, leagueLevel: seasons.leagueLevel,
+  }).from(seasons).orderBy(desc(seasons.year), desc(seasons.id)));
+
+  app.get<{ Querystring: { seasonId?: string } }>('/options', async (request, reply) => {
+    const seasonId = Number(request.query.seasonId);
+    if (!Number.isInteger(seasonId) || seasonId < 1 || seasonId > 2147483647) {
+      return reply.status(400).send({ message: 'Invalid seasonId' });
+    }
+    const seasonLeagues = db.select({ id: leagues.id }).from(leagues).where(eq(leagues.seasonId, seasonId));
+    const activeBracket = db.select({ id: playoffs.id }).from(playoffs)
+      .where(and(eq(playoffs.seasonId, seasonId), eq(playoffs.isActive, true)))
+      .orderBy(desc(playoffs.id)).limit(1);
+    const [leagueRows, teamRows, series] = await Promise.all([
+      db.select({ id: leagues.id, name: leagues.name, seasonId: leagues.seasonId })
+        .from(leagues).where(eq(leagues.seasonId, seasonId)).orderBy(leagues.id),
+      // Keep old games readable after a club leaves a league. Only current
+      // members have a leagueId and can be selected for new games.
+      db.select({ id: teams.id, name: teams.name, shortName: teams.shortName, leagueId: leagueTeams.leagueId })
+        .from(teams).leftJoin(leagueTeams, and(eq(teams.id, leagueTeams.teamId), inArray(leagueTeams.leagueId, seasonLeagues)))
+        .where(or(
+          isNotNull(leagueTeams.leagueId),
+          inArray(teams.id, db.select({ id: games.homeTeamId }).from(games).where(inArray(games.leagueId, seasonLeagues))),
+          inArray(teams.id, db.select({ id: games.awayTeamId }).from(games).where(inArray(games.leagueId, seasonLeagues))),
+        )),
+      db.select({ id: playoffSeries.id, label: playoffSeries.label,
+        roundNumber: playoffSeries.roundNumber, seriesIndex: playoffSeries.seriesIndex })
+        .from(playoffSeries).where(inArray(playoffSeries.playoffsId, activeBracket))
+        .orderBy(playoffSeries.roundNumber, playoffSeries.seriesIndex),
+    ]);
+    return { leagues: leagueRows, teams: teamRows, series };
+  });
+
   // GET / - list games; optional ?seasonId= filters to leagues in that season
   app.get<{ Querystring: { seasonId?: string } }>('/', async (request, reply) => {
     try {

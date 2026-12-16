@@ -1064,6 +1064,42 @@ if (!TEST_DB_URL) {
     }
   });
 
+  test('scorers can load games, editor options and scoring but no other admin sections', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const get = (path: string) => app.inject({ method: 'GET', url: '/api/admin/' + path, headers });
+    try {
+      assert.equal((await get('players')).statusCode, 200);
+      await db.update(users).set({ role: 'statistician' }).where(eq(users.id, fx.adminUser.id));
+      for (const path of ['players', 'seasons', 'leagues', 'teams', 'playoffs', 'users',
+        'articles', 'articles/analytics', 'backup/export', 'players?next=/api/admin/games']) {
+        assert.equal((await get(path)).statusCode, 403, path);
+      }
+      for (const method of ['HEAD', 'POST'] as const) {
+        const denied = await app.inject({ method, url: '/api/admin/players', headers });
+        assert.equal(denied.statusCode, 403, method);
+      }
+      for (const path of ['auth/me', 'games/seasons', 'games?seasonId=' + fx.season.id,
+        'scoring/' + fx.game.id + '/state', 'scoring/' + fx.game.id + '/roster']) {
+        assert.equal((await get(path)).statusCode, 200, path);
+      }
+      assert.equal((await get('games/options')).statusCode, 400);
+      const options = await get('games/options?seasonId=' + fx.season.id);
+      assert.equal(options.statusCode, 200);
+      assert.deepEqual(options.json().leagues, [{ id: fx.league.id, name: fx.league.name, seasonId: fx.season.id }]);
+      assert.deepEqual(options.json().teams.map((t: { id: number }) => t.id).sort(), [fx.homeTeam.id, fx.awayTeam.id].sort());
+      assert.deepEqual(Object.keys(options.json().teams[0]).sort(), ['id', 'leagueId', 'name', 'shortName']);
+      await db.delete(leagueTeams).where(eq(leagueTeams.teamId, fx.homeTeam.id));
+      const changed = await get('games/options?seasonId=' + fx.season.id);
+      const oldClub = changed.json().teams.find((t: { id: number }) => t.id === fx.homeTeam.id);
+      assert.equal(oldClub.name, fx.homeTeam.name);
+      assert.equal(oldClub.leagueId, null);
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
   test('backup export is admin-only and incomplete restores preserve the game', async () => {
     const fx = await createFixture();
     const app = await buildApp();

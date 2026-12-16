@@ -18,6 +18,9 @@ describe('traffic', () => {
     expect(visitEvent('/players/example', referrer, origin, 1000)).toEqual({
       action: 'visit', source: 'Facebook', entry: true, section: 'players', slug: 'example', detail: 'batting',
     });
+    expect(visitEvent('/media/playoffs', '', origin, 2000)).toEqual({
+      action: 'visit', source: 'Facebook', entry: false, section: 'news', slug: 'playoffs',
+    });
     expect(visitEvent('/news/playoffs', '', origin, 2000)).toEqual({
       action: 'visit', source: 'Facebook', entry: false, section: 'news', slug: 'playoffs',
     });

@@ -804,9 +804,6 @@ export function StatsClient({
           <p className="text-text-muted text-lg font-medium">
             {tab === 'batting' ? m.stats.emptyBatting : tab === 'pitching' ? m.stats.emptyPitching : m.stats.emptyFielding}
           </p>
-          <p className="text-text-faint text-sm mt-2">
-            {m.stats.emptyHint}
-          </p>
         </div>
       ) : (
         <>

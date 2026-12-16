@@ -250,7 +250,6 @@ export function ScheduleClient({
         {games.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border bg-surface-alt p-16 text-center">
             <p className="text-text-muted text-lg font-medium">{m.schedule.noGames}</p>
-            <p className="text-text-faint text-sm mt-2">{m.schedule.noGamesHint}</p>
           </div>
         ) : showGroupedBySeason && gamesBySeason && gamesBySeason.length > 0 ? (
           <>

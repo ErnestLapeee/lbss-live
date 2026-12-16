@@ -49,11 +49,6 @@ export function PitchBreakdown({ pitchers, hitters, playerName }: Props) {
           </section>
         );
       })}
-      <p className="book-note">
-        Pitches shows classified pitches out of all pitches. Whiff is misses per swing.
-        Swinging strikes (SwStr), called strikes, swings and takes use classified pitches.
-        KL and KS count recorded strikeouts looking and swinging. Select a player for the counts.
-      </p>
     </div>
   );
 }

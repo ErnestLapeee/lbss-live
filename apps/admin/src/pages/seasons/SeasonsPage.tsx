@@ -252,7 +252,7 @@ export function SeasonsPage() {
             ) : items.length === 0 ? (
               <tr>
                 <td className="px-4 py-8 text-center text-text-muted" colSpan={7}>
-                  No data yet. Create your first entry.
+                  No seasons yet.
                 </td>
               </tr>
             ) : (
@@ -338,15 +338,6 @@ export function SeasonsPage() {
                   <option value="adult">Adults</option>
                   <option value="youth">Jaunieši</option>
                 </select>
-                {form.leagueLevel === 'youth' && (
-                  <p className="mt-1.5 text-xs text-text-muted">
-                    This is the children’s league for the year. It shows under Junioriem, and its stats stay off
-                    the adult all-time totals. Leave the adult season active. After saving, open Age groups and add
-                    U12, U15, and so on, then put each game in an age group.
-                    The lineup has no fielder or batting-order limit. End an inning from the scorer when you want to;
-                    that records no out.
-                  </p>
-                )}
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1.5">Year</label>
@@ -415,9 +406,6 @@ export function SeasonsPage() {
                 <label htmlFor="isActive" className="text-sm font-medium">
                   Active (workspace default)
                 </label>
-                {form.leagueLevel === 'youth' && (
-                  <span className="text-xs text-text-muted">Keep the adult season active for the public site.</span>
-                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -481,46 +469,40 @@ export function SeasonsPage() {
                 </div>
               )}
 
-              {editing && form.hasPlayoffs && (
+              {editing && form.hasPlayoffs && playoffId != null && (
                 <div className="rounded-lg border border-border p-4 space-y-3">
                   <p className="text-sm font-medium">Series</p>
-                  {!playoffId ? (
-                    <p className="text-xs text-text-muted">Save the season first, then open it again to add series.</p>
+                  {seriesRows.length === 0 ? (
+                    <p className="text-xs text-text-muted">No series yet.</p>
                   ) : (
-                    <>
-                      {seriesRows.length === 0 ? (
-                        <p className="text-xs text-text-muted">No series yet. Games linked to a series count as playoffs.</p>
-                      ) : (
-                        <ul className="space-y-1">
-                          {seriesRows.map((row) => (
-                            <li key={row.id} className="flex items-center justify-between gap-2 text-sm">
-                              <span>{row.label?.trim() || `Round ${row.roundNumber}`} · best of {row.bestOf}</span>
-                              <button type="button" onClick={() => removeSeries(row.id)} className="text-xs text-red-500">Remove</button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={seriesLabel}
-                          onChange={(e) => setSeriesLabel(e.target.value)}
-                          placeholder="Final"
-                          className="w-full px-3 py-2 border border-border rounded-lg bg-surface text-sm"
-                          aria-label="Series name"
-                        />
-                        <input
-                          type="number"
-                          min={1}
-                          value={seriesBestOf}
-                          onChange={(e) => setSeriesBestOf(e.target.value)}
-                          className="w-full px-3 py-2 border border-border rounded-lg bg-surface text-sm"
-                          aria-label="Series best of"
-                        />
-                      </div>
-                      <button type="button" onClick={addSeries} className="text-sm font-medium text-accent">Add series</button>
-                    </>
+                    <ul className="space-y-1">
+                      {seriesRows.map((row) => (
+                        <li key={row.id} className="flex items-center justify-between gap-2 text-sm">
+                          <span>{row.label?.trim() || `Round ${row.roundNumber}`} · best of {row.bestOf}</span>
+                          <button type="button" onClick={() => removeSeries(row.id)} className="text-xs text-red-500">Remove</button>
+                        </li>
+                      ))}
+                    </ul>
                   )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={seriesLabel}
+                      onChange={(e) => setSeriesLabel(e.target.value)}
+                      placeholder="Final"
+                      className="w-full px-3 py-2 border border-border rounded-lg bg-surface text-sm"
+                      aria-label="Series name"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      value={seriesBestOf}
+                      onChange={(e) => setSeriesBestOf(e.target.value)}
+                      className="w-full px-3 py-2 border border-border rounded-lg bg-surface text-sm"
+                      aria-label="Series best of"
+                    />
+                  </div>
+                  <button type="button" onClick={addSeries} className="text-sm font-medium text-accent">Add series</button>
                 </div>
               )}
 

@@ -7,7 +7,7 @@ import { useI18n } from '@/lib/i18n/locale-context';
 import type { FullStory } from '../posts';
 
 export function Discussion({ id, likes, comments, discussion }: Pick<FullStory, 'id' | 'likes' | 'comments' | 'discussion'>) {
-  const { locale, messages: { news: m } } = useI18n();
+  const { locale, messages: { media: m } } = useI18n();
   const [total, setTotal] = useState(likes);
   const [liked, setLiked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,26 +55,24 @@ export function Discussion({ id, likes, comments, discussion }: Pick<FullStory, 
   }
 
   return (
-    <section className="mt-8 border-t border-border pt-5">
+    <section className="mt-5 border-t border-border-light pt-3">
       <button type="button" disabled={busy} aria-pressed={liked} onClick={toggle}
-        className="inline-flex items-center gap-2 rounded-full border border-border bg-white px-4 py-2 text-sm font-semibold hover:border-accent disabled:opacity-60">
+        className="inline-flex items-center gap-2 py-2 text-sm font-semibold hover:text-accent disabled:opacity-60">
         <Heart size={17} className={liked ? 'fill-rose-600 text-rose-600' : ''} aria-hidden />
         {liked ? m.unlike : m.like} · {total}
       </button>
-      <h2 className="mt-8 mb-3 text-xl font-bold">{m.comments} ({comments})</h2>
-      <form className="space-y-3 rounded-xl border border-border-light bg-white p-5 text-sm" onSubmit={submit}>
+      <h2 className="mt-4 mb-3 text-lg font-bold">{m.comments} ({comments})</h2>
+      <form className="space-y-3 text-sm" onSubmit={submit}>
         <label className="block font-medium">{m.name}
-          <input required name="name" maxLength={48} className="mt-1 block w-full rounded-md border border-border p-2" />
+          <input required name="name" maxLength={48} className="mt-1 block w-full max-w-sm rounded border border-border bg-white p-2" />
         </label>
         <label className="block font-medium">{m.reply}
-          <textarea required name="message" rows={3} maxLength={800} className="mt-1 block w-full rounded-md border border-border p-2" />
+          <textarea required name="message" rows={3} maxLength={800} className="mt-1 block w-full rounded border border-border bg-white p-2" />
         </label>
-        <p className="text-xs text-text-muted">{m.notice}</p>
-        <button disabled={busy} className="rounded-lg bg-accent px-4 py-2 font-semibold text-white disabled:opacity-60">{m.send}</button>
+        <button disabled={busy} className="rounded bg-accent px-4 py-2 font-semibold text-white disabled:opacity-60">{m.send}</button>
         {pending && <p role="status" className="text-live">{m.pending}</p>}
       </form>
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{m.failed}</p>}
-      {comments > discussion.length && <p className="mt-5 text-xs text-text-muted">{m.latest}</p>}
       {discussion.map(comment => (
         <article key={comment.id} className="border-b border-border-light py-5 break-words">
           <strong>{comment.name}</strong>

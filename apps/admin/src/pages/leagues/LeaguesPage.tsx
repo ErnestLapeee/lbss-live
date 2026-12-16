@@ -127,11 +127,6 @@ export function LeaguesPage() {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="font-heading text-2xl font-bold">{youth ? 'Age groups' : 'Leagues'}</h1>
-          {youth && (
-            <p className="mt-1 text-sm text-text-muted">
-              Each age group has its own games, standings, and statistics under Junioriem.
-            </p>
-          )}
         </div>
         <button
           onClick={openCreate}
@@ -170,7 +165,7 @@ export function LeaguesPage() {
               <tr>
                 <td className="px-4 py-8 text-center text-text-muted" colSpan={youth ? 4 : 5}>
                   {youth
-                    ? 'No age groups yet. Add U12, U15, and so on.'
+                    ? 'No age groups yet.'
                     : items.length === 0
                       ? 'No leagues yet.'
                       : 'No leagues for this season.'}
@@ -216,7 +211,7 @@ export function LeaguesPage() {
             <form onSubmit={handleSubmit} className="space-y-4">
               {youth ? (
                 <p className="text-sm text-text-muted">
-                  Added to {selectedSeason ? `${selectedSeason.year} – ${selectedSeason.name}` : 'the children’s league'}.
+                  {selectedSeason ? `${selectedSeason.year} – ${selectedSeason.name}` : 'Junioriem'}
                 </p>
               ) : (
               <div>

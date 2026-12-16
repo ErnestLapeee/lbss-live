@@ -68,7 +68,7 @@ export function SiteHeader() {
   ];
   const mainNavItems = [
     { label: m.nav.teams, href: '/teams' },
-    { label: m.news.title, href: '/news' },
+    { label: m.media.title, href: '/media' },
   ];
   const [openMenu, setOpenMenu] = useState<'league' | 'junioriem' | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);

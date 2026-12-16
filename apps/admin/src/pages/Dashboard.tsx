@@ -156,7 +156,7 @@ export function Dashboard() {
           </div>
         ))}
       </div>
-      {isAdmin ? (
+      {isAdmin && (
         <div className="space-y-6">
           <div className="bg-surface rounded-xl border border-border p-6">
             <h2 className="font-heading text-lg font-semibold mb-4">Data backup</h2>
@@ -170,8 +170,6 @@ export function Dashboard() {
             </button>
           </div>
         </div>
-      ) : (
-        <p className="text-sm text-text-muted">Full backup is available to admin accounts only.</p>
       )}
     </div>
   );

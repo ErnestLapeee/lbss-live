@@ -65,9 +65,11 @@ export function visitEvent(path: string, referrer: string, origin: string, now: 
   }
   last = session;
   try { sessionStorage.setItem(key, JSON.stringify(session)); } catch {}
-  const first = path.split('/')[1];
+  // Keep the historical analytics key so links before and after the rename share totals.
+  const segment = path.split('/')[1];
+  const first = segment === 'media' ? 'news' : segment;
   const section = !first ? 'home' : sections.includes(first) ? first : 'other';
-  const slug = path.match(/^\/(?:news|players|teams)\/([a-zA-Z0-9_-]{1,300})\/?$/)?.[1];
+  const slug = path.match(/^\/(?:media|news|players|teams)\/([a-zA-Z0-9_-]{1,300})\/?$/)?.[1];
   const game = path.match(/^\/games\/([1-9]\d{0,8})\/live\/?$/)?.[1];
   let detail = '';
   if (slug && section === 'players') detail = 'batting';

@@ -32,6 +32,7 @@ export function Traffic() {
   const path = usePathname();
   const { locale } = useI18n();
   const lv = locale === 'lv';
+  const [open, setOpen] = useState(false);
   const [preference, setPreference] = useState<Choice>();
   const opted = useRef(false);
   const sent = useRef(false);
@@ -60,6 +61,7 @@ export function Traffic() {
     const next = allow ? 'yes' : 'no';
     try { localStorage.setItem(consentKey, next); } catch {}
     setPreference(next);
+    setOpen(false);
   }
 
   useEffect(() => {
@@ -94,30 +96,23 @@ export function Traffic() {
   }, [path]);
 
   if (!preference) return null;
-  if (preference !== 'ask') return (
-    <footer className="py-3 text-center">
-      <button className="text-xs text-text-faint underline" onClick={() => setPreference('ask')}>
+  return (
+    <aside className="px-4 py-3 text-center text-xs text-text-muted">
+      <button type="button" className="underline" aria-expanded={open} onClick={() => setOpen(!open)}>
         {lv ? 'Apmeklējumu statistikas iestatījumi' : 'Visitor analytics settings'}
       </button>
-    </footer>
-  );
-  return (
-    <aside className="border-t border-border bg-white px-4 py-4">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 text-sm">
-        <div className="min-w-0 flex-1 basis-72">
-          <strong>{lv ? 'Palīdzi uzlabot LBSS' : 'Help improve LBSS'}</strong>
-          <p className="mt-1 text-xs leading-relaxed text-text-muted">
-            {lv ? 'Mēs skaitām skatījumus pēc valsts, nesaglabājot IP adreses statistikā. Vai atļauj administratoriem 30 dienas redzēt arī šī apmeklējuma lapu un cilņu secību, laiku, ekrāna izmēra grupu un avotu? Izvēli vari mainīt lapas apakšā.'
-              : 'We count views by country without saving IP addresses in analytics. May admins also see the pages and tabs you open together, times, screen size category and referral source for 30 days? You can change this choice below.'}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+      {open && <div className="mx-auto mt-3 max-w-lg space-y-3">
+        <p className="leading-relaxed">
+          {lv ? 'Skaitām skatījumus pēc valsts, statistikā nesaglabājot IP adreses. Ja atļauj, administratori 30 dienas redzēs arī šī apmeklējuma lapu un cilņu secību, laiku, ekrāna izmēra grupu un avotu.'
+            : 'We count views by country without storing IP addresses in analytics. If you allow session details, admins can see your page and tab history, times, screen size category and referral source for 30 days.'}
+        </p>
+        <div className="flex flex-wrap justify-center gap-2">
           {[false, true].map(allow => <button key={String(allow)} type="button" className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:border-accent"
-            onClick={() => share(allow)}>
+            aria-pressed={allow ? preference === 'yes' : preference !== 'yes'} onClick={() => share(allow)}>
             {allow ? (lv ? 'Atļaut' : 'Allow session details') : (lv ? 'Tikai kopsavilkums' : 'Totals only')}
           </button>)}
         </div>
-      </div>
+      </div>}
     </aside>
   );
 }

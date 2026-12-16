@@ -45,7 +45,7 @@ export function Interests({ report }: { report: Report }) {
     .map(r => ({ name: title(r.section) + ' · ' + title(r.detail), count: r.opens }));
   const [view, setView] = useState('Players');
   const current: Record<string, Row[]> = {
-    Players: records('players'), Games: records('games'), Teams: records('teams'), News: records('news'),
+    Players: records('players'), Games: records('games'), Teams: records('teams'), Media: records('news'),
   };
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -64,7 +64,6 @@ export function Interests({ report }: { report: Report }) {
       <Ranking heading="Referral sources" metric="Visits" list={breakdown('source', 'visits')} />
       <Ranking heading="Website sections" metric="Page views" list={breakdown('section', 'views')} />
     </div>
-    <p className="text-xs leading-relaxed text-text-faint">A page view counts each visible navigation. Opens include the first tab and subsequent tab changes. The eye on player profiles counts at most once per browser and player every 30 minutes.</p>
   </>;
 }
 
@@ -119,8 +118,8 @@ function Visit({ session }: { session: Session }) {
       <summary className="cursor-pointer py-3 hover:text-accent">
         <strong>{countryName(first.country)}</strong> · {first.source} · {rigaTime(session.started, true)}
         <span className="mt-1 block pl-4 text-xs text-text-muted">
-          {first.device} screen · {session.views} page views · {session.actions} actions
-          {session.actions > 1 && ' · ' + Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's between first and last action'}
+          {first.device} screen · {session.views} page views · {session.actions > session.steps.length ? session.steps.length + ' / ' : ''}{session.actions} actions
+          {session.actions > 1 && ' · ' + Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's'}
         </span>
       </summary>
       <ol className="mb-4 ml-3 space-y-3 border-l border-sky-200 pl-4">
@@ -136,7 +135,6 @@ function Visit({ session }: { session: Session }) {
           </li>
         ))}
       </ol>
-      {session.actions > session.steps.length && <p className="mb-3 text-xs">Showing the first 100 actions.</p>}
     </details>
   );
 }
@@ -146,8 +144,7 @@ export function Sessions({ report, page, change }: { report: Report; page: numbe
   const pages = Math.ceil(sessionCount / pageSize);
   return (
     <section className={panel}>
-      <h2 className="text-lg font-bold">Session paths · {fmt(sessionCount)}</h2>
-      <p className="mt-1 mb-4 text-xs leading-relaxed text-text-faint">Only visitors who allow session details appear here. Paths show up to 30 days of activity within your filters. Expand a visit to follow the pages and tabs in order. A session expires after 30 minutes of inactivity.</p>
+      <h2 className="mb-3 text-lg font-bold">Shared sessions · {fmt(sessionCount)} <span className="text-xs font-normal text-text-muted">Last 30 days</span></h2>
       {!sessions.length && <p className="py-2 text-sm text-text-muted">No shared sessions for this selection.</p>}
       {sessions.map((session, i) => <Visit key={i + session.started} session={session} />)}
       {(pages > 1 || page > 0) && <div className="flex items-center justify-between gap-2 pt-3">
