@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-describe('profile read counter', () => {
+describe('anonymous view counters', () => {
   const send = vi.fn();
   const store = new Map<string, string>();
   beforeEach(() => {
@@ -20,11 +20,24 @@ describe('profile read counter', () => {
     vi.useRealTimers();
   });
 
+  it('keeps post counts separate from profiles and sends no credentials or referrer', async () => {
+    const { recordMediaView, recordProfileView } = await import('./view-counts');
+    send.mockResolvedValueOnce(Response.json({ views: 12 }));
+    expect(await Promise.all([recordMediaView(7), recordMediaView(7)])).toEqual([12, 12]);
+    expect(await recordProfileView(7)).toBe(1492);
+    vi.resetModules();
+    expect(await (await import('./view-counts')).recordMediaView(7)).toBe(12);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][0]).toBe('/api/media-views/7');
+    expect(send.mock.calls[0][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(send.mock.calls[0][1].headers['X-LBSS-View-Id']).not.toBe(send.mock.calls[1][1].headers['X-LBSS-View-Id']);
+  });
+
   it('coalesces mounts, survives reload and counts the next visit after 30 minutes', async () => {
-    const { recordProfileView } = await import('./profile-views');
+    const { recordProfileView } = await import('./view-counts');
     expect(await Promise.all([recordProfileView(7), recordProfileView(7)])).toEqual([1492, 1492]);
     vi.resetModules();
-    const reloaded = await import('./profile-views');
+    const reloaded = await import('./view-counts');
     vi.advanceTimersByTime(30 * 60_000 - 1);
     expect(await reloaded.recordProfileView(7)).toBe(1492);
     expect(send).toHaveBeenCalledTimes(1);
@@ -37,7 +50,7 @@ describe('profile read counter', () => {
   });
 
   it('retries an unconfirmed visit with the original ID, unique to this player', async () => {
-    const { recordProfileView } = await import('./profile-views');
+    const { recordProfileView } = await import('./view-counts');
     send.mockRejectedValueOnce(new Error('Offline'));
     await expect(recordProfileView(8)).rejects.toThrow('Offline');
     await recordProfileView(8);
@@ -51,7 +64,7 @@ describe('profile read counter', () => {
 
   it('retains the in-memory count when storage is disabled and rejects invalid totals', async () => {
     vi.stubGlobal('localStorage', undefined);
-    const { recordProfileView } = await import('./profile-views');
+    const { recordProfileView } = await import('./view-counts');
     send.mockResolvedValueOnce(Response.json({ profileViews: -1 }));
     expect(await recordProfileView(1)).toBeUndefined();
     expect(await recordProfileView(1)).toBe(1492);

@@ -60,7 +60,7 @@ export async function recordVisit(v: Visit, region: unknown) {
           : section === 'games'
             ? await tx.select({ id: games.id }).from(games).where(eq(games.id, v.game!))
             : await tx.select({ id: articles.id }).from(articles)
-              .where(and(eq(articles.slug, slug!), eq(articles.isPublished, true))).for('update');
+              .where(and(eq(articles.slug, slug!), eq(articles.isPublished, true)));
       if (!row) return false;
       target = row.id;
     }
@@ -71,9 +71,6 @@ export async function recordVisit(v: Visit, region: unknown) {
         ...metrics, event: v.event, visit: v.visit, device: v.device, isPage: !v.tab,
       }).onConflictDoNothing().returning({ event: audienceEvents.event });
       if (!saved || v.attach) return true;
-    }
-    if (section === 'news' && target) {
-      await tx.update(articles).set({ views: sql`${articles.views} + 1` }).where(eq(articles.id, target));
     }
     const a = audienceDaily;
     const views = v.tab ? 0 : 1;
