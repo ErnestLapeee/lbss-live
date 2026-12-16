@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { requireAuth } from '../../middleware/auth.js';
-import { scorerMayMutate } from '../../lib/statistician-guards.js';
+import { scorerMayAccess } from '../../lib/statistician-guards.js';
 import { authRoutes } from './auth.js';
 import { adminSeasonsRoutes } from './seasons.js';
 import { adminLeaguesRoutes } from './leagues.js';
@@ -27,19 +27,14 @@ export async function adminRoutes(app: FastifyInstance) {
     return reply.status(403).send({ message: 'This request was blocked.' });
   });
 
-  /** Scorers (statistician): read-only on most of admin; may only mutate via /games and /scoring. */
-  app.addHook('preHandler', async (request, reply) => {
-    const method = request.method;
-    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
-
-    const user = request.user;
-    if (!user || user.role !== 'statistician') return;
-
-    if (scorerMayMutate(request.raw.url ?? '')) return;
-
-    return reply.status(403).send({
-      message: 'Scorer accounts may only create or update games and use live scoring.',
-    });
+  // Login and logout are handled separately by requireAuth. No other admin reads
+  // are implicit for scorers, including HEAD requests and direct links.
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.user?.role !== 'statistician') return;
+    const route = request.routeOptions.url ?? '';
+    if (route === '/api/admin/auth/me' && (request.method === 'GET' || request.method === 'HEAD')) return;
+    if (scorerMayAccess(route)) return;
+    return reply.status(403).send({ message: 'Scorer accounts can only access games and live scoring.' });
   });
 
   await app.register(authRoutes, { prefix: '/auth' });

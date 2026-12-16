@@ -35,17 +35,6 @@ export function AdminLayout() {
     setNavOpen(false);
   }, [location.pathname]);
 
-  useEffect(() => {
-    if (user?.role !== 'admin' && adminOnly.some(path => location.pathname.startsWith(path))) {
-      navigate('/games', { replace: true });
-      return;
-    }
-    if (!isScorer) return;
-    if (location.pathname !== '/games') {
-      navigate('/games', { replace: true });
-    }
-  }, [isScorer, user?.role, location.pathname, navigate]);
-
   const handleLogout = async () => {
     try {
       await logout();

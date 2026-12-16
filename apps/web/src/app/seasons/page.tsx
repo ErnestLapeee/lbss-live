@@ -25,7 +25,6 @@ export default async function SeasonsPage() {
             </div>
             <div>
               <h3 className="font-heading text-base font-bold group-hover:text-accent transition-colors">{fill(m.seasonsPage.year, { year: 2024 })}</h3>
-              <p className="text-xs text-text-faint">{m.seasonsPage.hint}</p>
             </div>
           </Link>
           <Link
@@ -37,7 +36,6 @@ export default async function SeasonsPage() {
             </div>
             <div>
               <h3 className="font-heading text-base font-bold group-hover:text-accent transition-colors">{fill(m.seasonsPage.year, { year: 2023 })}</h3>
-              <p className="text-xs text-text-faint">{m.seasonsPage.hint}</p>
             </div>
           </Link>
         </div>

@@ -7,20 +7,21 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useAuth } from '@/lib/auth';
 import { apiGet } from '@/lib/api';
 
 const STORAGE_KEY = 'lbss-admin-season-id';
 
 const RETRY_DELAYS_MS = [0, 450, 1200];
 
-async function fetchAdminSeasonsWithRetry(): Promise<AdminSeasonRow[]> {
+async function fetchAdminSeasonsWithRetry(endpoint: string): Promise<AdminSeasonRow[]> {
   let lastErr: unknown;
   for (let i = 0; i < RETRY_DELAYS_MS.length; i++) {
     if (RETRY_DELAYS_MS[i]! > 0) {
       await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[i]));
     }
     try {
-      const data = await apiGet<AdminSeasonRow[]>('/admin/seasons');
+      const data = await apiGet<AdminSeasonRow[]>(endpoint);
       return Array.isArray(data) ? data : [];
     } catch (e) {
       lastErr = e;
@@ -54,6 +55,8 @@ interface AdminSeasonContextValue {
 const AdminSeasonContext = createContext<AdminSeasonContextValue | null>(null);
 
 export function AdminSeasonProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const endpoint = user?.role === 'statistician' ? '/admin/games/seasons' : '/admin/seasons';
   const [seasons, setSeasons] = useState<AdminSeasonRow[]>([]);
   const [selectedSeasonId, setSelectedSeasonIdState] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,7 +105,7 @@ export function AdminSeasonProvider({ children }: { children: ReactNode }) {
     setSeasonsError(null);
     setLoading(true);
     try {
-      const list = await fetchAdminSeasonsWithRetry();
+      const list = await fetchAdminSeasonsWithRetry(endpoint);
       applySeasonList(list);
     } catch (e) {
       setSeasons([]);
@@ -111,14 +114,14 @@ export function AdminSeasonProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [applySeasonList]);
+  }, [applySeasonList, endpoint]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
-        const list = await fetchAdminSeasonsWithRetry();
+        const list = await fetchAdminSeasonsWithRetry(endpoint);
         if (cancelled) return;
         applySeasonList(list);
       } catch (e) {
@@ -134,7 +137,7 @@ export function AdminSeasonProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [applySeasonList]);
+  }, [applySeasonList, endpoint]);
 
   const setSelectedSeasonId = useCallback((id: number | null) => {
     setSelectedSeasonIdState(id);

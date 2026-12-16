@@ -4,8 +4,8 @@ export function isStatistician(request: FastifyRequest): boolean {
   return request.user?.role === 'statistician';
 }
 
-/** Scorers may change games and the live book. The path has to be that prefix, not a string that merely contains it. */
-export function scorerMayMutate(rawUrl: string): boolean {
+/** Check the registered Fastify route, never a request-supplied path or query. */
+export function scorerMayAccess(rawUrl: string): boolean {
   let path = rawUrl.split('?')[0] ?? '';
   try {
     path = decodeURIComponent(path);

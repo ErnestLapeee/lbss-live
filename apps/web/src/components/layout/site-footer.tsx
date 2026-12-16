@@ -43,7 +43,7 @@ export function SiteFooter() {
             <ul className="space-y-2">
               <li><Link href="/junioriem" prefetch={false} className="text-sm hover:text-white transition-colors">{m.footer.junioriem}</Link></li>
               <li><Link href="/about" className="text-sm hover:text-white transition-colors">{m.footer.about}</Link></li>
-              <li><Link href="/news" className="text-sm hover:text-white transition-colors">{m.footer.news}</Link></li>
+              <li><Link href="/media" className="text-sm hover:text-white transition-colors">{m.footer.media}</Link></li>
               <li><Link href="/stats" className="text-sm hover:text-white transition-colors">{m.footer.statistics}</Link></li>
               <li><Link href="/contact" className="text-sm hover:text-white transition-colors">{m.footer.contact}</Link></li>
             </ul>

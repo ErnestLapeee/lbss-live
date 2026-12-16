@@ -99,7 +99,6 @@ export function AnalyticsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Visitor analytics</h1>
-          <p className="mt-1 text-sm text-text-faint">Public website · Riga time{report?.since && ' · Counts since ' + shortDate(report.since)}</p>
         </div>
         <button onClick={() => refresh(n => n + 1)} disabled={busy} className={button + ' inline-flex items-center gap-2 bg-white'}>
           <RefreshCw size={14} className={busy ? 'animate-spin' : ''} />Refresh
@@ -112,7 +111,7 @@ export function AnalyticsPage() {
       {!report && busy && <p role="status">Loading visitor analytics…</p>}
       {report && !failed && <div className={'space-y-5 ' + (busy ? 'opacity-50' : '')}>
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="font-semibold">{shortDate(report.from)}{report.to !== report.from && ' – ' + shortDate(report.to)}</span>
+          <span className="font-semibold">{shortDate(report.from)}{report.to !== report.from && ' – ' + shortDate(report.to)} · Riga time</span>
           {country ? <button className="inline-flex items-center gap-2 rounded-full bg-teal-700 px-3 py-1 text-sm font-medium text-white"
             aria-label={'Clear filter for ' + countryName(country)} onClick={() => select('')}>{countryName(country)} <X size={14} /></button>
             : <span className="inline-flex items-center gap-1 text-text-faint"><Globe2 size={15} />All countries</span>}
@@ -127,7 +126,7 @@ export function AnalyticsPage() {
         <section className={panel}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold">Where visitors connect</h2>
-            <span className="text-xs text-text-faint">{known} {known === 1 ? 'country' : 'countries'} identified in this period</span>
+            <span className="text-xs text-text-faint">{known} {known === 1 ? 'country' : 'countries'}</span>
           </div>
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.9fr)_minmax(240px,1fr)]">
             <Suspense fallback={<div className="aspect-[1.54] rounded-xl bg-sky-50 p-4 text-sm">Loading map…</div>}>
@@ -146,25 +145,22 @@ export function AnalyticsPage() {
                     <span className="text-right tabular-nums">{fmt(row.views)}</span>
                   </button>)}
               </div>
-              <p className="mt-4 text-xs leading-relaxed text-text-faint">Select a country to filter visits, interests and sessions. Country is estimated from the network and may reflect a VPN. Earlier and unmapped views appear under Unknown.</p>
-              <p className="mt-2 text-[11px] text-text-faint">Country data from <a className="underline" href="https://github.com/sapics/ip-location-db" target="_blank" rel="noreferrer">IP Location DB</a> and <a className="underline" href="https://www.nro.net/" target="_blank" rel="noreferrer">NRO</a>.</p>
+              <p className="mt-2 text-[11px] text-text-faint"><a className="underline" href="https://github.com/sapics/ip-location-db" target="_blank" rel="noreferrer">IP Location DB</a> · <a className="underline" href="https://www.nro.net/" target="_blank" rel="noreferrer">NRO</a>.</p>
             </div>
           </div>
         </section>
-        {!views && !visits && <p role="status" className={panel + ' text-sm'}>No page views for this selection. Try another date range or clear the country filter.</p>}
+        {!views && !visits && <p role="status" className={panel + ' text-sm'}>No page views for this selection.</p>}
         <Trend report={report} />
         <Interests report={report} />
         <Sessions key={country + report.from + report.to + page} report={report} page={page} change={setPage} />
         <details className={panel + ' text-sm'}>
           <summary className="cursor-pointer font-semibold">Lifetime player profile counters · all countries</summary>
-          <p className="my-3 text-xs text-text-faint">These are the public eye counters. They include views from before country reporting and are independent of the report filters.</p>
           {!report.topPlayers.length && <p>No player profile views yet.</p>}
           {report.topPlayers.map(p => <a key={p.slug} href={publicWebOrigin() + '/players/' + p.slug} target="_blank" rel="noreferrer"
             className="flex justify-between border-t border-border-light py-2 hover:text-accent">
             <span>{p.firstName} {p.lastName}</span><strong>{fmt(p.views)}</strong>
           </a>)}
         </details>
-        <p className="text-xs leading-relaxed text-text-faint">Visits are estimates based on browser tabs and 30 minutes of inactivity. Views require a visible page with JavaScript. Some apps hide the referring site and appear under Direct / unknown.</p>
       </div>}
     </div>
   );

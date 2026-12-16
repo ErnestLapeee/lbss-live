@@ -391,7 +391,6 @@ export function PlayersPage() {
               {editing && (
                 <div className="rounded-lg border border-border p-3 space-y-3">
                   <p className="text-sm font-medium">Honors for {editing.firstName} {editing.lastName}</p>
-                  <p className="text-xs text-text-muted">Type the award, such as MVP. Championship finishes still come from the table.</p>
                   {honors.length === 0 ? (
                     <p className="text-xs text-text-muted">None entered yet.</p>
                   ) : (

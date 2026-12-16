@@ -32,7 +32,7 @@ const identity = sql`
   coalesce(p.first_name || ' ' || p.last_name, t.name, n.title,
     a.short_name || ' at ' || h.short_name || ' · ' ||
     to_char(g.scheduled_at at time zone 'Europe/Riga', 'DD Mon YYYY') || ' · #' || g.id) as name,
-  coalesce('/players/' || p.slug, '/teams/' || t.slug, '/news/' || n.slug,
+  coalesce('/players/' || p.slug, '/teams/' || t.slug, '/media/' || n.slug,
     '/games/' || g.id || '/live') as path`;
 
 export async function audienceReport(q: z.infer<typeof reportQuery>) {

@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import { useAdminSeason } from '@/context/AdminSeasonContext';
@@ -30,11 +30,14 @@ interface SeriesOption {
 interface Team {
   id: number;
   name: string;
+  shortName: string | null;
+  leagueId: number | null;
 }
 
-interface LeagueTeamOption {
-  id: number;
-  name: string;
+interface GameOptions {
+  leagues: League[];
+  teams: Team[];
+  series: SeriesOption[];
 }
 
 interface League {
@@ -74,6 +77,7 @@ export function GamesPage() {
   const isFinishedGame = (g: Game) => g.isFinalized || g.status === 'final';
   const { selectedSeasonId, selectedSeason, seasonsLoading } = useAdminSeason();
   const ageGroups = selectedSeason?.leagueLevel === 'youth';
+  const latestLoad = useRef(0);
   const [games, setGames] = useState<Game[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [leagues, setLeagues] = useState<League[]>([]);
@@ -82,7 +86,6 @@ export function GamesPage() {
   const [editing, setEditing] = useState<Game | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [formLeagueTeams, setFormLeagueTeams] = useState<LeagueTeamOption[]>([]);
   const [seriesOptions, setSeriesOptions] = useState<SeriesOption[]>([]);
 
   const [form, setForm] = useState({
@@ -106,100 +109,63 @@ export function GamesPage() {
     [leagues, selectedSeasonId],
   );
 
-  /** Include current game’s league when editing (e.g. league moved to another season). */
-  const leaguesForForm = useMemo(() => {
-    if (!editing) return leaguesForSeason;
-    const extra = leagues.find((l) => l.id === editing.leagueId);
-    if (extra && !leaguesForSeason.some((l) => l.id === extra.id)) {
-      return [...leaguesForSeason, extra];
-    }
-    return leaguesForSeason;
-  }, [editing, leagues, leaguesForSeason]);
-
   const loadData = useCallback(async () => {
+    const load = ++latestLoad.current;
     setLoading(true);
     setError(null);
     try {
-      const [teamsRes, leaguesRes] = await Promise.all([
-        selectedSeasonId
-          ? apiGet<Team[]>(`/admin/teams?seasonId=${selectedSeasonId}`)
-          : Promise.resolve([] as Team[]),
-        apiGet<League[]>('/admin/leagues'),
-      ]);
-      setTeams(Array.isArray(teamsRes) ? teamsRes : []);
-      setLeagues(Array.isArray(leaguesRes) ? leaguesRes : []);
-
       if (!selectedSeasonId) {
+        setTeams([]);
+        setLeagues([]);
         setGames([]);
         setSeriesOptions([]);
         return;
       }
 
-      const gamesRes = await apiGet<Game[]>(`/admin/games?seasonId=${selectedSeasonId}`);
-      setGames(Array.isArray(gamesRes) ? gamesRes : []);
-      try {
-        const brackets = await apiGet<{ id: number; isActive: boolean }[]>(`/admin/playoffs?seasonId=${selectedSeasonId}`);
-        const active = (Array.isArray(brackets) ? brackets : []).find((row) => row.isActive);
-        if (!active) {
-          setSeriesOptions([]);
-        } else {
-          const series = await apiGet<SeriesOption[]>(`/admin/playoffs/${active.id}/series`);
-          setSeriesOptions(Array.isArray(series) ? series : []);
-        }
-      } catch {
-        setSeriesOptions([]);
-      }
+      const [options, rows] = await Promise.all([
+        apiGet<GameOptions>(`/admin/games/options?seasonId=${selectedSeasonId}`),
+        apiGet<Game[]>(`/admin/games?seasonId=${selectedSeasonId}`),
+      ]);
+      if (load !== latestLoad.current) return;
+      setTeams(options.teams);
+      setLeagues(options.leagues);
+      setSeriesOptions(options.series);
+      setGames(rows);
     } catch (err) {
+      if (load !== latestLoad.current) return;
+      setGames([]);
+      setTeams([]);
+      setLeagues([]);
+      setSeriesOptions([]);
       const msg = err instanceof Error ? err.message : 'Failed to load data';
       if (!/authentication required/i.test(msg)) {
         setError(msg);
       }
     } finally {
-      setLoading(false);
+      if (load === latestLoad.current) setLoading(false);
     }
   }, [selectedSeasonId]);
 
   useEffect(() => {
+    setShowForm(false);
     loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    const lid = form.leagueId.trim();
-    if (!lid) {
-      setFormLeagueTeams([]);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const rows = await apiGet<{ teamId: number; name: string; shortName: string | null }[]>(
-          `/admin/leagues/${lid}/teams`,
-        );
-        if (cancelled) return;
-        let list: LeagueTeamOption[] = (Array.isArray(rows) ? rows : []).map((r) => ({
-          id: r.teamId,
-          name: r.shortName ? `${r.name} (${r.shortName})` : r.name,
-        }));
-        if (editing) {
-          for (const tid of [editing.homeTeamId, editing.awayTeamId]) {
-            if (tid && !list.some((x) => x.id === tid)) {
-              list.push({
-                id: tid,
-                name: `${teamMap[tid] ?? `Team #${tid}`} — not in this league roster`,
-              });
-            }
-          }
+  const formLeagueTeams = useMemo(() => {
+    if (!form.leagueId) return [];
+    const list = teams.filter(t => t.leagueId === Number(form.leagueId)).map(t => ({
+      id: t.id,
+      name: t.shortName ? `${t.name} (${t.shortName})` : t.name,
+    }));
+    if (editing) {
+      for (const id of [editing.homeTeamId, editing.awayTeamId]) {
+        if (!list.some(t => t.id === id)) {
+          list.push({ id, name: `${teamMap[id] ?? `Team #${id}`} — not in this league roster` });
         }
-        list.sort((a, b) => a.name.localeCompare(b.name));
-        setFormLeagueTeams(list);
-      } catch {
-        if (!cancelled) setFormLeagueTeams([]);
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [form.leagueId, editing?.id, editing?.homeTeamId, editing?.awayTeamId, teamMap]);
+    }
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }, [teams, form.leagueId, editing, teamMap]);
 
   const openCreate = () => {
     setEditing(null);
@@ -435,7 +401,7 @@ export function GamesPage() {
             ) : !selectedSeasonId ? (
               <tr>
                 <td className="px-4 py-8 text-center text-text-muted" colSpan={6}>
-                  Choose a season in the header, then games for that year will load here.
+                  No season selected.
                 </td>
               </tr>
             ) : loading ? (
@@ -449,9 +415,9 @@ export function GamesPage() {
                 <td className="px-4 py-8 text-center text-text-muted" colSpan={6}>
                   {leaguesForSeason.length === 0
                     ? ageGroups
-                      ? 'No age groups yet. Add one under Age groups, then create a game.'
-                      : 'No leagues for this season yet. Create a league first.'
-                    : 'No games scheduled yet. Create your first game.'}
+                      ? 'No age groups yet.'
+                      : 'No leagues for this season yet.'
+                    : 'No games scheduled yet.'}
                 </td>
               </tr>
             ) : (
@@ -540,7 +506,7 @@ export function GamesPage() {
                   required
                 >
                   <option value="">{ageGroups ? 'Select age group' : 'Select league'}</option>
-                  {leaguesForForm.map((l) => (
+                  {leaguesForSeason.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.name}
                     </option>
@@ -550,8 +516,8 @@ export function GamesPage() {
               {form.leagueId && formLeagueTeams.length === 0 && (
                 <p className="text-xs text-amber-800 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
                   {ageGroups
-                    ? 'This age group has no teams yet. Add clubs under Teams, then pick home and away here.'
-                    : 'This league has no teams yet. Add clubs under Teams, then pick home and away here.'}
+                    ? 'This age group has no teams yet.'
+                    : 'This league has no teams yet.'}
                 </p>
               )}
               <div>
@@ -642,7 +608,6 @@ export function GamesPage() {
                       </option>
                     ))}
                   </select>
-                  <p className="mt-1 text-xs text-text-muted">Playoff games stay off the regular-season stat line.</p>
                 </div>
               )}
               <div>
@@ -652,7 +617,7 @@ export function GamesPage() {
                   onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))}
                   className={inputClass}
                 >
-                  {STATUS_OPTIONS.map((o) => (
+                  {STATUS_OPTIONS.filter(o => !isScorer || o !== 'final').map((o) => (
                     <option key={o} value={o}>
                       {o}
                     </option>

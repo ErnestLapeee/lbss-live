@@ -17,15 +17,9 @@ import { LoginPage } from './pages/LoginPage';
 import { LiveScoringPage } from './pages/scoring/LiveScoringPage';
 import { useAuth } from './lib/auth';
 
-function AdminHome() {
-  const { user } = useAuth();
-  if (user?.role === 'statistician') {
-    return <Navigate to="/games" replace />;
-  }
-  return <Dashboard />;
-}
-
 export function App() {
+  const { user } = useAuth();
+  const isScorer = user?.role === 'statistician';
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -48,17 +42,27 @@ export function App() {
           </RequireAuth>
         }
       >
-        <Route index element={<AdminHome />} />
-        <Route path="seasons" element={<SeasonsPage />} />
-        <Route path="leagues" element={<LeaguesPage />} />
-        {showSeasonSetup ? <Route path="season-setup" element={<SeasonSetupPage />} /> : null}
-        <Route path="teams" element={<TeamsPage />} />
-        <Route path="players" element={<PlayersPage />} />
         <Route path="games" element={<GamesPage />} />
-        <Route path="analytics" element={<AnalyticsPage />} />
-        <Route path="media" element={<MediaPage />} />
-        <Route path="users" element={<UsersPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        {isScorer ? (
+          <Route path="*" element={<Navigate to="/games" replace />} />
+        ) : (
+          <>
+            <Route index element={<Dashboard />} />
+            <Route path="seasons" element={<SeasonsPage />} />
+            <Route path="leagues" element={<LeaguesPage />} />
+            {showSeasonSetup ? <Route path="season-setup" element={<SeasonSetupPage />} /> : null}
+            <Route path="teams" element={<TeamsPage />} />
+            <Route path="players" element={<PlayersPage />} />
+            {user?.role === 'admin' && (
+              <>
+                <Route path="analytics" element={<AnalyticsPage />} />
+                <Route path="media" element={<MediaPage />} />
+                <Route path="users" element={<UsersPage />} />
+              </>
+            )}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </>
+        )}
       </Route>
     </Routes>
   );

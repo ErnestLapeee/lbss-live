@@ -393,9 +393,6 @@ export function PlayoffSeriesCard({
                 }
               />
             </div>
-            <p className="mt-3 text-center text-[10px] text-text-faint">
-              {m.playoffs.linkHint}
-            </p>
           </div>
         )}
       </div>

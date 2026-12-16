@@ -341,7 +341,7 @@ export function ManualStatsPanel({ gameId, teams, playerName, canEdit, onStatus,
               </div>)}
           </section>)}
       </> : <>
-        <p className="book-note">{canEdit ? 'Select a player to edit official totals. Use Plays to correct the game log.' : 'Official game totals · Read only'}</p>
+        {!canEdit && <p className="book-note">Official game totals · Read only</p>}
         {canEdit && history.length > 0 && <details className="border-b border-white/15 px-4 py-2 text-sm">
           <summary className="cursor-pointer py-1 font-semibold">
             Edit history · {active.length ? active.length + ' protected' : 'Released'}

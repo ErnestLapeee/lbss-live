@@ -954,7 +954,7 @@ export function TeamsPage() {
             )}
             {!editingTeam && youthSeason && leaguesForSeason.length === 1 && (
               <p className="text-sm text-text-muted">
-                This team will be added to {leaguesForSeason[0]?.name}.
+                {leaguesForSeason[0]?.name}
               </p>
             )}
             {!editingTeam && leaguesForSeason.length > 1 && (
@@ -1032,7 +1032,6 @@ export function TeamsPage() {
                   )}
                 </div>
               </div>
-              <p className="mt-2 text-xs text-text-muted">PNG or JPG. The file is kept with the team, so it does not depend on an outside link.</p>
             </Field>
             <ModalActions onCancel={() => setShowTeamForm(false)} saving={saving} />
           </form>
