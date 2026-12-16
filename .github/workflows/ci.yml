@@ -8,20 +8,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: lbss_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d lbss_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +36,16 @@ jobs:
           pnpm --filter @lbss/api test
           pnpm --filter @lbss/web test
 
+      # Use the runner's PostgreSQL 16 binaries. The restore suite must run
+      # against a fresh private cluster, never an existing database.
+      - name: Start isolated PostgreSQL 16
+        run: |
+          pg=/usr/lib/postgresql/16/bin
+          data="$RUNNER_TEMP/lbss-pg"
+          "$pg/initdb" -D "$data" -U postgres --auth-local=peer --auth-host=scram-sha-256 --pwfile=<(echo postgres)
+          "$pg/pg_ctl" -D "$data" -l "$RUNNER_TEMP/lbss-pg.log" -o "-h 127.0.0.1 -p 5432 -k $RUNNER_TEMP" -w start
+          PGPASSWORD=postgres "$pg/createdb" -h 127.0.0.1 -U postgres lbss_test
+
       - name: Test youth stats and shared rosters against PostgreSQL
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/lbss_test
@@ -56,6 +53,14 @@ jobs:
           pnpm --filter @lbss/api build
           DATABASE_URL="$TEST_DATABASE_URL" pnpm db:migrate
           pnpm --filter @lbss/api exec tsx --test --test-concurrency=1 src/lib/scoring-lifecycle.integration.test.ts src/lib/youth-stat-lines.integration.test.ts
+
+      - name: Stop isolated PostgreSQL
+        if: always()
+        run: |
+          data="$RUNNER_TEMP/lbss-pg"
+          if [ -f "$data/postmaster.pid" ]; then
+            /usr/lib/postgresql/16/bin/pg_ctl -D "$data" -m fast -w stop
+          fi
 
       - name: Build
         run: |
