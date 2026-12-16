@@ -876,9 +876,15 @@ if (!TEST_DB_URL) {
       const visitor = randomUUID();
       await db.insert(schema.articleComments).values({ id: 8, articleId: story.id, name: 'Joe', message: 'Hi!' });
       await db.insert(schema.articleLikes).values({ articleId: story.id, visitor });
+      await db.insert(schema.audienceDaily).values({ day: '2021-08-15', country: 'LV', section: 'news',
+        target: story.id, detail: '', source: 'Google', views: 3, visits: 2, opens: 3 });
       await db.insert(schema.siteTraffic).values({ day: '2021-08-15', section: 'news', source: 'Bing', views: 7, visits: 4 });
       const backup = (await download()).json();
-      assert.equal(backup.version, 5);
+      assert.equal(backup.version, 6);
+      assert.equal(backup.data.audienceEvents, undefined);
+      const missingDaily = structuredClone(backup);
+      delete missingDaily.data.audienceDaily;
+      assert.equal((await restore(missingDaily)).statusCode, 400);
       const missingMedia = structuredClone(backup);
       delete missingMedia.data.articleLikes;
       assert.equal((await restore(missingMedia)).statusCode, 400);
@@ -917,6 +923,8 @@ if (!TEST_DB_URL) {
       assert.equal(restoredComment.approved, false);
       const [restoredDay] = await db.select().from(schema.siteTraffic).where(eq(schema.siteTraffic.day, '2021-08-15'));
       assert.equal(restoredDay.views, 7);
+      const [daily] = await db.select().from(schema.audienceDaily).where(eq(schema.audienceDaily.day, '2021-08-15'));
+      assert.equal(daily.views, 3);
       await db.delete(schema.articles).where(eq(schema.articles.id, story.id));
       const [admin] = await db.select().from(users).where(eq(users.id, fx.adminUser.id));
       assert.equal(admin.passwordHash, fx.adminUser.passwordHash);
@@ -989,6 +997,69 @@ if (!TEST_DB_URL) {
       assert.equal((await stats()).statusCode, 403);
     } finally {
       await db.delete(schema.articles).where(eq(schema.articles.authorId, fx.adminUser.id));
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
+  test('analytics filters by country and Riga dates, resolves records and keeps session paths private', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const base = '/api/admin/articles/analytics';
+    const headers = { cookie: fx.cookie };
+    const get = (query: string) => app.inject({ method: 'GET', url: base + '?' + query, headers });
+    const visit = randomUUID();
+    const playerId = fx.homePlayers[0];
+    const [player] = await db.select().from(players).where(eq(players.id, playerId));
+    const action = { action: 'visit', source: 'Google', section: 'players', detail: 'batting', entry: true,
+      slug: player.slug, visit, event: randomUUID(), device: 'Small' };
+    const write = (payload: object, country = 'LV') => app.inject({ method: 'POST',
+      url: '/api/public/articles/community', headers: { 'x-lbss-country': country }, payload });
+    try {
+      assert.equal((await get('period=dates&from=2026-02-29&to=2026-03-01')).statusCode, 400);
+      assert.equal((await get('period=dates&from=2026-05-01&to=2026-04-01')).statusCode, 400);
+      assert.equal((await get('country=Latvia')).statusCode, 400);
+      assert.equal((await write({ ...action, detail: 'plays' })).statusCode, 400);
+      assert.equal((await write({ ...action, country: 'XX' })).statusCode, 400);
+      assert.equal((await write({ ...action, slug: 'no-such-player' })).json().recorded, false);
+      const old = (await get('country=LV&period=today')).json();
+      for (const result of await Promise.all([write(action), write(action)])) {
+        assert.equal(result.statusCode, 200, result.payload);
+      }
+      await write({ ...action, detail: 'spraychart', tab: true, entry: false, event: randomUUID() });
+      await write({ ...action, slug: undefined, section: 'games', game: fx.game.id, detail: 'plays',
+        entry: false, event: randomUUID() });
+      await write({ action: 'visit', source: 'Bing', section: 'stats', detail: 'pitching', entry: true }, 'EE');
+      const report = await get('country=LV&period=today');
+      assert.equal(report.statusCode, 200, report.payload);
+      assert.equal(report.headers['cache-control'], 'private, no-store');
+      assert.ok(!report.payload.includes(visit) && !report.payload.includes(action.event));
+      const data = report.json();
+      const sum = (r: typeof data, metric: string) =>
+        r.traffic.reduce((n: number, row: Record<string, number>) => n + row[metric], 0);
+      assert.equal(sum(data, 'views') - sum(old, 'views'), 2);
+      assert.equal(sum(data, 'visits') - sum(old, 'visits'), 1);
+      const session = data.sessions[0];
+      assert.equal(session.views, 2);
+      assert.equal(session.actions, 3);
+      assert.equal(session.steps[0].name, player.firstName + ' ' + player.lastName);
+      assert.equal(session.steps[1].detail, 'spraychart');
+      assert.equal(session.steps[2].path, '/games/' + fx.game.id + '/live');
+      assert.equal(data.topics.find((r: { detail: string }) => r.detail === 'spraychart').views, 0);
+      const other = (await get('country=EE&period=all')).json();
+      assert.equal(other.sessions.length, 0);
+      assert.ok(other.topics.some((r: { detail: string }) => r.detail === 'pitching'));
+      const exact = (await get('country=LV&period=dates&from=' + data.today + '&to=' + data.today)).json();
+      assert.equal(sum(exact, 'views'), sum(data, 'views'));
+      const historic = (await get('period=dates&from=2001-01-01&to=2001-01-01')).json();
+      assert.equal(historic.sessions.length, 0);
+      assert.equal(historic.traffic.length, 0);
+      await db.update(schema.audienceEvents).set({ at: new Date('2001-01-01T12:00Z') })
+        .where(eq(schema.audienceEvents.visit, visit));
+      assert.equal((await get('period=all&country=LV')).json().sessions.length, 0);
+      await (await import('../services/audience.js')).expirePaths();
+      assert.equal((await db.select().from(schema.audienceEvents).where(eq(schema.audienceEvents.visit, visit))).length, 0);
+    } finally {
+      await db.delete(schema.audienceEvents).where(eq(schema.audienceEvents.visit, visit));
       try { await fx.cleanup(); } finally { await app.close(); }
     }
   });

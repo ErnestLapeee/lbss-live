@@ -1,27 +1,26 @@
 import type { FastifyInstance } from 'fastify';
-import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { expirePaths, recordVisit, validVisit, visitSchema } from '../../services/audience.js';
+import { and, count, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.js';
-import { articles, articleLikes, articleComments, siteTraffic } from '../../db/schema/index.js';
+import { articles, articleLikes, articleComments } from '../../db/schema/index.js';
 import { postFields, positiveId } from '../../lib/media.js';
 
 const id = z.number().int().positive().max(2147483647);
 const event = z.discriminatedUnion('action', [
-  z.object({
-    action: z.literal('visit'),
-    source: z.enum(['Direct / unknown', 'Google', 'Bing', 'Facebook', 'Instagram', 'YouTube',
-      'X', 'TikTok', 'LinkedIn', 'WhatsApp', 'Other referral']),
-    section: z.enum(['home', 'teams', 'games', 'players', 'news', 'schedule', 'standings', 'junioriem',
-      'stats', 'leaderboards', 'seasons', 'about', 'contact', 'other']),
-    entry: z.boolean(),
-    slug: z.string().regex(/^[A-Za-z0-9_-]{1,300}$/).optional(),
-  }).strict(),
+  visitSchema,
   z.object({ action: z.literal('like'), id, visitor: z.string().uuid(), liked: z.boolean() }).strict(),
   z.object({ action: z.literal('comment'), id, name: z.string().trim().min(1).max(48),
     message: z.string().trim().min(1).max(800) }).strict(),
 ]);
 
 export async function articlesRoutes(app: FastifyInstance) {
+  const cleanup = () => expirePaths().catch(error => app.log.error(error));
+  app.addHook('onListen', async () => { await cleanup(); });
+  const timer = setInterval(cleanup, 60 * 60 * 1000);
+  timer.unref();
+  app.addHook('onClose', async () => { clearInterval(timer); });
+
   const published = eq(articles.isPublished, true);
   app.get('/', async () => db.select(postFields).from(articles).where(published)
     .orderBy(desc(articles.publishedAt), desc(articles.id)));
@@ -61,23 +60,11 @@ export async function articlesRoutes(app: FastifyInstance) {
     if (++counts[data.action] > limits[data.action]) return reply.code(429).send({ message: 'Try again later.' });
 
     if (data.action === 'visit') {
-      const { source, section, slug, entry } = data;
-      if (slug && section !== 'news') return reply.code(400).send({ message: 'Invalid section.' });
-      const recorded = await db.transaction(async tx => {
-        if (slug) {
-          const [post] = await tx.update(articles).set({ views: sql`${articles.views} + 1` })
-            .where(and(published, eq(articles.slug, slug))).returning({ id: articles.id });
-          if (!post) return false;
-        }
-        // Only aggregate counts persist. Avoid keeping any session IDs or raw URLs.
-        await tx.insert(siteTraffic).values({
-          day: sql`(now() at time zone 'Europe/Riga')::date`, section, source, views: 1, visits: Number(entry),
-        }).onConflictDoUpdate({
-          target: [siteTraffic.day, siteTraffic.section, siteTraffic.source],
-          set: { views: sql`${siteTraffic.views} + 1`, visits: sql`${siteTraffic.visits} + ${Number(entry)}` },
-        });
-        return true;
-      });
+      if (!validVisit(data)) return reply.code(400).send({ message: 'Invalid visit.' });
+      // Only the internal website proxy sets this header. Disregard hints
+      // arriving directly through the public Railway edge.
+      const hint = request.headers['x-real-ip'] ? undefined : request.headers['x-lbss-country'];
+      const recorded = await recordVisit(data, hint);
       return { recorded };
     }
 

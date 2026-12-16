@@ -11,9 +11,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ip-location-db/geo-whois-asn-country-mmdb": "2.3.2026061719",
     "@lbss/shared": "workspace:*",
     "clsx": "^2.1.0",
     "lucide-react": "^0.474.0",
+    "mmdb-lib": "3.0.5",
     "next": "^15.3.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

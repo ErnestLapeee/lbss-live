@@ -40,9 +40,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       >
         <ApiBaseProvider apiBase={apiBase}>
           <LocaleProvider initialLocale={locale}>
-            <Traffic />
             <SiteHeader />
             <main className="flex-1">{children}</main>
+            <Traffic />
           </LocaleProvider>
         </ApiBaseProvider>
       </body>

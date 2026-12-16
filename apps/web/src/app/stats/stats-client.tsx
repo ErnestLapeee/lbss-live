@@ -1,5 +1,7 @@
 'use client';
 
+import { useTrafficTab } from '@/components/traffic';
+
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { readStatRows, requireOverview } from './stats-response';
@@ -420,6 +422,9 @@ export function StatsClient({
   const [fieldingCategory, setFieldingCategory] = useState<'all' | 'infield' | 'outfield'>('all');
   const [battingCategory, setBattingCategory] = useState<'basic' | 'hittype'>('basic');
   const [pitchingCategory, setPitchingCategory] = useState<'basic' | 'hittype'>('basic');
+  useTrafficTab(tab === 'batting' && battingCategory === 'hittype' ? 'batting-contact'
+    : tab === 'pitching' && pitchingCategory === 'hittype' ? 'pitching-contact'
+    : tab === 'fielding' && fieldingCategory !== 'all' ? fieldingCategory : tab);
   const [battingContactStats, setBattingContactStats] = useState<BattingContactStat[]>([]);
   const [pitchingContactStats, setPitchingContactStats] = useState<PitchingContactStat[]>([]);
   const [filteredFielding, setFilteredFielding] = useState<FieldingStat[]>([]);

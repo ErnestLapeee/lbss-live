@@ -1,3 +1,5 @@
+import { countryCode } from '@/lib/country';
+
 const base = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002';
 const limits = { visit: 120, comment: 4, like: 40 } as const;
 const buckets = new Map<string, number>();
@@ -10,7 +12,7 @@ function allow(request: Request, action: keyof typeof limits) {
     buckets.clear();
     minute = now;
   }
-  const address = request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'local';
+  const address = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'local';
   const key = action + ':' + address;
   if (!buckets.has(key) && buckets.size >= 10000) return false;
   const n = (buckets.get(key) ?? 0) + 1;
@@ -45,8 +47,10 @@ export async function POST(request: Request) {
   if (action !== 'visit' && action !== 'like' && action !== 'comment') return new Response(null, { status: 400 });
   if (!allow(request, action)) return new Response(null, { status: 429 });
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (action === 'visit') headers['X-LBSS-Country'] = await countryCode(request.headers.get('x-real-ip'));
     const response = await fetch(base + '/api/public/articles/community', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers,
       cache: 'no-store', body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) return new Response(null, { status: response.status });
