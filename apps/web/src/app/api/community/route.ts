@@ -1,3 +1,4 @@
+import { VISITOR_ANALYTICS } from '@lbss/shared';
 import { countryCode } from '@/lib/country';
 
 const base = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002';
@@ -45,6 +46,8 @@ export async function POST(request: Request) {
   } catch { return new Response(null, { status: 400 }); }
   const action = (body as { action?: string } | null)?.action;
   if (action !== 'visit' && action !== 'like' && action !== 'comment') return new Response(null, { status: 400 });
+  // Ignore older open tabs before IP lookup or forwarding.
+  if (action === 'visit' && !VISITOR_ANALYTICS) return Response.json({ recorded: false });
   if (!allow(request, action)) return new Response(null, { status: 429 });
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };

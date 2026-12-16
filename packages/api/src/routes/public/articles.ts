@@ -60,6 +60,7 @@ export async function articlesRoutes(app: FastifyInstance) {
     if (++counts[data.action] > limits[data.action]) return reply.code(429).send({ message: 'Try again later.' });
 
     if (data.action === 'visit') {
+      if (!app.visitorAnalytics) return { recorded: false };
       if (!validVisit(data)) return reply.code(400).send({ message: 'Invalid visit.' });
       // Only the internal website proxy sets this header. Disregard hints
       // arriving directly through the public Railway edge.

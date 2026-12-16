@@ -1,3 +1,4 @@
+import { VISITOR_ANALYTICS } from '@lbss/shared';
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
@@ -42,7 +43,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <LocaleProvider initialLocale={locale}>
             <SiteHeader />
             <main className="flex-1">{children}</main>
-            <Traffic />
+            {VISITOR_ANALYTICS && <Traffic />}
           </LocaleProvider>
         </ApiBaseProvider>
       </body>

@@ -1,3 +1,4 @@
+import { VISITOR_ANALYTICS } from '@lbss/shared';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
@@ -201,7 +202,7 @@ export function MediaPage() {
                 href={publicWebOrigin() + '/media/' + post.slug}>View on site ↗</a>}
             </div>
             <dl className="flex gap-5">
-              {[['Views', post.views], ['Likes', post.likes], ['Comments', post.comments]].map(([label, count]) =>
+              {[...(VISITOR_ANALYTICS ? [['Views', post.views]] : []), ['Likes', post.likes], ['Comments', post.comments]].map(([label, count]) =>
                 <div key={label}><dt className="text-xs text-text-faint">{label}</dt><dd className="text-lg font-bold tabular-nums">{count}</dd></div>)}
             </dl>
             <div className="flex flex-wrap gap-2">
@@ -217,7 +218,7 @@ export function MediaPage() {
       </div>}
       <div className="flex flex-wrap justify-between gap-3 text-sm font-semibold text-accent">
         <a href={publicWebOrigin() + '/media'} target="_blank" rel="noreferrer">Open Media ↗</a>
-        <Link to="/analytics">Website analytics →</Link>
+        {VISITOR_ANALYTICS && <Link to="/analytics">Website analytics →</Link>}
       </div>
     </div>
   );

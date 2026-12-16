@@ -1,3 +1,4 @@
+import { VISITOR_ANALYTICS } from '@lbss/shared';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
@@ -13,7 +14,7 @@ const sidebarItems = [
   { label: 'Players', href: '/players' },
   { label: 'Games', href: '/games' },
   { label: 'Media', href: '/media' },
-  { label: 'Analytics', href: '/analytics' },
+  ...(VISITOR_ANALYTICS ? [{ label: 'Analytics', href: '/analytics' }] : []),
   { label: 'Users', href: '/users' },
 ];
 

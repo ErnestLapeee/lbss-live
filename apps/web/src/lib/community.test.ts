@@ -68,9 +68,12 @@ describe('traffic', () => {
     expect((await sendAction(body, 'cross-site')).status).toBe(403);
     expect((await sendAction('x'.repeat(8200))).status).toBe(413);
     expect((await sendAction('{}')).status).toBe(400);
-    expect((await sendAction(body)).status).toBe(200);
+    expect(await (await sendAction(body)).json()).toEqual({ recorded: false });
+    expect(send).not.toHaveBeenCalled();
+    const comment = JSON.stringify({ action: 'comment', id: 1, name: 'Jo', message: 'Hello' });
+    expect((await sendAction(comment)).status).toBe(200);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json', 'X-LBSS-Country': 'US' });
-    expect(send.mock.calls[0][1].body).toBe(body);
+    expect(send.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(send.mock.calls[0][1].body).toBe(comment);
   });
 });
