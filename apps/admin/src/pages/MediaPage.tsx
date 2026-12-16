@@ -18,9 +18,14 @@ const empty: Draft = { title: '', excerpt: '', content: '', photo: null, coverIm
 const base = '/admin/articles';
 const blue = 'rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-light disabled:opacity-50';
 const white = 'rounded-lg border border-border bg-white px-3 py-2 text-sm font-semibold hover:bg-surface-alt disabled:opacity-50';
+const danger = 'rounded-lg border border-red-300/60 bg-white px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-500/10 disabled:opacity-50';
 const field = 'mt-1 block w-full rounded-lg border border-border bg-white p-2.5 font-normal focus:outline-accent';
 const dated = (when: string) => new Date(when).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 const message = (err: unknown) => err instanceof Error ? err.message : 'Something went wrong. Please try again.';
+function confirmDelete(title: string) {
+  const name = title.trim() || 'this post';
+  return window.confirm(`Delete "${name}"? This permanently removes the post, its photo, likes and comments.`);
+}
 
 function Editor({ initial, close }: { initial: Draft; close: (status?: string) => void }) {
   const [draft, setDraft] = useState(initial);
@@ -53,6 +58,15 @@ function Editor({ initial, close }: { initial: Draft; close: (status?: string) =
       if (id) await apiPut(base + '/' + id, payload);
       else await apiPost(base, payload);
       close(publish ? 'Published.' : 'Draft saved.');
+    } catch (err) { setError(message(err)); setBusy(false); }
+  }
+  async function remove() {
+    if (!draft.id || !confirmDelete(draft.title)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiDelete(base + '/' + draft.id);
+      close('Post deleted.');
     } catch (err) { setError(message(err)); setBusy(false); }
   }
 
@@ -95,6 +109,7 @@ function Editor({ initial, close }: { initial: Draft; close: (status?: string) =
           <button type="button" className={white} onClick={() => {
             if (draft === initial || window.confirm('Discard unsaved changes?')) close();
           }}>Cancel</button>
+          {draft.id && <button type="button" className={danger + ' sm:ml-auto'} onClick={() => void remove()}>Delete post</button>}
           {busy && <span role="status" className="self-center text-text-faint">Working…</span>}
         </div>
       </fieldset>
@@ -152,6 +167,7 @@ export function MediaPage() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState<number>();
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(n => n + 1);
   useEffect(() => {
@@ -169,6 +185,20 @@ export function MediaPage() {
     try { setEditing(await apiGet<Draft>(base + '/' + id)); }
     catch (err) { setError(message(err)); }
     finally { setLoading(false); }
+  }
+  async function remove(post: Summary) {
+    if (!confirmDelete(post.title)) return;
+    setDeleting(post.id);
+    setError('');
+    setStatus('');
+    try {
+      await apiDelete(base + '/' + post.id);
+      setPosts(rows => rows?.filter(row => row.id !== post.id));
+      if (open === post.id) setOpen(undefined);
+      setStatus('Post deleted.');
+      refresh();
+    } catch (err) { setError(message(err)); }
+    finally { setDeleting(undefined); }
   }
   if (editing) return <Editor initial={editing} close={notice => {
     setEditing(undefined);
@@ -206,7 +236,10 @@ export function MediaPage() {
                 <div key={label}><dt className="text-xs text-text-faint">{label}</dt><dd className="text-lg font-bold tabular-nums">{count}</dd></div>)}
             </dl>
             <div className="flex flex-wrap gap-2">
-              <button className={white} disabled={loading} onClick={() => edit(post.id)}>Edit</button>
+              <button className={white} disabled={loading || deleting === post.id} onClick={() => edit(post.id)}>Edit</button>
+              <button className={danger} disabled={loading || deleting != null} onClick={() => void remove(post)}>
+                {deleting === post.id ? 'Deleting…' : 'Delete'}
+              </button>
               <button aria-expanded={open === post.id} className={post.pending ? blue : white}
                 onClick={() => setOpen(open === post.id ? undefined : post.id)}>
                 {open === post.id ? 'Close' : post.pending ? 'Review (' + post.pending + ')' : 'Comments'}
