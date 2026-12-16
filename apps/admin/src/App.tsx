@@ -2,6 +2,8 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { AdminSeasonProvider } from './context/AdminSeasonContext';
 import { AdminLayout } from './components/layout/AdminLayout';
 import { RequireAuth } from './components/RequireAuth';
+import { AnalyticsPage } from './pages/AnalyticsPage';
+import { MediaPage } from './pages/MediaPage';
 import { Dashboard } from './pages/Dashboard';
 import { SeasonsPage } from './pages/seasons/SeasonsPage';
 import { LeaguesPage } from './pages/leagues/LeaguesPage';
@@ -53,6 +55,8 @@ export function App() {
         <Route path="teams" element={<TeamsPage />} />
         <Route path="players" element={<PlayersPage />} />
         <Route path="games" element={<GamesPage />} />
+        <Route path="analytics" element={<AnalyticsPage />} />
+        <Route path="media" element={<MediaPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

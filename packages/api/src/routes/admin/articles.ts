@@ -1,154 +1,122 @@
 import type { FastifyInstance } from 'fastify';
+import { and, desc, eq, gt, gte, sql } from 'drizzle-orm';
+import { nanoid } from 'nanoid';
+import { z } from 'zod';
 import { db } from '../../db/index.js';
-import { articles } from '../../db/schema/index.js';
-import { eq, desc } from 'drizzle-orm';
+import { articles, articleComments, players, siteTraffic } from '../../db/schema/index.js';
+import { postFields, positiveId } from '../../lib/media.js';
 import { slugify } from '../../utils/slugify.js';
 
+const https = z.string().trim().url().refine(value => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch { return false; }
+}, 'Use an HTTPS link.');
+
+const fields = z.object({
+  title: z.string().trim().min(1).max(300),
+  content: z.string().trim().max(50000).default(''),
+  excerpt: z.string().trim().max(500).nullish(),
+  mediaUrl: z.string().max(2000).pipe(https).nullish(),
+  coverImageUrl: z.string().max(500).pipe(https).nullish(),
+  photo: z.string().max(240000).regex(/^\/9j\/[A-Za-z0-9+/]+={0,2}$/)
+    .refine(value => Buffer.from(value, 'base64').subarray(-2).toString('hex') === 'ffd9', 'Invalid JPEG.').nullish(),
+  isPublished: z.boolean().optional(),
+}).strict();
+
+type Id = { Params: { id: string } };
+const hasContent = (post: z.infer<typeof fields>) =>
+  Boolean(post.content || post.photo || post.mediaUrl || post.coverImageUrl);
+
 export async function adminArticlesRoutes(app: FastifyInstance) {
-  // GET / - list all articles (including unpublished)
-  app.get('/', async (request, reply) => {
-    try {
-      const result = await db
-        .select()
-        .from(articles)
-        .orderBy(desc(articles.createdAt));
-      return reply.send(result);
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to fetch articles' });
-    }
+  app.addHook('preHandler', async (request, reply) => {
+    if (request.user?.role !== 'admin') return reply.code(403).send({ message: 'Administrator access required.' });
   });
 
-  // POST / - create article
-  app.post<{
-    Body: {
-      title: string;
-      content: string;
-      excerpt?: string;
-      coverImageUrl?: string;
-    };
-  }>('/', async (request, reply) => {
-    try {
-      const { title, content, excerpt, coverImageUrl } = request.body ?? {};
+  app.get('/', async () => db.select({
+    ...postFields, isPublished: articles.isPublished,
+    pending: sql<number>`(select count(*)::int from ${articleComments}
+      where ${articleComments.articleId} = ${articles.id} and not ${articleComments.approved})`,
+  }).from(articles).orderBy(desc(articles.updatedAt), desc(articles.id)));
 
-      if (!title || !content) {
-        return reply.status(400).send({ message: 'title and content required' });
-      }
-
-      const slug = slugify(title);
-
-      const [article] = await db
-        .insert(articles)
-        .values({
-          title,
-          content,
-          excerpt: excerpt ?? null,
-          coverImageUrl: coverImageUrl ?? null,
-          slug,
-        })
-        .returning();
-
-      return reply.status(201).send(article);
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to create article' });
-    }
+  app.get('/analytics', async () => {
+    const today = sql`(now() at time zone 'Europe/Riga')::date`;
+    const [traffic, topPlayers, [calendar]] = await Promise.all([
+      db.select().from(siteTraffic).where(gte(siteTraffic.day, sql`${today} - 29`)),
+      db.select({ firstName: players.firstName, lastName: players.lastName, slug: players.slug,
+        views: players.profileViews }).from(players)
+        .where(and(eq(players.isActive, true), gt(players.profileViews, 0)))
+        .orderBy(desc(players.profileViews), players.id).limit(10),
+      db.select({ today: sql<string>`${today}::text`, since: sql<string | null>`min(${siteTraffic.day})::text` }).from(siteTraffic),
+    ]);
+    return { traffic, topPlayers, ...calendar };
   });
 
-  // PUT /:id - update article
-  app.put<{
-    Params: { id: string };
-    Body: {
-      title?: string;
-      content?: string;
-      excerpt?: string;
-      coverImageUrl?: string;
-    };
-  }>('/:id', async (request, reply) => {
-    try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) {
-        return reply.status(400).send({ message: 'Invalid article id' });
-      }
-
-      const body = request.body ?? {};
-      const updateData: Record<string, unknown> = {
-        updatedAt: new Date(),
-      };
-      if (body.title !== undefined) updateData.title = body.title;
-      if (body.content !== undefined) updateData.content = body.content;
-      if (body.excerpt !== undefined) updateData.excerpt = body.excerpt;
-      if (body.coverImageUrl !== undefined)
-        updateData.coverImageUrl = body.coverImageUrl;
-      if (body.title !== undefined) updateData.slug = slugify(body.title);
-
-      const [article] = await db
-        .update(articles)
-        .set(updateData)
-        .where(eq(articles.id, id))
-        .returning();
-
-      if (!article) {
-        return reply.status(404).send({ message: 'Article not found' });
-      }
-
-      return reply.send(article);
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to update article' });
-    }
+  app.get<Id>('/:id', async (request, reply) => {
+    const [article] = await db.select().from(articles).where(eq(articles.id, positiveId(request.params.id)));
+    return article ?? reply.code(404).send({ message: 'Post not found.' });
   });
 
-  // DELETE /:id - delete article
-  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
-    try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) {
-        return reply.status(400).send({ message: 'Invalid article id' });
-      }
-
-      const deleted = await db
-        .delete(articles)
-        .where(eq(articles.id, id))
-        .returning({ id: articles.id });
-
-      if (deleted.length === 0) {
-        return reply.status(404).send({ message: 'Article not found' });
-      }
-
-      return reply.send({ message: 'Article deleted' });
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to delete article' });
-    }
+  app.post('/', async (request, reply) => {
+    const data = fields.safeParse(request.body);
+    if (!data.success) return reply.code(400).send({ message: data.error.issues[0].message });
+    if (!hasContent(data.data)) return reply.code(400).send({ message: 'Add text, a photo or a media link.' });
+    const base = slugify(data.data.title) || 'post';
+    const [article] = await db.insert(articles).values({
+      ...data.data, slug: base.slice(0, 285) + '-' + nanoid(8),
+      authorId: request.user!.id, publishedAt: data.data.isPublished ? new Date() : null,
+    }).returning({ id: articles.id, slug: articles.slug });
+    return reply.code(201).send(article);
   });
 
-  // POST /:id/publish - set isPublished=true, publishedAt=now
-  app.post<{ Params: { id: string } }>('/:id/publish', async (request, reply) => {
-    try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) {
-        return reply.status(400).send({ message: 'Invalid article id' });
+  app.put<Id>('/:id', async (request, reply) => {
+    const data = fields.partial().safeParse(request.body);
+    if (!data.success) return reply.code(400).send({ message: data.error.issues[0].message });
+    return db.transaction(async tx => {
+      const match = eq(articles.id, positiveId(request.params.id));
+      const [old] = await tx.select().from(articles).where(match).for('update');
+      if (!old) return reply.code(404).send({ message: 'Post not found.' });
+      if (!hasContent({ ...old, isPublished: Boolean(old.isPublished), ...data.data })) {
+        return reply.code(400).send({ message: 'Add text, a photo or a media link.' });
       }
+      // Preserve shared links and the first publication date across edits.
+      const [post] = await tx.update(articles).set({
+        ...data.data, updatedAt: new Date(),
+        publishedAt: old.publishedAt ?? (data.data.isPublished ? new Date() : null),
+      }).where(match).returning({ id: articles.id, slug: articles.slug });
+      return post;
+    });
+  });
 
-      const [article] = await db
-        .update(articles)
-        .set({
-          isPublished: true,
-          publishedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(articles.id, id))
-        .returning();
+  app.post<Id>('/:id/publish', async (request, reply) => {
+    const [article] = await db.update(articles).set({
+      isPublished: true, publishedAt: sql`coalesce(${articles.publishedAt}, now())`, updatedAt: new Date(),
+    }).where(eq(articles.id, positiveId(request.params.id))).returning();
+    return article ?? reply.code(404).send({ message: 'Post not found.' });
+  });
 
-      if (!article) {
-        return reply.status(404).send({ message: 'Article not found' });
-      }
+  app.delete<Id>('/:id', async (request, reply) => {
+    const [post] = await db.delete(articles).where(eq(articles.id, positiveId(request.params.id)))
+      .returning({ id: articles.id });
+    return post ?? reply.code(404).send({ message: 'Post not found.' });
+  });
 
-      return reply.send(article);
-    } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ message: 'Failed to publish article' });
-    }
+  app.get<Id & { Querystring: { page?: string } }>('/:id/comments', async request => {
+    const page = Math.min(positiveId(request.query.page ?? ''), 100000);
+    return db.select().from(articleComments).where(eq(articleComments.articleId, positiveId(request.params.id)))
+      .orderBy(articleComments.approved, desc(articleComments.id)).limit(50).offset(page * 50);
+  });
+
+  app.post<Id>('/comments/:id/approve', async (request, reply) => {
+    const [comment] = await db.update(articleComments).set({ approved: true })
+      .where(eq(articleComments.id, positiveId(request.params.id))).returning({ id: articleComments.id });
+    return comment ?? reply.code(404).send({ message: 'Comment not found.' });
+  });
+
+  app.delete<Id>('/comments/:id', async (request, reply) => {
+    const [comment] = await db.delete(articleComments).where(eq(articleComments.id, positiveId(request.params.id)))
+      .returning({ id: articleComments.id });
+    return comment ?? reply.code(404).send({ message: 'Comment not found.' });
   });
 }

@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { Eye, Heart, MessageCircle } from 'lucide-react';
+import { cover, type Story } from './posts';
 import { apiFetch } from '@/lib/api';
 import { PageHeader } from '@/components/ui/page-header';
 import { getI18n } from '@/lib/i18n/server';
@@ -11,53 +13,41 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function NewsPage() {
   const { locale, messages: m } = await getI18n();
-  let articles: any[] = [];
-  try { articles = await apiFetch('/api/public/articles'); } catch {}
+  const articles = await apiFetch<Story[]>('/api/public/articles', { noCache: true }).catch(() => null);
 
   return (
     <div>
       <PageHeader title={m.news.title} />
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
-        {articles.length === 0 ? (
+        {!articles ? <p role="alert">{m.news.unavailable}</p> : articles.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border bg-surface-alt p-12 text-center">
             <p className="text-text-muted text-lg font-medium">{m.news.empty}</p>
             <p className="text-text-faint text-sm mt-2">{m.news.emptyHint}</p>
           </div>
         ) : (
-          <div className="space-y-4">
-            {articles.map((article: any, i: number) => (
-              <Link
-                key={article.id}
-                href={`/news/${article.slug}`}
-                className="group block rounded-xl border border-border bg-surface p-5 hover:border-accent/30 hover:shadow-md transition-all"
-              >
-                <div className="flex items-start gap-4">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-2">
-                      <span className="inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-accent/10 text-accent">
-                        {m.news.badge}
-                      </span>
-                      <span className="text-[11px] text-text-faint">
-                        {article.publishedAt
-                          ? new Date(article.publishedAt).toLocaleDateString(locale === 'lv' ? 'lv-LV' : 'en-US', { month: 'long', day: 'numeric', year: 'numeric' })
-                          : ''}
-                      </span>
+          <div className="grid items-stretch gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {articles.map((post) => {
+              const image = cover(post);
+              return (
+                <Link key={post.id} href={'/news/' + post.slug} prefetch={false}
+                  className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-border-light bg-white transition hover:border-accent hover:shadow-md">
+                  {image && <img src={image} alt="" loading="lazy" referrerPolicy="no-referrer"
+                    className="aspect-video w-full object-cover" />}
+                  <div className="flex flex-1 flex-col p-5">
+                    <time className="text-xs font-semibold text-accent" dateTime={post.publishedAt}>
+                      {new Date(post.publishedAt).toLocaleDateString(locale, { dateStyle: 'long', timeZone: 'Europe/Riga' })}
+                    </time>
+                    <h2 className="my-2 text-xl font-bold leading-snug break-words group-hover:text-accent">{post.title}</h2>
+                    {post.excerpt && <p className="mb-3 line-clamp-3 text-sm text-text-muted break-words">{post.excerpt}</p>}
+                    <div className="mt-auto flex items-center gap-1.5 pt-4 text-xs tabular-nums text-text-faint">
+                      <Eye size={15} aria-hidden /><span className="sr-only">{m.news.views}</span>{post.views}
+                      <Heart size={14} className="ml-3" aria-hidden /><span className="sr-only">{m.news.like}</span>{post.likes}
+                      <MessageCircle size={14} className="ml-3" aria-hidden /><span className="sr-only">{m.news.comments}</span>{post.comments}
                     </div>
-                    <h2 className={`font-heading font-bold group-hover:text-accent transition-colors leading-snug ${
-                      i === 0 ? 'text-xl' : 'text-base'
-                    }`}>
-                      {article.title}
-                    </h2>
-                    {article.excerpt && (
-                      <p className="mt-2 text-sm text-text-muted line-clamp-2 leading-relaxed">{article.excerpt}</p>
-                    )}
                   </div>
-                  <svg className="w-4 h-4 text-text-faint group-hover:text-accent transition-colors shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                  </svg>
-                </div>
-              </Link>
-            ))}
+                </Link>
+              );
+            })}
           </div>
         )}
       </div>
