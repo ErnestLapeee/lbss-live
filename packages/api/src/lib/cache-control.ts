@@ -2,6 +2,7 @@
 export function cacheControlForPublicPath(url: string): string {
   const path = url.split('?')[0] ?? url;
 
+  if (path.startsWith('/api/public/articles')) return 'no-store';
   if (path.startsWith('/api/public/games/')) {
     return 'no-store';
   }
@@ -10,8 +11,7 @@ export function cacheControlForPublicPath(url: string): string {
   }
   if (
     path.startsWith('/api/public/seasons') ||
-    path.startsWith('/api/public/teams') ||
-    path.startsWith('/api/public/articles')
+    path.startsWith('/api/public/teams')
   ) {
     return 'public, max-age=120, stale-while-revalidate=300';
   }

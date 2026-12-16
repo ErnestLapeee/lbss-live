@@ -24,6 +24,7 @@ import {
   licenses,
   payments,
   articles,
+  articleComments, articleLikes, siteTraffic,
   users,
   playoffs,
   playoffSeries,
@@ -36,7 +37,7 @@ import {
 } from '../../db/schema/index.js';
 import { InvalidBackup, restoreFullBackup, type BackupPayload } from '../../services/backup-restore.js';
 
-const BACKUP_VERSION = 4;
+const BACKUP_VERSION = 5;
 
 function jsonReplacer(_key: string, value: unknown): unknown {
   if (typeof value === 'bigint') return value.toString();
@@ -92,6 +93,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         licensesData,
         paymentsData,
         articlesData,
+        commentsData, likesData, trafficData,
         usersData,
         playoffsData,
         playoffSeriesData,
@@ -121,6 +123,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
         tx.select().from(licenses),
         tx.select().from(payments),
         tx.select().from(articles),
+        tx.select().from(articleComments), tx.select().from(articleLikes), tx.select().from(siteTraffic),
         tx.select({
           id: users.id,
           email: users.email,
@@ -163,6 +166,7 @@ export async function adminBackupRoutes(app: FastifyInstance) {
           licenses: licensesData,
           payments: paymentsData,
           articles: articlesData,
+          articleComments: commentsData, articleLikes: likesData, siteTraffic: trafficData,
           users: usersData,
           statRecomputeBackups: archivedBackups,
           statRecomputeAudits: archivedAudits,

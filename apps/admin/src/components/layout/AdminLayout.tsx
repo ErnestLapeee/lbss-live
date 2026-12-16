@@ -12,8 +12,12 @@ const sidebarItems = [
   { label: 'Teams', href: '/teams' },
   { label: 'Players', href: '/players' },
   { label: 'Games', href: '/games' },
+  { label: 'Media', href: '/media' },
+  { label: 'Analytics', href: '/analytics' },
   { label: 'Users', href: '/users' },
 ];
+
+const adminOnly = ['/users', '/media', '/analytics'];
 
 export function AdminLayout() {
   const location = useLocation();
@@ -25,14 +29,14 @@ export function AdminLayout() {
   const [navOpen, setNavOpen] = useState(false);
 
   const isScorer = user?.role === 'statistician';
-  const navItems = isScorer ? sidebarItems.filter((item) => item.href === '/games') : sidebarItems.filter(item => item.href !== '/users' || user?.role === 'admin');
+  const navItems = isScorer ? sidebarItems.filter((item) => item.href === '/games') : sidebarItems.filter(item => !adminOnly.includes(item.href) || user?.role === 'admin');
 
   useEffect(() => {
     setNavOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
-    if (user?.role !== 'admin' && location.pathname.startsWith('/users')) {
+    if (user?.role !== 'admin' && adminOnly.some(path => location.pathname.startsWith(path))) {
       navigate('/games', { replace: true });
       return;
     }
@@ -131,7 +135,7 @@ export function AdminLayout() {
             </h2>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3 lg:justify-end">
-            <label className="flex min-w-0 w-full flex-col gap-1 sm:w-auto sm:max-w-xs sm:flex-row sm:items-center sm:gap-2">
+            {!['/analytics', '/media'].includes(location.pathname) && <label className="flex min-w-0 w-full flex-col gap-1 sm:w-auto sm:max-w-xs sm:flex-row sm:items-center sm:gap-2">
               <span className="shrink-0 text-xs font-medium text-text-muted sm:text-sm">Season</span>
               <div className="flex min-w-0 w-full flex-col gap-1.5">
                 <div className="flex min-w-0 items-stretch gap-2">
@@ -172,7 +176,7 @@ export function AdminLayout() {
                   <p className="text-xs leading-snug text-red-600">{seasonsError}</p>
                 )}
               </div>
-            </label>
+            </label>}
             <span className="hidden max-w-[10rem] truncate text-sm text-text-muted sm:inline md:max-w-[14rem]">
               {user?.displayName || user?.email || 'Admin'}
             </span>

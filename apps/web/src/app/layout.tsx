@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
+import { Traffic } from '@/components/traffic';
 import { SiteHeader } from '@/components/layout/site-header';
 import { ApiBaseProvider } from '@/lib/api-context';
 import { LocaleProvider } from '@/lib/i18n/locale-context';
@@ -39,6 +40,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       >
         <ApiBaseProvider apiBase={apiBase}>
           <LocaleProvider initialLocale={locale}>
+            <Traffic />
             <SiteHeader />
             <main className="flex-1">{children}</main>
           </LocaleProvider>

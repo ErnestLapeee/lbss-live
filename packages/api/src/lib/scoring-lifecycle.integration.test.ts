@@ -872,8 +872,16 @@ if (!TEST_DB_URL) {
         gameId: fx.game.id, editorId: fx.adminUser.id,
         changes: [{ kind: 'batting', playerId: fx.awayPlayers[0], teamId: fx.awayTeam.id, field: 'rbi', before: 0, after: 1 }],
       }).returning();
+      const [story] = await db.insert(schema.articles).values({ title: 'News', content: 'LBSS', slug: randomUUID() }).returning();
+      const visitor = randomUUID();
+      await db.insert(schema.articleComments).values({ id: 8, articleId: story.id, name: 'Joe', message: 'Hi!' });
+      await db.insert(schema.articleLikes).values({ articleId: story.id, visitor });
+      await db.insert(schema.siteTraffic).values({ day: '2021-08-15', section: 'news', source: 'Bing', views: 7, visits: 4 });
       const backup = (await download()).json();
-      assert.equal(backup.version, 4);
+      assert.equal(backup.version, 5);
+      const missingMedia = structuredClone(backup);
+      delete missingMedia.data.articleLikes;
+      assert.equal((await restore(missingMedia)).statusCode, 400);
       assert.equal(backup.data.users.length, 1, 'restore test requires an isolated database');
       const incomplete = structuredClone(backup);
       delete incomplete.data.gameStatEdits;
@@ -903,9 +911,84 @@ if (!TEST_DB_URL) {
       assert.equal(restoredGame.bookRevision, 'op:test-retry-id');
       const [restoredPlayer] = await db.select().from(players).where(eq(players.id, fx.awayPlayers[0]));
       assert.equal(restoredPlayer.profileViews, 1942);
+      const [restoredLike] = await db.select().from(schema.articleLikes).where(eq(schema.articleLikes.articleId, story.id));
+      assert.equal(restoredLike.visitor, visitor);
+      const [restoredComment] = await db.select().from(schema.articleComments).where(eq(schema.articleComments.id, 8));
+      assert.equal(restoredComment.approved, false);
+      const [restoredDay] = await db.select().from(schema.siteTraffic).where(eq(schema.siteTraffic.day, '2021-08-15'));
+      assert.equal(restoredDay.views, 7);
+      await db.delete(schema.articles).where(eq(schema.articles.id, story.id));
       const [admin] = await db.select().from(users).where(eq(users.id, fx.adminUser.id));
       assert.equal(admin.passwordHash, fx.adminUser.passwordHash);
     } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
+  test('media stays private until publication, records aggregate visits and gates discussion', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const admin = '/api/admin/articles';
+    const feed = '/api/public/articles';
+    const send = (payload: object) => app.inject({ method: 'POST', url: feed + '/community', payload });
+    const create = (payload: object) => app.inject({ method: 'POST', url: admin, headers, payload });
+    const stats = () => app.inject({ method: 'GET', url: admin + '/analytics', headers });
+    try {
+      assert.equal((await app.inject(admin + '/analytics')).statusCode, 401);
+      assert.equal((await create({ title: 'No content' })).statusCode, 400);
+      assert.equal((await create({ title: 'Link', mediaUrl: 'http://example.org' })).statusCode, 400);
+      const photo = Buffer.from([255, 216, 255, 224, 255, 217]);
+      const draft = await create({ title: 'Ziņas', photo: photo.toString('base64') });
+      assert.equal(draft.statusCode, 201, draft.payload);
+      const { id, slug } = draft.json();
+      const like = { action: 'like', id, visitor: randomUUID(), liked: true };
+      const comment = { action: 'comment', id, name: 'Jo', message: 'Great game!' };
+      const visit = { action: 'visit', source: 'Instagram', section: 'news', entry: true, slug };
+      const view = () => app.inject(feed + '/' + slug);
+      const image = () => app.inject(feed + '/' + id + '/photo');
+      const edit = (payload: object) => app.inject({ method: 'PUT', url: admin + '/' + id, headers, payload });
+      assert.equal((await view()).statusCode, 404);
+      assert.equal((await image()).statusCode, 404);
+      assert.equal((await send(like)).statusCode, 404);
+      assert.equal((await send(comment)).statusCode, 404);
+      assert.equal((await send(visit)).json().recorded, false);
+      assert.equal((await edit({ title: 'Updated', isPublished: true })).json().slug, slug);
+      assert.deepEqual((await image()).rawPayload, photo);
+      const totals = async () => {
+        const res = await stats();
+        assert.equal(res.statusCode, 200, res.payload);
+        return res.json().traffic.filter((r: typeof visit) => r.source === visit.source && r.section === visit.section)
+          .reduce((n: number[], r: { views: number; visits: number }) => [n[0] + r.views, n[1] + r.visits], [0, 0]);
+      };
+      const before = await totals();
+      assert.equal((await send({ ...visit, source: 'https://example.com' })).statusCode, 400);
+      await Promise.all([send(visit), send({ ...visit, entry: false }), send(like), send(like)]);
+      assert.deepEqual(await totals(), [before[0] + 2, before[1] + 1]);
+      assert.equal((await send({ ...comment, message: ' ' })).statusCode, 400);
+      assert.equal((await send(comment)).json().pending, true);
+      const res = await view();
+      const post = res.json();
+      assert.equal(post.views, 2);
+      assert.equal(post.likes, 1);
+      assert.equal(post.comments, 0);
+      assert.equal(post.hasPhoto, true);
+      assert.equal(post.photo, undefined);
+      assert.ok(!res.payload.includes(like.visitor) && !res.payload.includes(comment.message));
+      assert.equal((await send({ ...like, liked: false })).json().likes, 0);
+      const [pending] = (await app.inject({ method: 'GET', url: admin + '/' + id + '/comments', headers })).json();
+      const mod = admin + '/comments/' + pending.id;
+      assert.equal((await app.inject({ method: 'POST', url: mod + '/approve', headers })).statusCode, 200);
+      assert.equal((await view()).json().discussion[0].message, comment.message);
+      await app.inject({ method: 'DELETE', url: mod, headers });
+      assert.equal((await view()).json().comments, 0);
+      await edit({ isPublished: false });
+      assert.equal((await image()).statusCode, 404);
+      assert.equal((await view()).statusCode, 404);
+      await db.update(users).set({ role: 'statistician' }).where(eq(users.id, fx.adminUser.id));
+      assert.equal((await stats()).statusCode, 403);
+    } finally {
+      await db.delete(schema.articles).where(eq(schema.articles.authorId, fx.adminUser.id));
       try { await fx.cleanup(); } finally { await app.close(); }
     }
   });

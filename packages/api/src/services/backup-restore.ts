@@ -21,6 +21,7 @@ import {
   licenses,
   payments,
   articles,
+  articleComments, articleLikes, siteTraffic,
   users,
   playoffs,
   playoffSeries,
@@ -55,6 +56,9 @@ export interface BackupPayload {
     standings: Record<string, unknown>[];
     licenses: Record<string, unknown>[];
     payments: Record<string, unknown>[];
+    articleComments?: Record<string, unknown>[];
+    articleLikes?: Record<string, unknown>[];
+    siteTraffic?: Record<string, unknown>[];
     articles: Record<string, unknown>[];
     users: Record<string, unknown>[];
     playoffs: Record<string, unknown>[];
@@ -90,6 +94,9 @@ TRUNCATE TABLE
   player_seasons,
   league_teams,
   leagues,
+  article_comments,
+  article_likes,
+  site_traffic,
   articles,
   sessions,
   users,
@@ -112,6 +119,7 @@ const SERIAL_TABLES = [
   'players',
   'users',
   'articles',
+  'article_comments',
   'player_seasons',
   'player_accolades',
   'licenses',
@@ -236,8 +244,8 @@ const statChanges = z.array(z.object({
 })).min(1).max(10_000);
 
 export function validateBackupTables(payload: BackupPayload) {
-  if (![2, 3, 4].includes(payload.version) || !payload.data || typeof payload.data !== 'object') {
-    throw new InvalidBackup('Expected an LBSS version 2, 3 or 4 backup.');
+  if (![2, 3, 4, 5].includes(payload.version) || !payload.data || typeof payload.data !== 'object') {
+    throw new InvalidBackup('Expected an LBSS version 2, 3, 4 or 5 backup.');
   }
   const required = [
     'seasons', 'leagues', 'teams', 'leagueTeams', 'players', 'playerSeasons', 'games',
@@ -246,7 +254,9 @@ export function validateBackupTables(payload: BackupPayload) {
     'licenses', 'payments', 'articles', 'users', 'playoffs', 'playoffSeries',
   ] as const;
   const optional = ['teamLogos', 'playerAccolades', 'statRecomputeBackups', 'statRecomputeAudits', 'gameStatEdits', 'scoringClientOps'] as const;
-  for (const key of [...required, ...optional.filter(key => payload.version >= 4 || key in payload.data)]) {
+  const media = ['articleComments', 'articleLikes', 'siteTraffic'] as const;
+  for (const key of [...required, ...optional.filter(key => payload.version >= 4 || key in payload.data),
+    ...media.filter(key => payload.version >= 5 || key in payload.data)]) {
     const rows = payload.data[key];
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
       throw new InvalidBackup('Missing or invalid backup table ' + key + '.');
@@ -345,6 +355,9 @@ export async function restoreFullBackup(
   await insertRows(tx, statRecomputeAudits, rowsForInsert(d.statRecomputeAudits));
 
   await insertRows(tx, articles, rowsForInsert(d.articles));
+  await insertRows(tx, articleComments, rowsForInsert(d.articleComments));
+  await insertRows(tx, articleLikes, rowsForInsert(d.articleLikes));
+  await insertRows(tx, siteTraffic, rowsForInsert(d.siteTraffic));
   await insertRows(tx, playerSeasons, rowsForInsert(d.playerSeasons));
   await insertRows(tx, licenses, rowsForInsert(d.licenses));
   await insertRows(tx, payments, rowsForInsert(d.payments));

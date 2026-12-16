@@ -22,7 +22,7 @@ function upstreamFetchOptions(path: string[], searchParams: URLSearchParams): Re
   if (p.startsWith('public/stats/') || p.startsWith('public/standings')) {
     return { next: { revalidate: 60 } };
   }
-  if (p.startsWith('public/seasons') || p.startsWith('public/teams') || p.startsWith('public/articles')) {
+  if (p.startsWith('public/seasons') || p.startsWith('public/teams')) {
     return { next: { revalidate: 120 } };
   }
   if (p === 'public/games') {
@@ -43,7 +43,7 @@ function responseCacheControl(path: string[], searchParams: URLSearchParams): st
   if (p.startsWith('public/stats/') || p.startsWith('public/standings')) {
     return 'public, max-age=60, stale-while-revalidate=120';
   }
-  if (p.startsWith('public/seasons') || p.startsWith('public/teams') || p.startsWith('public/articles')) {
+  if (p.startsWith('public/seasons') || p.startsWith('public/teams')) {
     return 'public, max-age=120, stale-while-revalidate=300';
   }
   if (p === 'public/games') {
