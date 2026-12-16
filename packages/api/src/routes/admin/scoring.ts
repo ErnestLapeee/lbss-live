@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import { positiveId } from '../../lib/positive-id.js';
 import { db } from '../../db/index.js';
 import {
   games,
@@ -909,20 +910,14 @@ export async function adminScoringRoutes(app: FastifyInstance) {
   // ── GET /:gameId/roster ── Available players for lineup
   app.get<{ Params: { gameId: string } }>('/:gameId/roster', async (request, reply) => {
     try {
-      const gameId = parseInt(request.params.gameId, 10);
-      const game = await getGameCore(gameId);
+      const gameId = positiveId(request.params.gameId);
+      if (!gameId) return reply.status(400).send({ message: 'Invalid game id' });
+      const [game] = await db.select({
+        homeTeamId: games.homeTeamId, awayTeamId: games.awayTeamId, seasonId: leagues.seasonId,
+      }).from(games).innerJoin(leagues, eq(games.leagueId, leagues.id)).where(eq(games.id, gameId));
       if (!game) return reply.status(404).send({ message: 'Game not found' });
 
-      // Get players on each team's roster for THIS game’s season, with license status.
-      // A player can appear for the same team in multiple seasons; we only want the season that matches the league.
-      const [league] = await db
-        .select({ seasonId: leagues.seasonId })
-        .from(leagues)
-        .where(eq(leagues.id, game.leagueId))
-        .limit(1);
-
-      const seasonId = league?.seasonId ?? null;
-
+      const showPayment = request.user?.role === 'admin' || request.user?.role === 'league_official';
       const rosterQuery = await db
         .select({
           playerId: playerSeasons.playerId,
@@ -931,7 +926,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
           lastName: players.lastName,
           bats: players.bats,
           jerseyNumber: playerSeasons.jerseyNumber,
-          licensePaid: licenses.paymentStatus,
+          ...(showPayment ? { licensePaid: licenses.paymentStatus } : {}),
         })
         .from(playerSeasons)
         .innerJoin(players, eq(playerSeasons.playerId, players.id))
@@ -945,7 +940,7 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         .where(
           and(
             sql`${playerSeasons.teamId} IN (${game.homeTeamId}, ${game.awayTeamId})`,
-            seasonId != null ? eq(playerSeasons.seasonId, seasonId) : sql`true`,
+            eq(playerSeasons.seasonId, game.seasonId),
           ),
         );
 
@@ -1089,7 +1084,6 @@ export async function adminScoringRoutes(app: FastifyInstance) {
         firstName,
         lastName,
         jerseyNumber: jerseyNumber ?? undefined,
-        licensePaid: 'unpaid',
       });
     } catch (err) {
       request.log.error(err);

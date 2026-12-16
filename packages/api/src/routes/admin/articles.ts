@@ -3,9 +3,11 @@ import { audienceReport, reportQuery } from '../../services/audience-report.js';
 import { desc, eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
+import { requireAdministrator } from '../../middleware/auth.js';
 import { db } from '../../db/index.js';
 import { articles, articleComments } from '../../db/schema/index.js';
-import { postFields, positiveId } from '../../lib/media.js';
+import { postFields } from '../../lib/media.js';
+import { positiveId } from '../../lib/positive-id.js';
 import { slugify } from '../../utils/slugify.js';
 
 const https = z.string().trim().url().refine(value => {
@@ -31,9 +33,7 @@ const hasContent = (post: z.infer<typeof fields>) =>
   Boolean(post.content || post.photo || post.mediaUrl || post.coverImageUrl);
 
 export async function adminArticlesRoutes(app: FastifyInstance) {
-  app.addHook('preHandler', async (request, reply) => {
-    if (request.user?.role !== 'admin') return reply.code(403).send({ message: 'Administrator access required.' });
-  });
+  app.addHook('onRequest', requireAdministrator);
 
   app.get('/', async () => db.select({
     ...postFields, isPublished: articles.isPublished,

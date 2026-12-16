@@ -1,4 +1,5 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
+import { sessionKey } from '../lib/session-token.js';
 import { db } from '../db/index.js';
 import { sessions, users } from '../db/schema/index.js';
 import { eq, and, gt, sql } from 'drizzle-orm';
@@ -11,7 +12,7 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
 
   if (request.method === 'POST' && ['/api/admin/auth/login', '/api/admin/auth/logout'].includes(request.routeOptions.url ?? '')) return;
 
-  const sessionId = request.cookies?.session;
+  const sessionId = sessionKey(request.cookies?.session);
   if (!sessionId) {
     return reply.status(401).send({ message: 'Authentication required' });
   }
@@ -30,6 +31,13 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
 
   request.user = user;
   request.sessionId = sessionId;
+}
+
+// Register after requireAuth, before Fastify buffers or parses request bodies.
+export async function requireAdministrator(request: FastifyRequest, reply: FastifyReply) {
+  if (request.user?.role !== 'admin') {
+    return reply.status(403).send({ message: 'Administrator access required.' });
+  }
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { playerProfilePath } from '@/lib/player-profile-nav';
 import { useI18n } from '@/lib/i18n/locale-context';
 
-interface RosterPlayer {
+export interface RosterPlayer {
   playerId: number;
   playerSlug?: string;
   slug?: string;
@@ -14,7 +14,6 @@ interface RosterPlayer {
   bats?: string | null;
   throws?: string | null;
   position?: string | number | null;
-  licensePaid?: string | null;
 }
 
 const POS_LABELS: Record<number, string> = {
@@ -42,7 +41,6 @@ export function RosterTable({ roster, returnTo }: { roster: RosterPlayer[]; retu
             <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">{m.roster.player}</th>
             <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">{m.roster.pos}</th>
             <th title={m.roster.batsThrowsTitle} className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-faint">{m.roster.batsThrows}</th>
-            <th className="px-4 py-3 text-center text-[11px] font-bold uppercase tracking-wider text-text-faint w-16">{m.roster.license}</th>
           </tr>
         </thead>
         <tbody>
@@ -62,10 +60,6 @@ export function RosterTable({ roster, returnTo }: { roster: RosterPlayer[]; retu
                 </td>
                 <td className="px-4 py-3 text-text-muted text-xs font-mono">{posStr}</td>
                 <td className="px-4 py-3 text-text-muted font-mono text-xs">{[p.bats, p.throws].filter(Boolean).join('/') || '—'}</td>
-                <td className="px-4 py-3 text-center">
-                  <span className={`inline-block w-2 h-2 rounded-full ${p.licensePaid === 'paid' ? 'bg-green-500' : 'bg-red-500'}`}
-                    title={p.licensePaid === 'paid' ? m.roster.paid : m.roster.unpaid} />
-                </td>
               </tr>
             );
           })}

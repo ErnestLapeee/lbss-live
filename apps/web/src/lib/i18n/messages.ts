@@ -154,15 +154,13 @@ const en = {
     fallback: 'Team',
     roster: 'Roster',
     noRoster: 'No players on the roster yet.',
+    rosterUnavailable: 'Could not load the roster. Please try again.',
   },
   roster: {
     player: 'Player',
     pos: 'Pos',
     batsThrows: 'B/T',
     batsThrowsTitle: 'Bats / Throws',
-    license: 'License',
-    paid: 'License paid',
-    unpaid: 'License unpaid',
   },
   players: {
     fallback: 'Player',
@@ -601,15 +599,13 @@ const lv: Messages = {
     fallback: 'Komanda',
     roster: 'Sastāvs',
     noRoster: 'Sastāvā spēlētāju vēl nav.',
+    rosterUnavailable: 'Neizdevās ielādēt sastāvu. Mēģini vēlreiz.',
   },
   roster: {
     player: 'Spēlētājs',
     pos: 'Poz.',
     batsThrows: 'S/M',
     batsThrowsTitle: 'Sit / met',
-    license: 'Licence',
-    paid: 'Licence apmaksāta',
-    unpaid: 'Licence nav apmaksāta',
   },
   players: {
     fallback: 'Spēlētājs',

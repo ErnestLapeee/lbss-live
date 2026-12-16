@@ -1,4 +1,6 @@
 import type { FastifyInstance } from 'fastify';
+import { alias } from 'drizzle-orm/pg-core';
+import { positiveId } from '../../lib/positive-id.js';
 import { db } from '../../db/index.js';
 import {
   games,
@@ -51,7 +53,6 @@ function toScoreboardEvent(row: {
   runnersScored: unknown;
   isDeleted: boolean | null;
   createdAt: Date | null;
-  createdBy: number | null;
 }): GameEvent {
   const halfRaw = String(row.half ?? 'top').trim().toLowerCase();
   const scored = Array.isArray(row.runnersScored)
@@ -79,19 +80,16 @@ function toScoreboardEvent(row: {
     runnersScored: scored,
     isDeleted: Boolean(row.isDeleted),
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : '',
-    createdBy: row.createdBy,
+    createdBy: null,
   };
 }
 
-async function leagueCoachPitch(leagueId: number | null | undefined): Promise<boolean> {
-  if (leagueId == null) return false;
-  const [row] = await db
-    .select({ coachPitch: leagues.coachPitch })
-    .from(leagues)
-    .where(eq(leagues.id, leagueId))
-    .limit(1);
-  return row?.coachPitch === true;
-}
+const homeClub = alias(teams, 'home_club');
+const awayClub = alias(teams, 'away_club');
+const clubFields = {
+  homeTeamName: homeClub.name, awayTeamName: awayClub.name,
+  homeTeamLogoUrl: homeClub.logoUrl, awayTeamLogoUrl: awayClub.logoUrl,
+};
 
 async function fieldingErrors(ids: number[]) {
   const totals: Record<number, Record<number, number>> = {};
@@ -120,14 +118,14 @@ export async function gamesRoutes(app: FastifyInstance) {
 
       const conditions = [];
       if (seasonId) {
-        const sid = parseInt(seasonId, 10);
-        if (!isNaN(sid)) {
-          conditions.push(sql`${games.leagueId} IN (SELECT id FROM leagues WHERE season_id = ${sid})`);
-        }
+        const sid = positiveId(seasonId);
+        if (!sid) return reply.status(400).send({ message: 'Invalid seasonId' });
+        conditions.push(eq(leagues.seasonId, sid));
       }
       if (leagueId) {
-        const id = parseInt(leagueId, 10);
-        if (!isNaN(id)) conditions.push(eq(games.leagueId, id));
+        const id = positiveId(leagueId);
+        if (!id) return reply.status(400).send({ message: 'Invalid leagueId' });
+        conditions.push(eq(games.leagueId, id));
       }
       if (status) conditions.push(eq(games.status, status));
       if (from) {
@@ -141,6 +139,9 @@ export async function gamesRoutes(app: FastifyInstance) {
 
       const hasOfficialCols = await gamesTableHasOfficialColumns();
       const gameSelect = {
+        ...clubFields,
+        homeTeamShort: homeClub.shortName, awayTeamShort: awayClub.shortName,
+        seasonId: seasons.id, seasonYear: seasons.year, seasonName: seasons.name, leagueName: leagues.name,
         id: games.id,
         leagueId: games.leagueId,
         homeTeamId: games.homeTeamId,
@@ -158,45 +159,13 @@ export async function gamesRoutes(app: FastifyInstance) {
         inningsCount: games.inningsCount,
       };
 
-      const gamesList = conditions.length > 0
-        ? await db.select(gameSelect).from(games).where(and(...conditions)).orderBy(games.scheduledAt)
-        : await db.select(gameSelect).from(games).orderBy(games.scheduledAt);
-
-      // League -> season info for each game
-      const leagueIds = new Set<number>();
-      for (const g of gamesList) leagueIds.add(g.leagueId);
-      const leagueSeasonMap: Record<number, { seasonId: number; seasonYear: number; seasonName: string; leagueName: string }> = {};
-      if (leagueIds.size > 0) {
-        const leagueRows = await db.select({
-          leagueId: leagues.id,
-          leagueName: leagues.name,
-          seasonId: seasons.id,
-          seasonYear: seasons.year,
-          seasonName: seasons.name,
-        })
-          .from(leagues)
-          .innerJoin(seasons, eq(leagues.seasonId, seasons.id))
-          .where(sql`${leagues.id} = ANY(${sqlIntArray([...leagueIds])})`);
-        for (const r of leagueRows) {
-          leagueSeasonMap[r.leagueId] = {
-            seasonId: r.seasonId,
-            seasonYear: r.seasonYear,
-            seasonName: r.seasonName,
-            leagueName: r.leagueName,
-          };
-        }
-      }
-
-      // Collect all team IDs for a single batch query
-      const teamIds = new Set<number>();
-      for (const g of gamesList) { teamIds.add(g.homeTeamId); teamIds.add(g.awayTeamId); }
-      const teamMap: Record<number, { name: string; shortName: string | null; logoUrl: string | null }> = {};
-      if (teamIds.size > 0) {
-        const teamRows = await db.select({ id: teams.id, name: teams.name, shortName: teams.shortName, logoUrl: teams.logoUrl })
-          .from(teams)
-          .where(sql`${teams.id} = ANY(${sqlIntArray([...teamIds])})`);
-        for (const t of teamRows) teamMap[t.id] = { name: t.name, shortName: t.shortName, logoUrl: t.logoUrl };
-      }
+      // Resolve both clubs and the league in the same snapshot as the schedule.
+      const gamesList = await db.select(gameSelect).from(games)
+        .innerJoin(leagues, eq(games.leagueId, leagues.id))
+        .innerJoin(seasons, eq(leagues.seasonId, seasons.id))
+        .innerJoin(homeClub, eq(games.homeTeamId, homeClub.id))
+        .innerJoin(awayClub, eq(games.awayTeamId, awayClub.id))
+        .where(and(...conditions)).orderBy(games.scheduledAt, games.id);
 
       // Batch fetch linescores + game state for live/final games
       const scoredIds = gamesList.filter(g => g.status === 'live' || g.status === 'suspended' || g.status === 'final').map(g => g.id);
@@ -373,8 +342,6 @@ export async function gamesRoutes(app: FastifyInstance) {
       }
 
       const result = gamesList.map(g => {
-        const ht = teamMap[g.homeTeamId];
-        const at = teamMap[g.awayTeamId];
         const ls = linescoreMap[g.id];
         const paddedLines =
           g.status === 'live' || g.status === 'suspended' || g.status === 'final'
@@ -396,22 +363,11 @@ export async function gamesRoutes(app: FastifyInstance) {
         const sv = pitchers.find(p => p.decision === 'S');
         const bases = basesMap[g.id] ?? null;
         const currentBatter = currentBatterMap[g.id] ?? null;
-        const seasonInfo = leagueSeasonMap[g.leagueId];
         const row = g as typeof g & { umpire?: string | null; officialScorer?: string | null };
         return {
           ...g,
           umpire: hasOfficialCols ? row.umpire ?? null : null,
           officialScorer: hasOfficialCols ? row.officialScorer ?? null : null,
-          seasonId: seasonInfo?.seasonId ?? null,
-          seasonYear: seasonInfo?.seasonYear ?? null,
-          seasonName: seasonInfo?.seasonName ?? null,
-          leagueName: seasonInfo?.leagueName ?? null,
-          homeTeamName: ht?.name ?? null,
-          awayTeamName: at?.name ?? null,
-          homeTeamShort: ht?.shortName ?? null,
-          awayTeamShort: at?.shortName ?? null,
-          homeTeamLogoUrl: ht?.logoUrl ?? null,
-          awayTeamLogoUrl: at?.logoUrl ?? null,
           homeLineScore: paddedLines?.homeLineScore ?? null,
           homeSkippedLast: paddedLines?.homeSkippedLast ?? false,
           awayLineScore: paddedLines?.awayLineScore ?? null,
@@ -437,8 +393,8 @@ export async function gamesRoutes(app: FastifyInstance) {
   // GET /:id - get game details with team names
   app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
     try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) {
+      const id = positiveId(request.params.id);
+      if (!id) {
         return reply.status(400).send({ message: 'Invalid game id' });
       }
 
@@ -463,11 +419,17 @@ export async function gamesRoutes(app: FastifyInstance) {
           currentOuts: games.currentOuts,
           isFinalized: games.isFinalized,
           finalizedAt: games.finalizedAt,
-          finalizedBy: games.finalizedBy,
+          ...clubFields,
+          homeTeamSlug: homeClub.slug, awayTeamSlug: awayClub.slug,
+          homeTeamShortName: homeClub.shortName, awayTeamShortName: awayClub.shortName,
+          coachPitch: leagues.coachPitch,
           createdAt: games.createdAt,
           updatedAt: games.updatedAt,
         })
         .from(games)
+        .innerJoin(leagues, eq(games.leagueId, leagues.id))
+        .innerJoin(homeClub, eq(games.homeTeamId, homeClub.id))
+        .innerJoin(awayClub, eq(games.awayTeamId, awayClub.id))
         .where(eq(games.id, id))
         .limit(1);
 
@@ -482,34 +444,12 @@ export async function gamesRoutes(app: FastifyInstance) {
         officialScorer: hasOfficialCols ? gr.officialScorer ?? null : null,
       };
 
-      const teamRows = await db
-        .select({
-          id: teams.id,
-          name: teams.name,
-          slug: teams.slug,
-          shortName: teams.shortName,
-          logoUrl: teams.logoUrl,
-        })
-        .from(teams)
-        .where(inArray(teams.id, [game.homeTeamId, game.awayTeamId]));
-      const teamById = new Map(teamRows.map((t) => [t.id, t]));
-      const homeTeam = teamById.get(game.homeTeamId);
-      const awayTeam = teamById.get(game.awayTeamId);
-
       const errors = game.status === 'final' ? (await fieldingErrors([id]))[id] : undefined;
       return reply.send({
         ...game,
         homeTeamErrors: game.status === 'final' ? (errors?.[game.homeTeamId] ?? 0) : null,
         awayTeamErrors: game.status === 'final' ? (errors?.[game.awayTeamId] ?? 0) : null,
-        homeTeamName: homeTeam?.name ?? null,
-        awayTeamName: awayTeam?.name ?? null,
-        homeTeamSlug: homeTeam?.slug ?? null,
-        awayTeamSlug: awayTeam?.slug ?? null,
-        homeTeamShortName: homeTeam?.shortName ?? null,
-        awayTeamShortName: awayTeam?.shortName ?? null,
-        homeTeamLogoUrl: homeTeam?.logoUrl ?? null,
-        awayTeamLogoUrl: awayTeam?.logoUrl ?? null,
-        coachPitch: await leagueCoachPitch(game.leagueId),
+        coachPitch: game.coachPitch === true,
       });
     } catch (err) {
       request.log.error(err);
@@ -520,8 +460,8 @@ export async function gamesRoutes(app: FastifyInstance) {
   // GET /:id/boxscore - get batting stats for all players in this game
   app.get<{ Params: { id: string } }>('/:id/boxscore', async (request, reply) => {
     try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) {
+      const id = positiveId(request.params.id);
+      if (!id) {
         return reply.status(400).send({ message: 'Invalid game id' });
       }
 
@@ -632,8 +572,8 @@ export async function gamesRoutes(app: FastifyInstance) {
   // GET /:id/events - get all non-deleted events for this game, ordered by eventNumber
   app.get<{ Params: { id: string } }>('/:id/events', async (request, reply) => {
     try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) {
+      const id = positiveId(request.params.id);
+      if (!id) {
         return reply.status(400).send({ message: 'Invalid game id' });
       }
 
@@ -646,9 +586,8 @@ export async function gamesRoutes(app: FastifyInstance) {
 
   // GET /:id/situation — live scorebug: score, count, bases, logos, and the current pitcher and batter.
   app.get<{ Params: { id: string } }>('/:id/situation', async (request, reply) => {
-    const rawId = request.params.id;
-    const id = Number(rawId);
-    if (!/^[1-9]\d*$/.test(rawId) || !Number.isInteger(id) || id > 2147483647) {
+    const id = positiveId(request.params.id);
+    if (!id) {
       return reply.status(400).send({ message: 'Invalid game id' });
     }
 
@@ -724,7 +663,6 @@ export async function gamesRoutes(app: FastifyInstance) {
             runnersScored: gameEvents.runnersScored,
             isDeleted: gameEvents.isDeleted,
             createdAt: gameEvents.createdAt,
-            createdBy: gameEvents.createdBy,
           })
           .from(gameEvents)
           .where(and(eq(gameEvents.gameId, id), eq(gameEvents.isDeleted, false)))
@@ -836,8 +774,8 @@ export async function gamesRoutes(app: FastifyInstance) {
   // GET /:id/lineups - get lineups with player names
   app.get<{ Params: { id: string } }>('/:id/lineups', async (request, reply) => {
     try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
+      const id = positiveId(request.params.id);
+      if (!id) return reply.status(400).send({ message: 'Invalid game id' });
 
       const lineupRows = await db
         .select({
@@ -873,17 +811,8 @@ export async function gamesRoutes(app: FastifyInstance) {
   // GET /:id/pitching-boxscore - pitching stats for this game
   app.get<{ Params: { id: string } }>('/:id/pitching-boxscore', async (request, reply) => {
     try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
-
-      const [boxGame] = await db
-        .select({ leagueId: games.leagueId })
-        .from(games)
-        .where(eq(games.id, id))
-        .limit(1);
-      if (boxGame && await leagueCoachPitch(boxGame.leagueId)) {
-        return reply.send([]);
-      }
+      const id = positiveId(request.params.id);
+      if (!id) return reply.status(400).send({ message: 'Invalid game id' });
 
       const stats = await db
         .select({
@@ -919,7 +848,9 @@ export async function gamesRoutes(app: FastifyInstance) {
         })
         .from(playerGamePitching)
         .innerJoin(players, eq(playerGamePitching.playerId, players.id))
-        .where(eq(playerGamePitching.gameId, id));
+        .innerJoin(games, eq(games.id, playerGamePitching.gameId))
+        .innerJoin(leagues, eq(leagues.id, games.leagueId))
+        .where(and(eq(playerGamePitching.gameId, id), sql`${leagues.coachPitch} IS NOT TRUE`));
 
       return reply.send(stats);
     } catch (err) {
@@ -931,8 +862,8 @@ export async function gamesRoutes(app: FastifyInstance) {
   // GET /:id/fielding-boxscore - fielding stats for this game (errors, PB, etc.)
   app.get<{ Params: { id: string } }>('/:id/fielding-boxscore', async (request, reply) => {
     try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
+      const id = positiveId(request.params.id);
+      if (!id) return reply.status(400).send({ message: 'Invalid game id' });
 
       const stats = await db
         .select({
@@ -962,8 +893,8 @@ export async function gamesRoutes(app: FastifyInstance) {
   // GET /:id/linescore - compute per-inning linescore from events
   app.get<{ Params: { id: string } }>('/:id/linescore', async (request, reply) => {
     try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
+      const id = positiveId(request.params.id);
+      if (!id) return reply.status(400).send({ message: 'Invalid game id' });
 
       const evts = await db
         .select({
@@ -992,8 +923,8 @@ export async function gamesRoutes(app: FastifyInstance) {
   // GET /:id/season-context - get season batting/pitching averages for all players in this game
   app.get<{ Params: { id: string } }>('/:id/season-context', async (request, reply) => {
     try {
-      const id = parseInt(request.params.id, 10);
-      if (isNaN(id)) return reply.status(400).send({ message: 'Invalid game id' });
+      const id = positiveId(request.params.id);
+      if (!id) return reply.status(400).send({ message: 'Invalid game id' });
 
       const [joined] = await db
         .select({ seasonId: leagues.seasonId })

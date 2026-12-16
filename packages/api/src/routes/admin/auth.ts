@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { hash, verify, argon2id } from 'argon2';
-import { nanoid } from 'nanoid';
+import { newSession, sessionKey } from '../../lib/session-token.js';
 import { db } from '../../db/index.js';
 import { users, sessions } from '../../db/schema/index.js';
 import { eq, and, lt, sql } from 'drizzle-orm';
@@ -57,9 +57,8 @@ export async function authRoutes(app: FastifyInstance) {
         return reply.status(403).send({ message: 'This account does not have admin access.' });
       }
 
-      const sessionId = nanoid(40);
-      const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() + SESSION_DAYS);
+      const { token, id: sessionId } = newSession();
+      const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000);
 
       // Recheck identity after verification. Account changes also lock this row.
       const created = await db.transaction(async (tx) => {
@@ -67,7 +66,7 @@ export async function authRoutes(app: FastifyInstance) {
           .where(and(eq(users.id, user.id), eq(users.isActive, true), eq(users.email, user.email),
             eq(users.passwordHash, user.passwordHash), eq(users.role, user.role!))).for('share');
         if (!current) return false;
-        const old = request.cookies?.session;
+        const old = sessionKey(request.cookies?.session);
         if (old) await tx.delete(sessions).where(eq(sessions.id, old));
         await tx.insert(sessions).values({ id: sessionId, userId: user.id, expiresAt });
         await tx.delete(sessions).where(lt(sessions.expiresAt, new Date()));
@@ -75,7 +74,7 @@ export async function authRoutes(app: FastifyInstance) {
       });
       if (!created) return reply.status(401).send({ message: 'Account changed. Sign in again.' });
 
-      reply.setCookie('session', sessionId, {
+      reply.setCookie('session', token, {
         httpOnly: true,
         sameSite: 'lax',
         secure: true,
@@ -102,7 +101,7 @@ export async function authRoutes(app: FastifyInstance) {
   // POST /logout - delete session, clear cookie
   app.post('/logout', async (request, reply) => {
     try {
-      const sessionId = request.cookies?.session;
+      const sessionId = sessionKey(request.cookies?.session);
       if (sessionId) {
         await db.delete(sessions).where(eq(sessions.id, sessionId));
       }

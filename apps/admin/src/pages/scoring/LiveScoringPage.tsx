@@ -548,6 +548,7 @@ function ScoringSession({ gameIdStr }: { gameIdStr?: string }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isScorer = user?.role === 'statistician';
+  const showPayments = user?.role === 'admin' || user?.role === 'league_official';
   const gameId = Number(gameIdStr);
 
   const [game, setGame] = useState<GameData | null>(null);
@@ -2443,9 +2444,9 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                       <span className="min-w-0 flex-1 truncate">
                         {`${p.firstName} ${p.lastName}`.trim()}
                       </span>
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${p.licensePaid === 'paid' ? 'bg-green-500' : 'bg-red-500'}`}
-                      />
+                      {showPayments && p.licensePaid !== undefined && (
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${p.licensePaid === 'paid' ? 'bg-green-500' : 'bg-red-500'}`} />
+                      )}
                     </button>
                   </div>
                 ))}
@@ -2532,7 +2533,7 @@ function needsRunnerAdvanceErrorFieldingPrompt(
                             onSaved={applyJerseyToRosters}
                           />
                         )}
-                        {player && (
+                        {showPayments && player?.licensePaid !== undefined && (
                           <span
                             className={`h-2 w-2 shrink-0 rounded-full ${player.licensePaid === 'paid' ? 'bg-green-500' : 'bg-red-500'}`}
                           />
