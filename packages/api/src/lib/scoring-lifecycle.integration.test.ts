@@ -935,7 +935,7 @@ if (!TEST_DB_URL) {
 
   test('media stays private until publication, records aggregate visits and gates discussion', async () => {
     const fx = await createFixture();
-    const app = await buildApp();
+    const app = await buildApp({ visitorAnalytics: true });
     const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
     const admin = '/api/admin/articles';
     const feed = '/api/public/articles';
@@ -1001,9 +1001,25 @@ if (!TEST_DB_URL) {
     }
   });
 
+  test('paused analytics refuses visits from older clients and hides reports', async () => {
+    const fx = await createFixture();
+    const app = await buildApp({ visitorAnalytics: false });
+    try {
+      const visit = randomUUID();
+      const response = await app.inject({ method: 'POST', url: '/api/public/articles/community',
+        payload: { action: 'visit', source: 'Google', section: 'home', entry: true, visit, event: randomUUID(), device: 'Small' } });
+      assert.deepEqual(response.json(), { recorded: false });
+      assert.equal((await db.select().from(schema.audienceEvents).where(eq(schema.audienceEvents.visit, visit))).length, 0);
+      const report = await app.inject({ method: 'GET', url: '/api/admin/articles/analytics', headers: { cookie: fx.cookie } });
+      assert.equal(report.statusCode, 404);
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
   test('analytics filters by country and Riga dates, resolves records and keeps session paths private', async () => {
     const fx = await createFixture();
-    const app = await buildApp();
+    const app = await buildApp({ visitorAnalytics: true });
     const base = '/api/admin/articles/analytics';
     const headers = { cookie: fx.cookie };
     const get = (query: string) => app.inject({ method: 'GET', url: base + '?' + query, headers });

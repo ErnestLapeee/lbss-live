@@ -1,5 +1,6 @@
 'use client';
 
+import { VISITOR_ANALYTICS } from '@lbss/shared';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { community, consentKey, forgetSession, visitEvent } from '@/lib/community';
@@ -12,6 +13,7 @@ export function useTrafficTab(tab: string) {
   const path = usePathname();
   const previous = useRef({ path, tab });
   useEffect(() => {
+    if (!VISITOR_ANALYTICS) return;
     const before = previous.current;
     previous.current = { path, tab };
     if (before.path === path && before.tab !== tab) {

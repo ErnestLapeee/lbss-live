@@ -1,3 +1,4 @@
+import { VISITOR_ANALYTICS } from '@lbss/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Eye, Heart, MessageCircle } from 'lucide-react';
@@ -38,8 +39,8 @@ export default async function MediaPage() {
                       <h2 className="mt-1 break-words font-bold leading-snug group-hover:text-accent sm:text-lg">{post.title}</h2>
                       {post.excerpt && <p className="mt-1 line-clamp-2 break-words text-sm text-text-muted">{post.excerpt}</p>}
                       <div className="mt-2 flex items-center gap-1 text-xs tabular-nums text-text-muted">
-                        <Eye size={14} aria-hidden /><span className="sr-only">{m.media.views}</span>{post.views}
-                        <Heart size={13} className="ml-3" aria-hidden /><span className="sr-only">{m.media.like}</span>{post.likes}
+                        {VISITOR_ANALYTICS && <><Eye size={14} aria-hidden /><span className="sr-only">{m.media.views}</span>{post.views}</>}
+                        <Heart size={13} className={VISITOR_ANALYTICS ? "ml-3" : undefined} aria-hidden /><span className="sr-only">{m.media.like}</span>{post.likes}
                         <MessageCircle size={13} className="ml-3" aria-hidden /><span className="sr-only">{m.media.comments}</span>{post.comments}
                       </div>
                     </div>

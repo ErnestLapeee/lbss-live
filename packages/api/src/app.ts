@@ -1,3 +1,4 @@
+import { VISITOR_ANALYTICS } from '@lbss/shared';
 import Fastify from 'fastify';
 import { sql } from 'drizzle-orm';
 import { db } from './db/index.js';
@@ -34,7 +35,7 @@ function parsePositiveIntId(raw: unknown): number | null {
   return n;
 }
 
-export async function buildApp() {
+export async function buildApp({ visitorAnalytics = VISITOR_ANALYTICS }: { visitorAnalytics?: boolean } = {}) {
   await ensureOptionalSchemaColumns();
 
   // One trusted hop: Railway's proxy. Trusting the whole chain would let a visitor pick their own client address.
@@ -64,6 +65,7 @@ export async function buildApp() {
       },
     },
   });
+  app.decorate('visitorAnalytics', visitorAnalytics);
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'no-referrer');

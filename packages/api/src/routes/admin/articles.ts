@@ -42,6 +42,7 @@ export async function adminArticlesRoutes(app: FastifyInstance) {
   }).from(articles).orderBy(desc(articles.updatedAt), desc(articles.id)));
 
   app.get('/analytics', async (request, reply) => {
+    if (!app.visitorAnalytics) return reply.callNotFound();
     const parsed = reportQuery.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ message: 'Choose a valid date range and country.' });
     return audienceReport(parsed.data);

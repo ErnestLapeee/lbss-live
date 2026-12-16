@@ -1,3 +1,4 @@
+import { VISITOR_ANALYTICS } from '@lbss/shared';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AdminSeasonProvider } from './context/AdminSeasonContext';
 import { AdminLayout } from './components/layout/AdminLayout';
@@ -55,7 +56,7 @@ export function App() {
             <Route path="players" element={<PlayersPage />} />
             {user?.role === 'admin' && (
               <>
-                <Route path="analytics" element={<AnalyticsPage />} />
+                {VISITOR_ANALYTICS && <Route path="analytics" element={<AnalyticsPage />} />}
                 <Route path="media" element={<MediaPage />} />
                 <Route path="users" element={<UsersPage />} />
               </>
