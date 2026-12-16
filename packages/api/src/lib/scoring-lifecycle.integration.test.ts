@@ -954,6 +954,10 @@ if (!TEST_DB_URL) {
       const comment = { action: 'comment', id, name: 'Jo', message: 'Great game!' };
       const visit = { action: 'visit', source: 'Instagram', section: 'news', entry: true, slug };
       const view = () => app.inject(feed + '/' + slug);
+      const key = randomUUID();
+      const countView = (op: string = key) => app.inject({ method: 'POST', url: feed + '/' + id + '/views',
+        headers: { 'x-lbss-view-id': op } });
+      assert.equal((await countView()).statusCode, 404);
       const image = () => app.inject(feed + '/' + id + '/photo');
       const edit = (payload: object) => app.inject({ method: 'PUT', url: admin + '/' + id, headers, payload });
       assert.equal((await view()).statusCode, 404);
@@ -970,6 +974,12 @@ if (!TEST_DB_URL) {
           .reduce((n: number[], r: { views: number; visits: number }) => [n[0] + r.views, n[1] + r.visits], [0, 0]);
       };
       const before = await totals();
+      assert.equal((await view()).json().views, 0);
+      assert.equal((await countView('invalid')).statusCode, 400);
+      const retries = await Promise.all([countView(), countView(), countView()]);
+      for (const result of retries) assert.deepEqual(result.json(), { views: 1 });
+      assert.deepEqual((await countView(randomUUID())).json(), { views: 2 });
+      assert.deepEqual(await totals(), before);
       assert.equal((await send({ ...visit, source: 'https://example.com' })).statusCode, 400);
       await Promise.all([send(visit), send({ ...visit, entry: false }), send(like), send(like)]);
       assert.deepEqual(await totals(), [before[0] + 2, before[1] + 1]);
@@ -991,6 +1001,7 @@ if (!TEST_DB_URL) {
       await app.inject({ method: 'DELETE', url: mod, headers });
       assert.equal((await view()).json().comments, 0);
       await edit({ isPublished: false });
+      assert.equal((await countView()).statusCode, 404);
       assert.equal((await image()).statusCode, 404);
       assert.equal((await view()).statusCode, 404);
       await db.update(users).set({ role: 'statistician' }).where(eq(users.id, fx.adminUser.id));
@@ -1009,6 +1020,16 @@ if (!TEST_DB_URL) {
       const response = await app.inject({ method: 'POST', url: '/api/public/articles/community',
         payload: { action: 'visit', source: 'Google', section: 'home', entry: true, visit, event: randomUUID(), device: 'Small' } });
       assert.deepEqual(response.json(), { recorded: false });
+      const [post] = await db.insert(schema.articles).values({
+        title: 'Media', slug: randomUUID(), content: 'Test', isPublished: true, views: 15,
+      }).returning();
+      try {
+        const res = await app.inject({ method: 'POST', url: '/api/public/articles/' + post.id + '/views',
+          headers: { 'x-lbss-view-id': visit } });
+        assert.deepEqual(res.json(), { views: 16 });
+      } finally {
+        await db.delete(schema.articles).where(eq(schema.articles.id, post.id));
+      }
       assert.equal((await db.select().from(schema.audienceEvents).where(eq(schema.audienceEvents.visit, visit))).length, 0);
       const report = await app.inject({ method: 'GET', url: '/api/admin/articles/analytics', headers: { cookie: fx.cookie } });
       assert.equal(report.statusCode, 404);

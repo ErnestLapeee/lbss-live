@@ -202,7 +202,7 @@ export function MediaPage() {
                 href={publicWebOrigin() + '/media/' + post.slug}>View on site ↗</a>}
             </div>
             <dl className="flex gap-5">
-              {[...(VISITOR_ANALYTICS ? [['Views', post.views]] : []), ['Likes', post.likes], ['Comments', post.comments]].map(([label, count]) =>
+              {[['Views', post.views], ['Likes', post.likes], ['Comments', post.comments]].map(([label, count]) =>
                 <div key={label}><dt className="text-xs text-text-faint">{label}</dt><dd className="text-lg font-bold tabular-nums">{count}</dd></div>)}
             </dl>
             <div className="flex flex-wrap gap-2">

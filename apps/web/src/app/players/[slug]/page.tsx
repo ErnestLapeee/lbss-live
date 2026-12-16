@@ -5,7 +5,7 @@ import { notFound } from 'next/navigation';
 import { derivePrimaryPositionLabel } from '@/lib/derive-primary-position';
 import { PlayerProfileBackLink } from '@/components/player-profile-back-link';
 import { PlayerProfileClient } from './player-profile-client';
-import { ProfileViews } from './profile-views';
+import { ViewCount } from '@/components/view-count';
 import { fill } from '@/lib/i18n/format';
 import { getI18n } from '@/lib/i18n/server';
 
@@ -84,7 +84,7 @@ export default async function PlayerProfilePage({ params }: Props) {
                   {player.firstName} {player.lastName}
                 </h1>
                 {Number.isSafeInteger(player.profileViews) && (
-                  <ProfileViews key={player.id} playerId={player.id} initialCount={player.profileViews} />
+                  <ViewCount kind="profile" key={player.id} id={player.id} initialCount={player.profileViews} />
                 )}
               </div>
               {infoPills.length > 0 && (

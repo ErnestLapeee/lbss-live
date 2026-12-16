@@ -3,9 +3,9 @@
 import { Eye } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n/locale-context';
-import { recordProfileView } from '@/lib/profile-views';
+import { recordMediaView, recordProfileView } from '@/lib/view-counts';
 
-export function ProfileViews({ playerId, initialCount }: { playerId: number; initialCount: number }) {
+export function ViewCount({ kind, id, initialCount }: { kind: 'profile' | 'media'; id: number; initialCount: number }) {
   const { locale, messages } = useI18n();
   const [count, setCount] = useState(initialCount);
   useEffect(() => {
@@ -13,7 +13,8 @@ export function ProfileViews({ playerId, initialCount }: { playerId: number; ini
     function onVisible() {
       if (document.visibilityState !== 'visible') return;
       document.removeEventListener('visibilitychange', onVisible);
-      void recordProfileView(playerId).then(total => {
+      const record = kind === 'profile' ? recordProfileView : recordMediaView;
+      void record(id).then(total => {
         if (active && total != null) setCount(total);
       }).catch(() => { /* Keep the server-rendered total when offline. */ });
     }
@@ -23,12 +24,12 @@ export function ProfileViews({ playerId, initialCount }: { playerId: number; ini
       active = false;
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [playerId]);
+  }, [id, kind]);
 
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm text-text-muted">
       <Eye aria-hidden="true" size={16} className="text-accent" />
-      <span className="sr-only">{messages.players.profileViews}</span>
+      <span className="sr-only">{kind === 'profile' ? messages.players.profileViews : messages.media.views}</span>
       <strong className="font-semibold tabular-nums text-text">
         {Math.max(initialCount, count).toLocaleString(locale)}
       </strong>

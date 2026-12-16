@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { cover, httpsLink, story } from '../posts';
+import { ViewCount } from '@/components/view-count';
 import { Discussion } from './discussion';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
@@ -32,9 +33,10 @@ export default async function ArticlePage({ params }: Props) {
       <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
         <div className="mb-4 flex items-center justify-between gap-3 border-b border-border-light pb-3 text-sm">
           <Link href="/media" className="font-semibold text-accent hover:underline">&larr; {m.media.title}</Link>
-          <time className="text-text-muted" dateTime={article.publishedAt}>
+          <time className="ml-auto text-right text-text-muted" dateTime={article.publishedAt}>
             {new Date(article.publishedAt).toLocaleDateString(locale, { dateStyle: 'long', timeZone: 'Europe/Riga' })}
           </time>
+          <ViewCount kind="media" key={article.id} id={article.id} initialCount={article.views} />
         </div>
         <h1 className="mb-4 break-words text-2xl font-bold leading-snug tracking-tight sm:text-3xl">{article.title}</h1>
         {image && <img src={image} alt={article.excerpt || article.title} referrerPolicy="no-referrer"

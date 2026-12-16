@@ -4,6 +4,7 @@ import { and, count, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.js';
 import { articles, articleLikes, articleComments } from '../../db/schema/index.js';
+import { registerViewCounter } from '../../lib/view-counts.js';
 import { postFields, positiveId } from '../../lib/media.js';
 
 const id = z.number().int().positive().max(2147483647);
@@ -21,6 +22,7 @@ export async function articlesRoutes(app: FastifyInstance) {
   timer.unref();
   app.addHook('onClose', async () => { clearInterval(timer); });
 
+  registerViewCounter(app, 'article');
   const published = eq(articles.isPublished, true);
   app.get('/', async () => db.select(postFields).from(articles).where(published)
     .orderBy(desc(articles.publishedAt), desc(articles.id)));
