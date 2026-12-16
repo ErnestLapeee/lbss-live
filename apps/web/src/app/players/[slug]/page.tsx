@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Suspense } from 'react';
+import { cache, Suspense } from 'react';
 import { apiFetch } from '@/lib/api';
 import { notFound } from 'next/navigation';
 import { derivePrimaryPositionLabel } from '@/lib/derive-primary-position';
@@ -11,10 +11,18 @@ import { getI18n } from '@/lib/i18n/server';
 
 type Props = { params: Promise<{ slug: string }> };
 
+// Metadata and the page share a request, including the same timeout and result.
+const loadPlayer = cache((slug: string) => apiFetch<any>('/api/public/players/' + encodeURIComponent(slug)));
+
+async function playerRows<T>(path: string): Promise<T[] | null> {
+  const data = await apiFetch<T[]>(path).catch(() => null);
+  return Array.isArray(data) ? data : null;
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   try {
-    const player: any = await apiFetch(`/api/public/players/${slug}`);
+    const player = await loadPlayer(slug);
     return { title: `${player.firstName} ${player.lastName}` };
   } catch {
     const { messages } = await getI18n();
@@ -25,30 +33,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function PlayerProfilePage({ params }: Props) {
   const { messages: m } = await getI18n();
   const { slug } = await params;
-  let player: any;
-  let battingStats: any[] = [];
-
-  try {
-    player = await apiFetch(`/api/public/players/${slug}`);
-  } catch {
-    notFound();
-  }
-  let seasons: { id: number; name: string; year: number }[] = [];
-  try {
-    seasons = await apiFetch(`/api/public/players/${slug}/seasons`);
-    seasons = Array.isArray(seasons) ? seasons : [];
-  } catch {}
-  try {
-    battingStats = await apiFetch(`/api/public/players/${slug}/stats`); // all-time (one row)
-  } catch {}
-  battingStats = Array.isArray(battingStats) ? battingStats : [];
-
-  let fieldingByPos: { position: number; games: number }[] = [];
-  try {
-    const fbp = await apiFetch(`/api/public/players/${slug}/fielding-by-position`);
-    fieldingByPos = Array.isArray(fbp) ? fbp : [];
-  } catch {}
-  const primaryPositionLabel = derivePrimaryPositionLabel(fieldingByPos);
+  const player = await loadPlayer(slug).catch((error: unknown) => {
+    if (error instanceof Error && error.message.startsWith('API error: 404')) notFound();
+    throw error;
+  });
+  const base = '/api/public/players/' + encodeURIComponent(slug);
+  const [seasons, battingStats, fieldingByPos] = await Promise.all([
+    playerRows<{ id: number; name: string; year: number }>(base + '/seasons'),
+    playerRows<any>(base + '/stats'),
+    playerRows<{ position: number; games: number }>(base + '/fielding-by-position'),
+  ]);
+  const primaryPositionLabel = derivePrimaryPositionLabel(fieldingByPos ?? []);
 
   const accolades: Array<{ seasonYear?: number; seasonName?: string; teamName?: string; honor?: string }> =
     Array.isArray(player.accolades) ? player.accolades : [];
@@ -104,9 +99,11 @@ export default async function PlayerProfilePage({ params }: Props) {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
         <Suspense fallback={null}>
           <PlayerProfileClient
+            key={slug}
             slug={slug}
-            initialBattingStats={battingStats}
-            seasons={seasons}
+            initialBattingStats={battingStats ?? []}
+            initialFieldingByPos={fieldingByPos}
+            seasons={seasons ?? []}
             accolades={accolades}
           />
         </Suspense>

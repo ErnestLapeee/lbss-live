@@ -5,8 +5,8 @@
  * 1. When `runnerScoredReasons` has one entry per run, trust a specific tag. The generic
  *    `on_play` tag is what the scorer saves when no reason was chosen, so a passed ball,
  *    error, or advance on error still makes that run unearned.
- * 2. Replay recorded and missed outs together. The play reaching the third
- *    reconstructed out and all later plays in that half have no earned runs.
+ * 2. Count runs already credited on a clean third-out play. A missed out on
+ *    that play or an inning already over in the reconstruction cuts them off.
  *
  * This replaces simpler heuristics while staying compatible with existing event fields.
  */
@@ -272,25 +272,29 @@ function reconstructHalf(hi: EventLike916[]): Map<number, boolean[]> {
     }
 
     if (e.eventType === 'pitch') continue;
-    reconOuts += (e.outsRecorded ?? 0) + missedOuts(e);
-    const inningOver = reconOuts >= 3;
+    // The book decides whether a run scored before a real third out. Here we
+    // decide only whether that recorded run would survive the reconstruction.
+    const missed = missedOuts(e);
+    const outsAfter = reconOuts + (e.outsRecorded ?? 0) + missed;
+    const cutoff = reconOuts >= 3 || (missed > 0 && outsAfter >= 3);
     const scored = scoredRunnerIds(e);
     if (scored) {
       const flags = scored.map((id, index) => {
         const runner = findTracked(bases, id);
         const reachedUnearned = runner
           ? !runner.earned
-          : id === e.batterId && !freshRunner(e, id, inningOver).earned;
-        if (inningOver || reachedUnearned) return false;
+          : id === e.batterId && !freshRunner(e, id, cutoff).earned;
+        if (cutoff || reachedUnearned) return false;
         if (isWildPitchScore(e, index)) return true;
         return !runIsUnearned(e.runnerScoredReasons?.[index], e.eventType);
       });
       out.set(e.eventNumber, flags);
     } else if (e.runsScored) {
-      out.set(e.eventNumber, flagsFromCount(e.runsScored, inningOver ? 0 : earnedRunsOneEvent(e)));
+      out.set(e.eventNumber, flagsFromCount(e.runsScored, cutoff ? 0 : earnedRunsOneEvent(e)));
     }
 
-    if (snapshotProvided(e)) bases = adoptSnapshot(bases, e, inningOver);
+    reconOuts = outsAfter;
+    if (snapshotProvided(e)) bases = adoptSnapshot(bases, e, reconOuts >= 3);
     else if (scored) bases = removeScored(bases, scored);
   }
 

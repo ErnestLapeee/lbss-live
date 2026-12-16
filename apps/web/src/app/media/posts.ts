@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { apiFetch } from '@/lib/api';
 
 export type Story = {
@@ -26,7 +27,7 @@ export function cover(post: Story) {
   return api + '/api/public/articles/' + post.id + '/photo?v=' + encodeURIComponent(post.updatedAt);
 }
 
-export async function story(slug: string) {
+export const story = cache(async (slug: string) => {
   if (!/^[a-zA-Z0-9_-]{1,300}$/.test(slug)) return null;
   try {
     return await apiFetch<FullStory>('/api/public/articles/' + slug, { noCache: true });
@@ -34,4 +35,4 @@ export async function story(slug: string) {
     if (error instanceof Error && error.message.startsWith('API error: 404')) return null;
     throw error;
   }
-}
+});

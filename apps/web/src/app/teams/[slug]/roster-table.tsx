@@ -53,6 +53,7 @@ export function RosterTable({ roster, returnTo }: { roster: RosterPlayer[]; retu
                 <td className="px-4 py-3 font-mono text-text-faint font-bold">{p.jerseyNumber || '—'}</td>
                 <td className="px-4 py-3">
                   <Link
+                    prefetch={false}
                     href={playerProfilePath(p.playerSlug || p.slug || '#', returnTo)}
                     className="font-semibold text-[#111] hover:text-[#136cb2] hover:underline transition-colors"
                   >

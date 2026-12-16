@@ -1200,26 +1200,127 @@ if (!TEST_DB_URL) {
     }
   });
 
-  test('retired season preview and apply are unavailable even to administrators', async () => {
+  test('season rebuild previews full totals, preserves official edits and scores, and backs up only selected stats', async () => {
     const app = await buildApp();
     const fx = await createFixture();
+    const other = await createFixture();
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const post = (payload: object) => app.inject({ method: 'POST', url: '/api/admin/stats/recompute', headers, payload });
+    const season = fx.season.id;
+    const id = fx.game.id;
+    const pitcher = fx.homePlayers[0];
+    const gameRow = async () => (await db.select().from(games).where(eq(games.id, id)))[0];
+    const readPitcher = async () => (await db.select().from(playerGamePitching)
+      .where(and(eq(playerGamePitching.gameId, id), eq(playerGamePitching.playerId, pitcher))))[0];
+    const audits = () => db.select().from(schema.statRecomputeAudits)
+      .where(eq(schema.statRecomputeAudits.userId, fx.adminUser.id));
+    const backups = () => db.select().from(schema.statRecomputeBackups)
+      .where(eq(schema.statRecomputeBackups.createdBy, fx.adminUser.id));
     try {
-      for (const dryRun of [true, false]) {
-        const response = await app.inject({
-          method: 'POST', url: '/api/admin/stats/recompute',
-          headers: { cookie: fx.cookie, 'x-lbss-csrf': '1' },
-          payload: { seasonId: fx.season.id, dryRun },
-        });
-        assert.equal(response.statusCode, 404, response.body);
+      for (const role of ['league_official', 'statistician'] as const) {
+        await db.update(users).set({ role }).where(eq(users.id, fx.adminUser.id));
+        for (const dryRun of [true, false]) assert.equal((await post({ season, dryRun })).statusCode, 403);
+        const summary = await app.inject({ method: 'GET', url: '/api/admin/seasons/' + season + '/summary', headers });
+        if (role === 'statistician') {
+          assert.equal(summary.statusCode, 403);
+        } else {
+          assert.equal(summary.statusCode, 200, summary.body);
+          assert.equal(summary.json().teams, 2);
+          assert.equal(summary.json().players, fx.homePlayers.length + fx.awayPlayers.length);
+          assert.deepEqual(summary.json().games.map((g: { id: number }) => g.id), [id]);
+          assert.equal(summary.json().games[0].homeName, fx.homeTeam.name);
+        }
       }
-      const audits = await db.select().from(schema.statRecomputeAudits)
-        .where(eq(schema.statRecomputeAudits.userId, fx.adminUser.id));
-      assert.equal(audits.length, 0);
-      const backups = await db.select().from(schema.statRecomputeBackups)
-        .where(eq(schema.statRecomputeBackups.createdBy, fx.adminUser.id));
-      assert.equal(backups.length, 0);
+      await db.update(users).set({ role: 'admin' }).where(eq(users.id, fx.adminUser.id));
+      for (const payload of [{}, { seasonId: season }, { season: 0 }, { season, dryRun: 'false' }]) {
+        assert.equal((await post(payload)).statusCode, 400);
+      }
+      assert.equal((await post({ season: 2099 })).statusCode, 409, 'ambiguous year');
+      assert.equal((await post({ season })).statusCode, 409, 'no finalized games');
+      await db.update(games).set({ status: 'live', homeScore: 11, awayScore: 10 }).where(eq(games.id, id));
+      await db.insert(gameLineups).values([
+        { gameId: id, playerId: pitcher, teamId: fx.homeTeam.id, position: 1, battingOrder: 1 },
+        ...fx.awayPlayers.slice(0, 3).map((playerId, i) => ({
+          gameId: id, teamId: fx.awayTeam.id, playerId, position: i + 1, battingOrder: i + 1,
+        })),
+      ]);
+      const common = { gameId: id, inning: 3, half: 'top', pitcherId: pitcher };
+      await db.insert(gameEvents).values([
+        { ...common, eventNumber: 134, eventType: 'double_play', outsRecorded: 2, batterId: fx.awayPlayers[0] },
+        { ...common, eventNumber: 135, eventType: 'triple', batterId: fx.awayPlayers[1], runnerThirdId: fx.awayPlayers[1] },
+        { ...common, eventNumber: 136, eventType: 'single', batterId: fx.awayPlayers[2], outsRecorded: 1,
+          runsScored: 1, runnersScored: [fx.awayPlayers[1]], runnerScoredReasons: ['on_play'] },
+      ]);
+      await finalizeGame(id, fx.adminUser.id);
+      const game = await gameRow();
+      const original = await readPitcher();
+      assert.equal(original.earnedRuns, 1);
+      const manual = await app.inject({ method: 'PUT', url: '/api/admin/games/' + id + '/stats/pitching/' + pitcher,
+        headers, payload: { original, patch: { pitchesThrown: 44 } } });
+      assert.equal(manual.statusCode, 200, manual.body);
+      await db.update(playerGamePitching).set({ earnedRuns: 0 }).where(eq(playerGamePitching.gameId, id));
+      await db.update(playerSeasonPitching).set({ earnedRuns: 0, era: '0' }).where(eq(playerSeasonPitching.seasonId, season));
+      await db.insert(playerSeasonBatting).values({ seasonId: other.season.id, playerId: other.homePlayers[0],
+        teamId: other.homeTeam.id, hits: 321 });
+      const stored = await readPitcher();
+      const preview = await post({ season });
+      assert.equal(preview.statusCode, 200, preview.body.slice(0, 400));
+      const planned = preview.json();
+      assert.equal(planned.dryRun, true);
+      assert.equal(planned.hasChanges, true);
+      assert.deepEqual(planned.changedGameIds, [id]);
+      assert.equal(planned.protectedFields.length, 1);
+      assert.equal(planned.protectedFields[0].field, 'pitchesThrown');
+      assert.equal(planned.protectedFields[0].before, 44);
+      assert.equal(planned.changes.length, 1);
+      for (const group of ['teams', 'players']) {
+        assert.equal(planned.before[group].pitching[0].stats.earnedRuns, 0);
+        const stats = planned.after[group].pitching[0].stats;
+        assert.equal(stats.earnedRuns, 1);
+        assert.equal(stats.era, 9);
+        assert.equal(stats.inningsPitched, 1);
+        assert.equal(planned.after[group].batting[0].stats.games, 1);
+        assert.ok(planned.after[group].fielding.length);
+      }
+      assert.deepEqual(await readPitcher(), stored);
+      assert.equal((await post({ season, dryRun: false, previewHash: '0'.repeat(64) })).statusCode, 409);
+      assert.deepEqual(await backups(), []);
+      assert.deepEqual(await audits(), []);
+      const { rebuildSeasonInTransaction } = await import('../services/season-rebuild.js');
+      await assert.rejects(db.transaction(async tx => {
+        const result = await rebuildSeasonInTransaction(tx, { season, dryRun: false, previewHash: planned.previewHash }, fx.adminUser.id);
+        assert.ok('auditId' in result && result.auditId && result.backupId);
+        throw new Error('injected failure after audit');
+      }), /injected failure after audit/);
+      assert.deepEqual(await readPitcher(), stored);
+      assert.deepEqual(await backups(), []);
+      assert.deepEqual(await audits(), []);
+      assert.equal((await post({ season })).json().previewHash, planned.previewHash);
+      const applied = await post({ season, dryRun: false, previewHash: planned.previewHash });
+      assert.equal(applied.statusCode, 200, applied.body.slice(0, 400));
+      assert.deepEqual(applied.json().after, planned.after);
+      const [audit] = await audits();
+      const [backup] = await backups();
+      assert.equal(audit.backupId, backup.id);
+      assert.deepEqual(audit.totalsBefore, planned.before);
+      assert.deepEqual(audit.totalsAfter, planned.after);
+      const data = backup.payload as Record<string, Array<{ earnedRuns: number; seasonId: number }>>;
+      assert.deepEqual(Object.keys(data).sort(), ['playerGameBatting', 'playerGameFielding', 'playerGamePitching',
+        'playerSeasonBatting', 'playerSeasonFielding', 'playerSeasonPitching']);
+      assert.equal(data.playerGamePitching[0].earnedRuns, 0);
+      assert.ok(data.playerSeasonBatting.every(row => row.seasonId === season));
+      assert.equal((await db.select().from(playerSeasonBatting)
+        .where(eq(playerSeasonBatting.seasonId, other.season.id)))[0].hits, 321);
+      assert.equal((await readPitcher()).earnedRuns, 1);
+      assert.equal((await readPitcher()).pitchesThrown, 44);
+      assert.deepEqual(await gameRow(), game);
+      const again = (await post({ season })).json();
+      assert.deepEqual(again.before, planned.after);
+      assert.equal(again.hasChanges, false);
     } finally {
-      try { await fx.cleanup(); } finally { await app.close(); }
+      await db.delete(schema.statRecomputeAudits).where(eq(schema.statRecomputeAudits.userId, fx.adminUser.id));
+      await db.delete(schema.statRecomputeBackups).where(eq(schema.statRecomputeBackups.createdBy, fx.adminUser.id));
+      try { await fx.cleanup(); await other.cleanup(); } finally { await app.close(); }
     }
   });
 }

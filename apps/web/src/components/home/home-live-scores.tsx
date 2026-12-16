@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TeamMark } from '@/components/ui/team-mark';
 import { usePollingWhenVisible } from '@/hooks/use-polling-when-visible';
 import { useI18n } from '@/lib/i18n/locale-context';
@@ -28,20 +28,33 @@ export function HomeLiveScores({
   const { messages: m } = useI18n();
   const [games, setGames] = useState(initialGames);
 
+  const pending = useRef<AbortController | null>(null);
   useEffect(() => {
     setGames(initialGames);
-  }, [initialGames]);
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [initialGames, seasonId]);
 
   const refreshLive = useCallback(() => {
     const url = seasonId
       ? `/api/proxy/public/games?seasonId=${seasonId}&status=live`
       : '/api/proxy/public/games?status=live';
-    fetch(url, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : []))
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    fetch(url, { cache: 'no-store', signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (Array.isArray(data)) setGames(data);
+        if (!controller.signal.aborted && Array.isArray(data)) setGames(data);
       })
-      .catch(() => {});
+      .catch(() => {}) // Keep the last scores and retry on the next poll.
+      .finally(() => {
+        clearTimeout(timeout);
+        if (pending.current === controller) pending.current = null;
+      });
   }, [seasonId]);
 
   useEffect(() => {

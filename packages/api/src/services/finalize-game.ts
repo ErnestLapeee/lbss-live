@@ -17,7 +17,7 @@ import {
   leagues,
   seasons,
 } from '../db/schema/index.js';
-import { eq, and, isNull, sql, desc, inArray, notInArray } from 'drizzle-orm';
+import { eq, and, isNull, sql, desc, inArray, notInArray, type SQL } from 'drizzle-orm';
 import {
   buildGameStatRows,
   scoreDeltasFromEvent,
@@ -56,7 +56,7 @@ const CATCHER_PUTOUT_STRIKEOUT_TYPES = new Set([
 ]);
 
 /** Avoid `select *` on `games`: DBs without migration 0012 have no `umpire` / `official_scorer`. */
-const finalizeGameRowSelect = {
+export const finalizeGameRowSelect = {
   id: games.id,
   leagueId: games.leagueId,
   homeTeamId: games.homeTeamId,
@@ -309,6 +309,13 @@ export function bookForStats<T extends { id: number; half: string; pitcherId: nu
 
 type StatGame = Pick<typeof games.$inferSelect, 'id' | 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore'>;
 
+export function pitchingGameScore(outs: number, line: Pick<typeof playerGamePitching.$inferSelect,
+  'hitsAllowed' | 'walksAllowed' | 'earnedRuns' | 'strikeouts'>) {
+  const score = 50 + outs - 2 * ((line.hitsAllowed ?? 0) + (line.walksAllowed ?? 0))
+    - (line.earnedRuns ?? 0) + (line.strikeouts ?? 0);
+  return Math.max(0, Math.round(score));
+}
+
 export type GameLines = {
   batting: Omit<typeof playerGameBatting.$inferSelect, 'id'>[];
   pitching: Omit<typeof playerGamePitching.$inferSelect, 'id'>[];
@@ -318,7 +325,7 @@ export type GameLines = {
 /** Build the actual persisted values once, including fielding stints and decisions.
  * Supply active events in event-number order.
  */
-function prepareGameLines(
+export function prepareGameLines(
   game: StatGame,
   events: (typeof gameEvents.$inferSelect)[],
   lineups: (typeof gameLineups.$inferSelect)[],
@@ -352,7 +359,6 @@ function prepareGameLines(
       const { outsRecorded, ...counts } = line;
       const teamId = playerTeamMap.get(playerId) ?? pitcherTeamById.get(playerId)
         ?? (eventsForPitching.find((e) => e.pitcherId === playerId)?.half === 'bot' ? game.awayTeamId : game.homeTeamId);
-      const gameScore = 50 + outsRecorded - 2 * (line.hitsAllowed + line.walksAllowed) - line.earnedRuns + line.strikeouts;
       lines.pitching.push({
         gameId, playerId, teamId, ...counts,
         inningsPitched: inningsFromOuts(outsRecorded).toFixed(1),
@@ -361,7 +367,7 @@ function prepareGameLines(
         decision: decisions.get(playerId) ?? null,
         holds: 0, saveOpportunities: 0, blownSaves: 0,
         qualityStarts: 0, shutouts: 0, completeGames: 0,
-        gameScore: Math.max(0, Math.round(gameScore)),
+        gameScore: pitchingGameScore(outsRecorded, line),
       });
     }
   }
@@ -597,7 +603,7 @@ async function protectOfficialEdits(conn: ScoringDbConnection, gameId: number, l
   }
 }
 
-async function replaceGameLines(conn: ScoringDbConnection, gameId: number, lines: GameLines) {
+export async function replaceGameLines(conn: ScoringDbConnection, gameId: number, lines: GameLines) {
   await conn.delete(playerGameBatting).where(eq(playerGameBatting.gameId, gameId));
   await conn.delete(playerGamePitching).where(eq(playerGamePitching.gameId, gameId));
   await conn.delete(playerGameFielding).where(eq(playerGameFielding.gameId, gameId));
@@ -866,9 +872,7 @@ function pitcherDecisions(
    Season aggregate recomputation
    ═══════════════════════════════════════════════════════════════ */
 
-export async function recomputeSeasonBatting(seasonId: number, conn: ScoringDbConnection = db) {
-  await conn.execute(sql`
-    INSERT INTO player_season_batting (
+const battingColumns = sql`
       player_id, team_id, season_id, games, plate_appearances, at_bats,
       hits, singles, doubles, triples, home_runs, rbi, runs, walks, strikeouts,
       hit_by_pitch, stolen_bases, caught_stealing, sacrifice_flies, sacrifice_bunts,
@@ -876,9 +880,12 @@ export async function recomputeSeasonBatting(seasonId: number, conn: ScoringDbCo
       intentional_walks, reached_on_error, total_bases,
       bunt_singles, strikeouts_looking, strikeouts_swinging, picked_off,
       fielders_choice, catcher_interference, grounded_into_triple_play,
-      batting_avg, on_base_pct, slugging_pct, ops, babip, last_computed_at)
+      batting_avg, on_base_pct, slugging_pct, ops, babip, last_computed_at`;
+
+function battingTotals(seasonId: number, source: SQL = sql`player_game_batting`, byTeam = false) {
+  return sql`
     SELECT
-      pgb.player_id, pgb.team_id, l.season_id,
+      ${byTeam ? sql`NULL::int` : sql`pgb.player_id`} AS player_id, pgb.team_id, l.season_id,
       COUNT(DISTINCT pgb.game_id),
       SUM(pgb.plate_appearances), SUM(pgb.at_bats),
       SUM(pgb.hits), SUM(pgb.singles), SUM(pgb.doubles), SUM(pgb.triples), SUM(pgb.home_runs),
@@ -926,7 +933,7 @@ export async function recomputeSeasonBatting(seasonId: number, conn: ScoringDbCo
           (SUM(pgb.at_bats) - SUM(pgb.strikeouts) - SUM(pgb.home_runs) + SUM(pgb.sacrifice_flies)), 3)
         ELSE NULL END,
       NOW()
-    FROM player_game_batting pgb
+    FROM ${source} pgb
     JOIN games g ON pgb.game_id = g.id
     JOIN leagues l ON g.league_id = l.id
     WHERE l.season_id = ${seasonId} AND g.is_finalized = true
@@ -937,7 +944,14 @@ export async function recomputeSeasonBatting(seasonId: number, conn: ScoringDbCo
           WHERE s.id = l.season_id AND s.season_kind = 'playoff'
         )
       )
-    GROUP BY pgb.player_id, pgb.team_id, l.season_id
+    GROUP BY ${byTeam ? sql`` : sql`pgb.player_id,`} pgb.team_id, l.season_id
+  `;
+}
+
+export async function recomputeSeasonBatting(seasonId: number, conn: ScoringDbConnection = db) {
+  await conn.execute(sql`
+    INSERT INTO player_season_batting (${battingColumns})
+    ${battingTotals(seasonId)}
     ON CONFLICT (player_id, team_id, season_id) DO UPDATE SET
       games = EXCLUDED.games,
       plate_appearances = EXCLUDED.plate_appearances,
@@ -999,16 +1013,30 @@ export async function recomputeSeasonBatting(seasonId: number, conn: ScoringDbCo
   `);
 }
 
-export async function recomputeSeasonPitching(seasonId: number, conn: ScoringDbConnection = db) {
+const pitchingColumns = sql`
+      player_id, team_id, season_id, games, games_started,
+      wins, losses, saves,
+      innings_pitched, hits_allowed, runs_allowed, earned_runs, walks_allowed,
+      strikeouts, home_runs_allowed, hit_batters, wild_pitches,
+      batters_faced, balks, intentional_walks, ground_outs, fly_outs,
+      holds, save_opportunities, blown_saves, complete_games, game_score,
+      quality_starts, shutouts, inherited_runners, inherited_runners_scored,
+      strikeouts_looking, strikeouts_swinging,
+      balls, strikes,
+      first_pitch_strikes, first_pitch_total,
+      era, whip, strikeout_rate, walk_rate, fip, k9, bb9, h9, babip,
+      last_computed_at`;
+
+function pitchingTotals(seasonId: number, source: SQL = sql`player_game_pitching`, byTeam = false) {
   // IP is stored in baseball notation (7.1 = 7⅓ innings, 6.2 = 6⅔).
   // We must convert to total outs before summing, then convert back.
   // total_outs = TRUNC(ip)*3 + ROUND((ip - TRUNC(ip))*10)
   // ip_display  = TRUNC(total_outs/3) + (total_outs%3)*0.1
   // For rate stats: actual_innings = total_outs / 3.0
-  await conn.execute(sql`
+  return sql`
     WITH pitcher_agg AS (
       SELECT
-        pgp.player_id, pgp.team_id, l.season_id,
+        ${byTeam ? sql`NULL::int` : sql`pgp.player_id`} AS player_id, pgp.team_id, l.season_id,
         COUNT(DISTINCT pgp.game_id) AS games,
         COUNT(DISTINCT CASE WHEN pgp.is_starter THEN pgp.game_id END) AS games_started,
         COALESCE(SUM(CASE WHEN pgp.decision = 'W' THEN 1 ELSE 0 END), 0) AS wins,
@@ -1046,7 +1074,7 @@ export async function recomputeSeasonPitching(seasonId: number, conn: ScoringDbC
         COALESCE(SUM(pgp.strikes), 0) AS strikes,
         COALESCE(SUM(pgp.first_pitch_strikes), 0) AS first_pitch_strikes,
         COALESCE(SUM(pgp.first_pitch_total), 0) AS first_pitch_total
-      FROM player_game_pitching pgp
+      FROM ${source} pgp
       JOIN games g ON pgp.game_id = g.id
       JOIN leagues l ON g.league_id = l.id
       WHERE l.season_id = ${seasonId} AND g.is_finalized = true
@@ -1057,21 +1085,8 @@ export async function recomputeSeasonPitching(seasonId: number, conn: ScoringDbC
           WHERE s.id = l.season_id AND s.season_kind = 'playoff'
         )
       )
-      GROUP BY pgp.player_id, pgp.team_id, l.season_id
+      GROUP BY ${byTeam ? sql`` : sql`pgp.player_id,`} pgp.team_id, l.season_id
     )
-    INSERT INTO player_season_pitching (
-      player_id, team_id, season_id, games, games_started,
-      wins, losses, saves,
-      innings_pitched, hits_allowed, runs_allowed, earned_runs, walks_allowed,
-      strikeouts, home_runs_allowed, hit_batters, wild_pitches,
-      batters_faced, balks, intentional_walks, ground_outs, fly_outs,
-      holds, save_opportunities, blown_saves, complete_games, game_score,
-      quality_starts, shutouts, inherited_runners, inherited_runners_scored,
-      strikeouts_looking, strikeouts_swinging,
-      balls, strikes,
-      first_pitch_strikes, first_pitch_total,
-      era, whip, strikeout_rate, walk_rate, fip, k9, bb9, h9, babip,
-      last_computed_at)
     SELECT
       player_id, team_id, season_id, games, games_started, wins, losses, saves,
       -- Convert total_outs back to baseball IP notation
@@ -1119,6 +1134,13 @@ export async function recomputeSeasonPitching(seasonId: number, conn: ScoringDbC
         ELSE NULL END,
       NOW()
     FROM pitcher_agg
+  `;
+}
+
+export async function recomputeSeasonPitching(seasonId: number, conn: ScoringDbConnection = db) {
+  await conn.execute(sql`
+    INSERT INTO player_season_pitching (${pitchingColumns})
+    ${pitchingTotals(seasonId)}
     ON CONFLICT (player_id, team_id, season_id) DO UPDATE SET
       games = EXCLUDED.games,
       games_started = EXCLUDED.games_started,
@@ -1188,11 +1210,17 @@ export async function recomputeSeasonPitching(seasonId: number, conn: ScoringDbC
   `);
 }
 
-export async function recomputeSeasonFielding(seasonId: number, conn: ScoringDbConnection = db) {
-  await conn.execute(sql`
+const fieldingColumns = sql`
+      player_id, team_id, season_id, games,
+      innings, putouts, assists, errors, double_plays, triple_plays,
+      passed_balls, catcher_stolen_bases, catcher_caught_stealing, pickoffs,
+      fielding_pct, last_computed_at`;
+
+function fieldingTotals(seasonId: number, source: SQL = sql`player_game_fielding`, byTeam = false) {
+  return sql`
     WITH fielding_agg AS (
       SELECT
-        pgf.player_id,
+        ${byTeam ? sql`NULL::int` : sql`pgf.player_id`} AS player_id,
         pgf.team_id,
         l.season_id,
         COUNT(DISTINCT pgf.game_id) AS games,
@@ -1209,7 +1237,7 @@ export async function recomputeSeasonFielding(seasonId: number, conn: ScoringDbC
         SUM(pgf.catcher_stolen_bases) AS catcher_stolen_bases,
         SUM(pgf.catcher_caught_stealing) AS catcher_caught_stealing,
         SUM(pgf.pickoffs) AS pickoffs
-      FROM player_game_fielding pgf
+      FROM ${source} pgf
       JOIN games g ON pgf.game_id = g.id
       JOIN leagues l ON g.league_id = l.id
       WHERE l.season_id = ${seasonId} AND g.is_finalized = true
@@ -1220,12 +1248,8 @@ export async function recomputeSeasonFielding(seasonId: number, conn: ScoringDbC
           WHERE s.id = l.season_id AND s.season_kind = 'playoff'
         )
       )
-      GROUP BY pgf.player_id, pgf.team_id, l.season_id
+      GROUP BY ${byTeam ? sql`` : sql`pgf.player_id,`} pgf.team_id, l.season_id
     )
-    INSERT INTO player_season_fielding (player_id, team_id, season_id, games,
-      innings, putouts, assists, errors, double_plays, triple_plays,
-      passed_balls, catcher_stolen_bases, catcher_caught_stealing, pickoffs,
-      fielding_pct, last_computed_at)
     SELECT
       player_id, team_id, season_id, games,
       TRUNC(total_outs / 3) + (total_outs % 3) * 0.1,
@@ -1238,6 +1262,13 @@ export async function recomputeSeasonFielding(seasonId: number, conn: ScoringDbC
         ELSE 1.000 END,
       NOW()
     FROM fielding_agg
+  `;
+}
+
+export async function recomputeSeasonFielding(seasonId: number, conn: ScoringDbConnection = db) {
+  await conn.execute(sql`
+    INSERT INTO player_season_fielding (${fieldingColumns})
+    ${fieldingTotals(seasonId)}
     ON CONFLICT (player_id, team_id, season_id) DO UPDATE SET
       games = EXCLUDED.games,
       innings = EXCLUDED.innings,
@@ -1275,6 +1306,14 @@ export async function recomputeSeasonFielding(seasonId: number, conn: ScoringDbC
       )
   `);
 }
+
+// Preview and persistence use the same SELECT, including rate denominators,
+// baseball innings, and the regular-season / playoff boundary.
+export const seasonTotalQueries = {
+  batting: { columns: battingColumns, select: battingTotals },
+  pitching: { columns: pitchingColumns, select: pitchingTotals },
+  fielding: { columns: fieldingColumns, select: fieldingTotals },
+};
 
 export async function recomputeStandings(leagueId: number, conn: ScoringDbConnection = db) {
   const finalGames: Array<{

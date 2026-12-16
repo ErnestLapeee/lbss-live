@@ -18,8 +18,10 @@ import {
   playoffs,
   seasons,
   standings,
+  teams,
 } from '../../db/schema/index.js';
-import { desc, eq, inArray, ne } from 'drizzle-orm';
+import { desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { seasonLeagueFields, seasonWithPlayoffDefaults } from '../../lib/season-playoff-response.js';
 import { getSeasonsColumnFlagsCached } from '../../lib/seasons-playoff-columns-cache.js';
 import { seasonsRowSelectShape } from '../../lib/seasons-drizzle-select.js';
@@ -126,6 +128,32 @@ export async function adminSeasonsRoutes(app: FastifyInstance) {
   });
 
   // GET /:id - get season by id
+  // Match the teams roster scope without sending player or licence details to the dashboard.
+  app.get<{ Params: { id: string } }>('/:id/summary', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id < 1 || id > 2147483647) {
+      return reply.code(400).send({ message: 'Invalid season.' });
+    }
+    const home = alias(teams, 'home');
+    const away = alias(teams, 'away');
+    const [summary] = await db.select({
+      seasonId: seasons.id,
+      teams: sql<number>`(SELECT count(*)::int FROM (
+        SELECT team_id FROM league_teams lt JOIN leagues l ON l.id = lt.league_id WHERE l.season_id = ${id}
+        UNION SELECT team_id FROM player_seasons WHERE season_id = ${id}
+      ) participants)`,
+      players: sql<number>`(SELECT count(DISTINCT player_id)::int FROM player_seasons WHERE season_id = ${id})`,
+    }).from(seasons).where(eq(seasons.id, id));
+    if (!summary) return reply.code(404).send({ message: 'Season not found.' });
+    const schedule = await db.select({
+      id: games.id, scheduledAt: games.scheduledAt, status: games.status,
+      homeName: home.name, awayName: away.name, homeScore: games.homeScore, awayScore: games.awayScore,
+    }).from(games).innerJoin(leagues, eq(games.leagueId, leagues.id))
+      .innerJoin(home, eq(games.homeTeamId, home.id)).innerJoin(away, eq(games.awayTeamId, away.id))
+      .where(eq(leagues.seasonId, id)).orderBy(desc(games.scheduledAt), desc(games.id));
+    return { ...summary, games: schedule };
+  });
+
   app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
     try {
       const id = parseInt(request.params.id, 10);

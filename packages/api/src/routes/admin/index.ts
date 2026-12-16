@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { requireAuth } from '../../middleware/auth.js';
 import { scorerMayAccess } from '../../lib/statistician-guards.js';
 import { authRoutes } from './auth.js';
+import { adminStatsRoutes } from './stats.js';
 import { adminSeasonsRoutes } from './seasons.js';
 import { adminLeaguesRoutes } from './leagues.js';
 import { adminTeamsRoutes } from './teams.js';
@@ -38,6 +39,7 @@ export async function adminRoutes(app: FastifyInstance) {
   });
 
   await app.register(authRoutes, { prefix: '/auth' });
+  await app.register(adminStatsRoutes, { prefix: '/stats' });
   await app.register(adminSeasonsRoutes, { prefix: '/seasons' });
   await app.register(adminLeaguesRoutes, { prefix: '/leagues' });
   await app.register(adminTeamsRoutes, { prefix: '/teams' });
