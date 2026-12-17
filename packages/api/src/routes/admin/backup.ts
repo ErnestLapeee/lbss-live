@@ -1,8 +1,8 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { hash, argon2id } from 'argon2';
 import { z } from 'zod';
-import { lockDirectory } from '../../middleware/auth.js';
+import { lockDirectory, requireAdministrator } from '../../middleware/auth.js';
 import { db } from '../../db/index.js';
 import {
   seasons,
@@ -44,15 +44,6 @@ function jsonReplacer(_key: string, value: unknown): unknown {
   return value;
 }
 
-/** Only full admins may export/import full-database JSON (contains private records). */
-async function requireAdminForBackup(request: FastifyRequest, reply: FastifyReply) {
-  if (request.user?.role !== 'admin') {
-    return reply.status(403).send({
-      message: 'Full database backup and restore require an admin account.',
-    });
-  }
-}
-
 const importBodySchema = z.object({
   confirm: z.literal('LBSS_REPLACE_ALL_DATA'),
   backup: z
@@ -69,7 +60,7 @@ const importBodySchema = z.object({
 });
 
 export async function adminBackupRoutes(app: FastifyInstance) {
-  app.addHook('preHandler', requireAdminForBackup);
+  app.addHook('onRequest', requireAdministrator);
 
   app.get('/export', async (request, reply) => {
     try {

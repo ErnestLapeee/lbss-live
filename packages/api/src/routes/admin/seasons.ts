@@ -1,4 +1,6 @@
 import type { FastifyInstance } from 'fastify';
+import { seasonTeamIds } from '../../services/season-teams.js';
+import { positiveId } from '../../lib/positive-id.js';
 import { db } from '../../db/index.js';
 import {
   gameEvents,
@@ -130,18 +132,15 @@ export async function adminSeasonsRoutes(app: FastifyInstance) {
   // GET /:id - get season by id
   // Match the teams roster scope without sending player or licence details to the dashboard.
   app.get<{ Params: { id: string } }>('/:id/summary', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id < 1 || id > 2147483647) {
+    const id = positiveId(request.params.id);
+    if (!id) {
       return reply.code(400).send({ message: 'Invalid season.' });
     }
     const home = alias(teams, 'home');
     const away = alias(teams, 'away');
     const [summary] = await db.select({
       seasonId: seasons.id,
-      teams: sql<number>`(SELECT count(*)::int FROM (
-        SELECT team_id FROM league_teams lt JOIN leagues l ON l.id = lt.league_id WHERE l.season_id = ${id}
-        UNION SELECT team_id FROM player_seasons WHERE season_id = ${id}
-      ) participants)`,
+      teams: sql<number>`(SELECT count(*)::int FROM (${seasonTeamIds(id)}) participants)`,
       players: sql<number>`(SELECT count(DISTINCT player_id)::int FROM player_seasons WHERE season_id = ${id})`,
     }).from(seasons).where(eq(seasons.id, id));
     if (!summary) return reply.code(404).send({ message: 'Season not found.' });

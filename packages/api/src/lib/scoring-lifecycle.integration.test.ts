@@ -1,4 +1,5 @@
 import test, { after } from 'node:test';
+import { nanoid } from 'nanoid';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { eq, and } from 'drizzle-orm';
@@ -113,7 +114,7 @@ if (!TEST_DB_URL) {
       status: 'scheduled',
     }).returning();
 
-    const sessionId = `test-session-${suffix}`;
+    const sessionId = nanoid(40);
     await db.insert(sessions).values({
       id: sessionId,
       userId: adminUser.id,
@@ -151,7 +152,7 @@ if (!TEST_DB_URL) {
         }
         await db.delete(teams).where(eq(teams.id, homeTeam.id));
         await db.delete(teams).where(eq(teams.id, awayTeam.id));
-        await db.delete(sessions).where(eq(sessions.id, sessionId));
+        await db.delete(sessions).where(eq(sessions.userId, adminUser.id));
         await db.delete(users).where(eq(users.id, adminUser.id));
       },
     };
@@ -490,6 +491,13 @@ if (!TEST_DB_URL) {
       assert.equal(book.state.awayScore, 2);
       assert.equal(book.state.bases.first, atBat.batterId);
       const list = (await app.inject('/api/public/games?leagueId=' + fx.league.id)).json();
+      assert.equal(list[0].homeTeamName, fx.homeTeam.name);
+      assert.equal(list[0].awayTeamShort, fx.awayTeam.shortName);
+      assert.equal(list[0].leagueName, fx.league.name);
+      assert.equal(list[0].seasonId, fx.season.id);
+      for (const suffix of ['/17abc', '/2147483648/events', '?seasonId=invalid', '?leagueId=77oops']) {
+        assert.equal((await app.inject('/api/public/games' + suffix)).statusCode, 400);
+      }
       assert.equal(list[0].bases.first, true);
       assert.deepEqual(list[0].awayLineScore, [2]);
       const lines = (await app.inject('/api/public/games/' + id + '/linescore')).json();
@@ -550,7 +558,12 @@ if (!TEST_DB_URL) {
       const checkPublic = async () => {
         const list = (await app.inject('/api/public/games?leagueId=' + fx.league.id)).json();
         assert.equal(list[0].homeTeamErrors, 2);
-        assert.equal((await app.inject(publicGame)).json().homeTeamErrors, 2);
+        const details = (await app.inject(publicGame)).json();
+        assert.equal(details.homeTeamErrors, 2);
+        assert.equal(details.homeTeamSlug, fx.homeTeam.slug);
+        assert.equal(details.awayTeamName, fx.awayTeam.name);
+        assert.equal(details.coachPitch, false);
+        assert.equal(Object.hasOwn(details, 'finalizedBy'), false);
         assert.equal((await app.inject(publicGame + '/pitching-boxscore')).json()[0].pitchesThrown, 12);
       };
       await checkPublic();
@@ -1101,6 +1114,81 @@ if (!TEST_DB_URL) {
     }
   });
 
+  test('season team lists agree, public rosters omit private fields, payment data stays with officials', async () => {
+    const fx = await createFixture();
+    const app = await buildApp();
+    const seasonId = fx.season.id;
+    const playerId = fx.homePlayers[0];
+    const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
+    const get = (path: string) => app.inject({ method: 'GET', url: '/api/admin/' + path, headers });
+    const pub = (path: string) => app.inject({ method: 'GET', url: '/api/public/teams' + path });
+    const scoring = 'scoring/' + fx.game.id + '/roster';
+    const rosters = 'teams/rosters?seasonId=' + seasonId;
+    try {
+      await db.insert(schema.licenses).values({ playerId, seasonId, paymentStatus: 'paid' });
+      await db.update(players).set({ isActive: false }).where(eq(players.id, fx.homePlayers[1]));
+      const route = '/' + fx.homeTeam.slug + '/roster?seasonId=' + seasonId;
+      const response = await pub(route);
+      assert.equal(response.statusCode, 200);
+      const roster = response.json();
+      assert.equal(roster.length, fx.homePlayers.length - 1);
+      const player = roster.find((p: { playerId: number }) => p.playerId === playerId);
+      assert.deepEqual(Object.keys(player).sort(),
+        ['bats', 'firstName', 'jerseyNumber', 'lastName', 'playerId', 'position', 'slug', 'throws']);
+      for (const role of ['admin', 'league_official', 'statistician'] as const) {
+        await db.update(users).set({ role }).where(eq(users.id, fx.adminUser.id));
+        const gameRoster = await get(scoring);
+        assert.equal(gameRoster.statusCode, 200);
+        const home = gameRoster.json().home;
+        const entry = home.find((p: { playerId: number }) => p.playerId === playerId);
+        const staffRoster = await get(rosters);
+        if (role === 'statistician') {
+          assert.equal(staffRoster.statusCode, 403);
+          assert.equal(Object.hasOwn(entry, 'licensePaid'), false);
+          const created = await app.inject({ method: 'POST', url: '/api/admin/' + scoring + '/player',
+            headers, payload: { teamId: fx.homeTeam.id, firstName: 'New', lastName: 'Player' } });
+          assert.equal(created.statusCode, 201, created.body);
+          fx.homePlayers.push(created.json().playerId);
+          assert.equal(Object.hasOwn(created.json(), 'licensePaid'), false);
+          continue;
+        }
+        assert.equal(entry.licensePaid, 'paid');
+        assert.equal(staffRoster.statusCode, 200);
+        assert.equal(staffRoster.headers['cache-control'], 'private, no-store');
+        const club = staffRoster.json().find((team: { id: number }) => team.id === fx.homeTeam.id);
+        assert.equal(club.players.find((p: { playerId: number }) => p.playerId === playerId).licensePaid, 'paid');
+      }
+      await db.update(users).set({ role: 'league_official' }).where(eq(users.id, fx.adminUser.id));
+      for (const path of ['backup/import', 'stats/recompute', 'articles', 'users']) {
+        const denied = await app.inject({ method: 'POST', url: '/api/admin/' + path,
+          headers: { ...headers, 'content-type': 'application/json' }, payload: '{' });
+        assert.equal(denied.statusCode, 403, path + ' denied before JSON parsing');
+      }
+      for (const value of ['0', '100abc', '2147483648', '3&seasonId=4']) {
+        const query = '?seasonId=' + value;
+        assert.equal((await pub(query)).statusCode, 400);
+        assert.equal((await get('teams' + query)).statusCode, 400);
+        assert.equal((await get('teams/rosters' + query)).statusCode, 400);
+      }
+      // A roster-only club and a league-only club must each appear exactly once.
+      await db.delete(leagueTeams).where(eq(leagueTeams.teamId, fx.homeTeam.id));
+      await db.delete(playerSeasons).where(eq(playerSeasons.teamId, fx.awayTeam.id));
+      const query = '?seasonId=' + seasonId;
+      for (const list of [await pub(query), await get('teams' + query), await get(rosters)]) {
+        assert.equal(list.statusCode, 200);
+        assert.deepEqual(list.json().map((t: { id: number }) => t.id).sort(), [fx.homeTeam.id, fx.awayTeam.id].sort());
+      }
+      assert.equal((await get('seasons/' + seasonId + '/summary')).json().teams, 2);
+      await db.update(teams).set({ isActive: false }).where(eq(teams.id, fx.homeTeam.id));
+      assert.equal((await pub(query)).json().length, 1);
+      assert.equal((await pub(route)).statusCode, 404);
+      assert.equal((await get(rosters)).json().length, 2);
+    } finally {
+      await db.delete(schema.licenses).where(eq(schema.licenses.seasonId, seasonId));
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
   test('scorers can load games, editor options and scoring but no other admin sections', async () => {
     const fx = await createFixture();
     const app = await buildApp();
@@ -1164,6 +1252,45 @@ if (!TEST_DB_URL) {
         const denied = await app.inject({ method: 'POST', url: '/api/admin/backup/import', headers, payload: {} });
         assert.equal(denied.statusCode, 403);
       }
+    } finally {
+      try { await fx.cleanup(); } finally { await app.close(); }
+    }
+  });
+
+  test('staff sign-in stores a digest, rotates legacy sessions and revokes the browser token at logout', async () => {
+    const app = await buildApp();
+    const fx = await createFixture();
+    const { hash } = await import('argon2');
+    const { sessionKey } = await import('./session-token.js');
+    const password = randomUUID();
+    const who = (cookie: string) => app.inject({ method: 'GET', url: '/api/admin/auth/me', headers: { cookie } });
+    const signIn = (cookie: string) => app.inject({
+      method: 'POST', url: '/api/admin/auth/login', headers: { cookie, 'x-lbss-csrf': '1' },
+      payload: { email: fx.adminUser.email, password },
+    });
+    try {
+      await db.update(users).set({ passwordHash: await hash(password) }).where(eq(users.id, fx.adminUser.id));
+      assert.equal((await who(fx.cookie)).statusCode, 200);
+      let prior = fx.cookie;
+      for (let n = 0; n < 2; n++) {
+        const res = await signIn(prior);
+        assert.equal(res.statusCode, 200);
+        const cookie = res.cookies.find(c => c.name === 'session')!;
+        assert.ok(cookie.httpOnly && cookie.secure && cookie.sameSite === 'Lax');
+        const rows = await db.select().from(sessions).where(eq(sessions.userId, fx.adminUser.id));
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].id, sessionKey(cookie.value));
+        assert.notEqual(rows[0].id, cookie.value);
+        assert.equal(sessionKey(rows[0].id), undefined);
+        assert.equal((await who(prior)).statusCode, 401);
+        assert.equal((await who('session=' + rows[0].id)).statusCode, 401);
+        prior = 'session=' + cookie.value;
+        assert.equal((await who(prior)).statusCode, 200);
+      }
+      const result = await app.inject({ method: 'POST', url: '/api/admin/auth/logout',
+        headers: { cookie: prior, 'x-lbss-csrf': '1' } });
+      assert.equal(result.statusCode, 200);
+      assert.equal((await who(prior)).statusCode, 401);
     } finally {
       try { await fx.cleanup(); } finally { await app.close(); }
     }

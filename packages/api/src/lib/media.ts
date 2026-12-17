@@ -11,7 +11,3 @@ export const postFields = {
   comments: sql<number>`(select count(*)::int from ${articleComments}
     where ${articleComments.articleId} = ${articles.id} and ${articleComments.approved})`,
 };
-
-export function positiveId(value: string) {
-  return /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 2147483647 ? Number(value) : 0;
-}

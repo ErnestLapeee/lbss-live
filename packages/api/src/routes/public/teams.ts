@@ -1,23 +1,23 @@
 import type { FastifyInstance } from 'fastify';
+import { listTeams, seasonFilter } from '../../services/season-teams.js';
+import { positiveId } from '../../lib/positive-id.js';
 import { db } from '../../db/index.js';
 import {
   teams,
   leagues,
-  leagueTeams,
   playerSeasons,
   players,
   playerSeasonBatting,
   playerGameFielding,
-  licenses,
   games,
 } from '../../db/schema/index.js';
-import { eq, and, sql, inArray, asc } from 'drizzle-orm';
+import { eq, and, sql, inArray } from 'drizzle-orm';
 import { teamLogos } from '../../db/schema/team-logos.js';
 
 export async function teamsRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/:id/logo', async (request, reply) => {
-    const id = parseInt(request.params.id, 10);
-    if (!Number.isFinite(id)) {
+    const id = positiveId(request.params.id);
+    if (!id) {
       return reply.status(404).send({ message: 'Team not found' });
     }
     const [row] = await db.select().from(teamLogos).where(eq(teamLogos.teamId, id)).limit(1);
@@ -33,44 +33,9 @@ export async function teamsRoutes(app: FastifyInstance) {
   // Omit seasonId to list all active teams (legacy / admin pickers).
   app.get<{ Querystring: { seasonId?: string } }>('/', async (request, reply) => {
     try {
-      const raw = request.query.seasonId;
-      const seasonIdNum =
-        raw !== undefined && raw !== '' ? parseInt(String(raw), 10) : NaN;
-
-      if (Number.isFinite(seasonIdNum)) {
-        const teamIds = new Set<number>();
-        const fromLeague = await db
-          .selectDistinct({ teamId: leagueTeams.teamId })
-          .from(leagueTeams)
-          .innerJoin(leagues, eq(leagueTeams.leagueId, leagues.id))
-          .where(eq(leagues.seasonId, seasonIdNum));
-        for (const r of fromLeague) teamIds.add(r.teamId);
-
-        const fromRoster = await db
-          .selectDistinct({ teamId: playerSeasons.teamId })
-          .from(playerSeasons)
-          .where(eq(playerSeasons.seasonId, seasonIdNum));
-        for (const r of fromRoster) teamIds.add(r.teamId);
-
-        const ids = [...teamIds];
-        if (ids.length === 0) {
-          return reply.send([]);
-        }
-
-        const result = await db
-          .select()
-          .from(teams)
-          .where(and(eq(teams.isActive, true), inArray(teams.id, ids)))
-          .orderBy(asc(teams.name));
-        return reply.send(result);
-      }
-
-      const result = await db
-        .select()
-        .from(teams)
-        .where(eq(teams.isActive, true))
-        .orderBy(asc(teams.name));
-      return reply.send(result);
+      const seasonId = seasonFilter(request.query.seasonId);
+      if (seasonId === null) return reply.status(400).send({ message: 'Invalid seasonId' });
+      return reply.send(await listTeams(seasonId, 'active'));
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch teams' });
@@ -108,8 +73,8 @@ export async function teamsRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'seasonId query param required' });
       }
 
-      const seasonIdNum = parseInt(seasonId, 10);
-      if (isNaN(seasonIdNum)) {
+      const seasonIdNum = seasonFilter(seasonId);
+      if (seasonIdNum == null) {
         return reply.status(400).send({ message: 'Invalid seasonId' });
       }
 
@@ -133,16 +98,12 @@ export async function teamsRoutes(app: FastifyInstance) {
           position: playerSeasons.position,
           bats: players.bats,
           throws: players.throws,
-          licensePaid: licenses.paymentStatus,
         })
         .from(playerSeasons)
         .innerJoin(players, eq(playerSeasons.playerId, players.id))
-        .leftJoin(licenses, and(
-          eq(licenses.playerId, playerSeasons.playerId),
-          eq(licenses.seasonId, playerSeasons.seasonId),
-        ))
         .where(
           and(
+            eq(players.isActive, true),
             eq(playerSeasons.teamId, team.id),
             eq(playerSeasons.seasonId, seasonIdNum)
           )
@@ -226,8 +187,8 @@ export async function teamsRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'seasonId query param required' });
       }
 
-      const seasonIdNum = parseInt(seasonId, 10);
-      if (isNaN(seasonIdNum)) {
+      const seasonIdNum = seasonFilter(seasonId);
+      if (seasonIdNum == null) {
         return reply.status(400).send({ message: 'Invalid seasonId' });
       }
 

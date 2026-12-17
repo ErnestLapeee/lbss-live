@@ -86,6 +86,21 @@ function storageKey(gameId: number) {
   return `lbss-scoring-book:${gameId}`;
 }
 
+// A device may be shared by multiple scorers. Persist only the roster fields
+// needed to replay substitutions and apply the same projection to old books.
+function offlineBook(book: StoredBook): StoredBook {
+  const roster = (players: BookPlayer[]) => players.map(({ playerId, teamId, firstName, lastName, jerseyNumber, bats }) =>
+    ({ playerId, teamId, firstName, lastName, jerseyNumber, bats }));
+  return {
+    ...book,
+    base: {
+      ...book.base,
+      homeRoster: roster(book.base.homeRoster),
+      awayRoster: roster(book.base.awayRoster),
+    },
+  };
+}
+
 function loadBook(gameId: number): StoredBook | null {
   if (typeof window === 'undefined') return memory.get(gameId) ?? null;
   const raw = window.localStorage.getItem(storageKey(gameId));
@@ -95,7 +110,7 @@ function loadBook(gameId: number): StoredBook | null {
       Number(parsed.base.game?.id) !== gameId) {
     throw new Error('Invalid local scorebook');
   }
-  return parsed;
+  return offlineBook(parsed);
 }
 
 export function readBook(gameId: number): StoredBook | null {
@@ -117,11 +132,11 @@ export function readBookForSync(gameId: number) {
 
 export function writeBook(gameId: number, book: StoredBook) {
   if (typeof window === 'undefined') {
-    memory.set(gameId, book);
+    memory.set(gameId, offlineBook(book));
     return;
   }
   try {
-    window.localStorage.setItem(storageKey(gameId), JSON.stringify(book));
+    window.localStorage.setItem(storageKey(gameId), JSON.stringify(offlineBook(book)));
   } catch {
     throw new Error('Could not save the scorebook on this device. Check available storage before continuing.');
   }

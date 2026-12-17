@@ -3,7 +3,7 @@ import { hash } from 'argon2';
 import { db } from '../../db/index.js';
 import { sessions, users } from '../../db/schema/index.js';
 import { and, eq, ne, sql } from 'drizzle-orm';
-import { lockDirectory } from '../../middleware/auth.js';
+import { lockDirectory, requireAdministrator } from '../../middleware/auth.js';
 import { validatePasswordStrength } from '../../lib/password-policy.js';
 import { z } from 'zod';
 
@@ -50,9 +50,7 @@ async function changeUser(request: FastifyRequest, id: number, changes: Changes)
 }
 
 export async function adminUsersRoutes(app: FastifyInstance) {
-  app.addHook('onRequest', async (request, reply) => {
-    if (request.user?.role !== 'admin') return reply.status(403).send(forbidden.body);
-  });
+  app.addHook('onRequest', requireAdministrator);
 
   app.get('/', async () => db.select({ ...safeFields, isActive: users.isActive, createdAt: users.createdAt }).from(users));
 

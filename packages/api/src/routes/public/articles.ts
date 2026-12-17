@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { db } from '../../db/index.js';
 import { articles, articleLikes, articleComments } from '../../db/schema/index.js';
 import { registerViewCounter } from '../../lib/view-counts.js';
-import { postFields, positiveId } from '../../lib/media.js';
+import { postFields } from '../../lib/media.js';
+import { positiveId } from '../../lib/positive-id.js';
 
 const id = z.number().int().positive().max(2147483647);
 const event = z.discriminatedUnion('action', [

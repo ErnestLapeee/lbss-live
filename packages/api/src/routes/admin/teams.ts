@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { listTeams, seasonFilter } from '../../services/season-teams.js';
 import { db } from '../../db/index.js';
 import {
   teams,
@@ -11,7 +12,7 @@ import {
 } from '../../db/schema/index.js';
 import { games } from '../../db/schema/games.js';
 import { leagues } from '../../db/schema/leagues.js';
-import { and, asc, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import { slugify } from '../../utils/slugify.js';
 import { teamLogos } from '../../db/schema/team-logos.js';
 import { decodeTeamLogoUpload, teamLogoPublicPath } from '../../lib/team-logo.js';
@@ -85,35 +86,9 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
   // GET / - list teams; optional ?seasonId= limits to clubs in that workspace season (league membership and/or season rosters)
   app.get<{ Querystring: { seasonId?: string } }>('/', async (request, reply) => {
     try {
-      const seasonIdStr = request.query?.seasonId;
-      if (seasonIdStr === undefined || seasonIdStr === '') {
-        const result = await db.select().from(teams).orderBy(asc(teams.name));
-        return reply.send(result);
-      }
-      const sid = parseInt(seasonIdStr, 10);
-      if (Number.isNaN(sid)) {
-        return reply.status(400).send({ message: 'Invalid seasonId' });
-      }
-      const seasonTeamIds = new Set<number>();
-      const rosterTeamRows = await db
-        .selectDistinct({ teamId: playerSeasons.teamId })
-        .from(playerSeasons)
-        .where(eq(playerSeasons.seasonId, sid));
-      for (const r of rosterTeamRows) seasonTeamIds.add(r.teamId);
-
-      const leagueTeamRows = await db
-        .selectDistinct({ teamId: leagueTeams.teamId })
-        .from(leagueTeams)
-        .innerJoin(leagues, eq(leagueTeams.leagueId, leagues.id))
-        .where(eq(leagues.seasonId, sid));
-      for (const r of leagueTeamRows) seasonTeamIds.add(r.teamId);
-
-      const ids = [...seasonTeamIds];
-      if (ids.length === 0) {
-        return reply.send([]);
-      }
-      const result = await db.select().from(teams).where(inArray(teams.id, ids)).orderBy(asc(teams.name));
-      return reply.send(result);
+      const seasonId = seasonFilter(request.query.seasonId);
+      if (seasonId === null) return reply.status(400).send({ message: 'Invalid seasonId' });
+      return reply.send(await listTeams(seasonId, 'all'));
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch teams' });
@@ -123,39 +98,12 @@ export async function adminTeamsRoutes(app: FastifyInstance) {
   // GET /rosters?seasonId=X - get all teams with their players for a season
   app.get<{ Querystring: { seasonId?: string } }>('/rosters', async (request, reply) => {
     try {
-      const seasonId = request.query.seasonId ? parseInt(request.query.seasonId, 10) : null;
-
-      const activeTeams = await db.select().from(teams).where(eq(teams.isActive, true));
-
-      if (!seasonId) {
-        // Return teams with empty rosters if no season selected
-        return reply.send(activeTeams.map(t => ({ ...t, players: [] })));
+      const seasonId = seasonFilter(request.query.seasonId);
+      if (seasonId === null) return reply.status(400).send({ message: 'Invalid seasonId' });
+      const allTeams = await listTeams(seasonId, seasonId === undefined ? 'active' : 'all');
+      if (seasonId === undefined || !allTeams.length) {
+        return reply.send(allTeams.map(team => ({ ...team, players: [] })));
       }
-
-      // Only clubs that actually participate this season (league membership and/or roster rows).
-      const seasonTeamIds = new Set<number>();
-
-      const rosterTeamRows = await db
-        .selectDistinct({ teamId: playerSeasons.teamId })
-        .from(playerSeasons)
-        .where(eq(playerSeasons.seasonId, seasonId));
-      for (const r of rosterTeamRows) seasonTeamIds.add(r.teamId);
-
-      const leagueTeamRows = await db
-        .selectDistinct({ teamId: leagueTeams.teamId })
-        .from(leagueTeams)
-        .innerJoin(leagues, eq(leagueTeams.leagueId, leagues.id))
-        .where(eq(leagues.seasonId, seasonId));
-      for (const r of leagueTeamRows) seasonTeamIds.add(r.teamId);
-
-      const ids = [...seasonTeamIds];
-      if (ids.length === 0) {
-        return reply.send([]);
-      }
-
-      const allTeams = (await db.select().from(teams).where(inArray(teams.id, ids))).sort((a, b) =>
-        a.name.localeCompare(b.name),
-      );
 
       // Get all roster entries for this season with player data and license status
       const rosterEntries = await db

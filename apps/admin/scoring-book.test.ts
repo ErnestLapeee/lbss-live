@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { discardBook, dropLastPending, enqueueOp, readBook, replayBook, shiftPending, type ScoringSnapshot } from './src/lib/scoring-book.ts';
+import { discardBook, dropLastPending, enqueueOp, readBook, writeBook, replayBook, shiftPending, type ScoringSnapshot } from './src/lib/scoring-book.ts';
 
 function base(): ScoringSnapshot {
   return {
@@ -143,4 +143,27 @@ test('the offline revision chain survives partial upload and rejects a competing
   assert.equal(next.pending[0].expectedRevision, 'op:my-pitch');
   assert.equal(replayBook(next.base, next.pending).game.bookRevision, 'op:undo-pitch');
   discardBook(104);
+});
+
+test('shared devices omit licence data on offline reads and writes without losing the queue', () => {
+  const snapshot = base();
+  snapshot.game.id = 112;
+  Object.assign(snapshot.awayRoster[1], { licensePaid: 'paid' });
+  const queued = { id: 'preserve-me', kind: 'undo' as const, expectedRevision: 'old', targetEventNumber: 1 };
+  let saved = JSON.stringify({ base: snapshot, pending: [queued] });
+  const localStorage = { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value; } };
+  const initial = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage } });
+  try {
+    const restored = readBook(112)!;
+    assert.deepEqual(restored.pending, [queued]);
+    assert.deepEqual(restored.base.awayRoster[1], base().awayRoster[1]);
+    writeBook(112, { base: snapshot, pending: [queued] });
+    assert.ok(!saved.includes('licensePaid'));
+    assert.deepEqual(JSON.parse(saved).pending, [queued]);
+    assert.ok(Object.hasOwn(snapshot.awayRoster[1], 'licensePaid'), 'keep the live roster untouched');
+  } finally {
+    if (initial) Object.defineProperty(globalThis, 'window', initial);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
 });

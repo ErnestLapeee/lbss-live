@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { cache } from 'react';
 import { apiFetch } from '@/lib/api';
 import { notFound } from 'next/navigation';
 import { TeamMark } from '@/components/ui/team-mark';
-import { RosterTable } from './roster-table';
+import { RosterTable, type RosterPlayer } from './roster-table';
 import { fill } from '@/lib/i18n/format';
 import { getI18n } from '@/lib/i18n/server';
 
@@ -12,10 +13,15 @@ type Props = {
   searchParams?: Promise<{ season?: string }>;
 };
 
+type Team = { name: string; shortName: string | null; logoUrl: string | null; city: string | null; foundedYear: number | null };
+type Season = { id: number; isActive: boolean };
+const teamUrl = (slug: string) => '/api/public/teams/' + encodeURIComponent(slug);
+const loadTeam = cache((slug: string) => apiFetch<Team>(teamUrl(slug)));
+
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   try {
-    const team: any = await apiFetch(`/api/public/teams/${slug}`);
+    const team = await loadTeam(slug);
     return { title: team.name };
   } catch {
     const { messages } = await getI18n();
@@ -26,30 +32,21 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function TeamDetailPage({ params, searchParams }: Props) {
   const { messages: m } = await getI18n();
   const { slug } = await params;
-  let team: any;
-  let roster: any[] = [];
-
-  try {
-    team = await apiFetch(`/api/public/teams/${slug}`);
-  } catch {
-    notFound();
-  }
-  const paramsSp = searchParams ? await searchParams : undefined;
+  const [team, seasons, paramsSp] = await Promise.all([
+    loadTeam(slug).catch((err: unknown) => {
+      if (err instanceof Error && err.message.startsWith('API error: 404')) notFound();
+      throw err;
+    }),
+    apiFetch<Season[]>('/api/public/stats/seasons').catch(() => null),
+    searchParams,
+  ]);
   const seasonFromUrl = paramsSp?.season;
-  const teamReturnTo =
-    seasonFromUrl != null && seasonFromUrl !== ''
-      ? `/teams/${slug}?season=${encodeURIComponent(seasonFromUrl)}`
-      : `/teams/${slug}`;
-
-  try {
-    const seasons: any[] = await apiFetch('/api/public/stats/seasons');
-    const explicit = seasons.find((s: any) => String(s.id) === seasonFromUrl);
-    const activeSeason = explicit || seasons.find((s: any) => s.isActive) || seasons[0];
-    if (activeSeason?.id) {
-      const res = await apiFetch(`/api/public/teams/${slug}/roster?seasonId=${activeSeason.id}`);
-      roster = Array.isArray(res) ? res : [];
-    }
-  } catch {}
+  const teamReturnTo = '/teams/' + encodeURIComponent(slug)
+    + (seasonFromUrl ? '?season=' + encodeURIComponent(seasonFromUrl) : '');
+  const activeSeason = seasons?.find(s => String(s.id) === seasonFromUrl) || seasons?.find(s => s.isActive) || seasons?.[0];
+  const roster = activeSeason
+    ? await apiFetch<RosterPlayer[]>(teamUrl(slug) + '/roster?seasonId=' + activeSeason.id).catch(() => null)
+    : seasons ? [] : null;
 
   return (
     <div>
@@ -76,9 +73,9 @@ export default async function TeamDetailPage({ params, searchParams }: Props) {
           <div className="w-1 h-5 rounded-full bg-accent" />
           {m.teams.roster}
         </h2>
-        {roster.length === 0 ? (
+        {!roster?.length ? (
           <div className="rounded-xl border border-dashed border-border bg-surface-alt p-8 text-center">
-            <p className="text-sm text-text-muted">{m.teams.noRoster}</p>
+            <p className="text-sm text-text-muted">{roster ? m.teams.noRoster : m.teams.rosterUnavailable}</p>
           </div>
         ) : (
           <RosterTable roster={roster} returnTo={teamReturnTo} />
