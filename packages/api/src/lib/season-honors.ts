@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import {
   games,
@@ -33,31 +33,49 @@ type RosterRow = {
   teamName: string;
 };
 
+// Cancelled fixtures never hold a table open. An unknown status still does.
+// IS TRUE and IS NOT DISTINCT FROM also handle nullable legacy rows.
+const tableComplete = sql<boolean>`
+  bool_or(${games.isFinalized} IS TRUE)
+  AND bool_and(${games.isFinalized} IS TRUE OR ${games.status} IS NOT DISTINCT FROM 'cancelled')
+`;
+
 export async function leagueTablesComplete(leagueIds: number[]): Promise<Map<number, boolean>> {
-  const complete = new Map<number, boolean>();
-  for (const id of leagueIds) complete.set(id, false);
-  if (leagueIds.length === 0) return complete;
-
-  const rows = await db
-    .select({
-      leagueId: games.leagueId,
-      isFinalized: games.isFinalized,
-      status: games.status,
-    })
+  const complete = new Map(leagueIds.map(id => [id, false]));
+  if (!leagueIds.length) return complete;
+  const rows = await db.select({ leagueId: games.leagueId, complete: tableComplete })
     .from(games)
-    .where(inArray(games.leagueId, leagueIds));
-
-  const buckets = new Map<number, { final: number; open: number }>();
-  for (const game of rows) {
-    const bucket = buckets.get(game.leagueId) ?? { final: 0, open: 0 };
-    if (game.isFinalized) bucket.final += 1;
-    else if (game.status !== 'cancelled') bucket.open += 1;
-    buckets.set(game.leagueId, bucket);
-  }
-  for (const [leagueId, bucket] of buckets) {
-    complete.set(leagueId, bucket.final > 0 && bucket.open === 0);
-  }
+    .where(inArray(games.leagueId, leagueIds))
+    .groupBy(games.leagueId);
+  for (const row of rows) complete.set(row.leagueId, row.complete);
   return complete;
+}
+
+// Only completed leagues without a bracket can award places from the table.
+// Group games before joining standings, so each team appears exactly once.
+async function finalStandings(seasonIds: number[]) {
+  if (!seasonIds.length) return [];
+  const completed = db.select({ leagueId: games.leagueId, seasonId: leagues.seasonId })
+    .from(games)
+    .innerJoin(leagues, eq(games.leagueId, leagues.id))
+    .where(inArray(leagues.seasonId, seasonIds))
+    .groupBy(games.leagueId, leagues.seasonId)
+    .having(tableComplete)
+    .as('completed');
+
+  return db.select({
+    seasonId: completed.seasonId,
+    leagueId: standings.leagueId,
+    teamId: standings.teamId,
+    teamName: teams.name,
+    wins: standings.wins,
+    losses: standings.losses,
+    winPct: standings.winPct,
+  })
+    .from(standings)
+    .innerJoin(completed, eq(standings.leagueId, completed.leagueId))
+    .innerJoin(teams, eq(standings.teamId, teams.id))
+    .where(gt(standings.gamesPlayed, 0));
 }
 
 export async function accoladesForPlayer(playerId: number): Promise<PlayerAccolade[]> {
@@ -92,10 +110,13 @@ export async function accoladesForPlayer(playerId: number): Promise<PlayerAccola
   ];
   if (seasonIds.length === 0) return [];
 
-  const parentMeta = await db
-    .select({ id: seasons.id, year: seasons.year, name: seasons.name })
-    .from(seasons)
-    .where(inArray(seasons.id, seasonIds));
+  const playoffOnly = playoffMembership.filter(row =>
+    !regular.some(item => item.seasonId === row.parentSeasonId && item.teamId === row.teamId));
+  const parentMeta = playoffOnly.length
+    ? await db.select({ id: seasons.id, year: seasons.year, name: seasons.name })
+      .from(seasons)
+      .where(inArray(seasons.id, playoffOnly.map(row => row.parentSeasonId!)))
+    : [];
   const playoffSeasons = await db
     .select({
       id: seasons.id,
@@ -117,9 +138,12 @@ export async function accoladesForPlayer(playerId: number): Promise<PlayerAccola
   const playoffRosterTeams = new Set<string>();
   if (playoffSeasonIds.length > 0) {
     const playoffRoster = await db
-      .select({ seasonId: playerSeasons.seasonId, teamId: playerSeasons.teamId })
+      .selectDistinct({ seasonId: playerSeasons.seasonId, teamId: playerSeasons.teamId })
       .from(playerSeasons)
-      .where(inArray(playerSeasons.seasonId, playoffSeasonIds));
+      .where(and(
+        inArray(playerSeasons.seasonId, playoffSeasonIds),
+        inArray(playerSeasons.teamId, [...new Set(roster.map(row => row.teamId))]),
+      ));
     for (const row of playoffRoster) playoffRosterTeams.add(`${row.seasonId}:${row.teamId}`);
   }
 
@@ -146,41 +170,21 @@ export async function accoladesForPlayer(playerId: number): Promise<PlayerAccola
     }
   }
 
-  const seasonLeagueRows = await db
-    .select({ id: leagues.id, seasonId: leagues.seasonId })
-    .from(leagues)
-    .where(inArray(leagues.seasonId, seasonIds));
-
-  const leagueIds = [...new Set(seasonLeagueRows.map((row) => row.id))];
-  const complete = await leagueTablesComplete(leagueIds);
-  const standingRows = leagueIds.length
-    ? await db
-        .select({
-          leagueId: standings.leagueId,
-          teamId: standings.teamId,
-          teamName: teams.name,
-          wins: standings.wins,
-          losses: standings.losses,
-          winPct: standings.winPct,
-        })
-        .from(standings)
-        .innerJoin(teams, eq(standings.teamId, teams.id))
-        .where(and(inArray(standings.leagueId, leagueIds), gt(standings.gamesPlayed, 0)))
-    : [];
-
+  const standingRows = await finalStandings(seasonIds.filter(id => !seriesByParent.has(id)));
+  const byLeague = new Map<number, typeof standingRows>();
+  for (const row of standingRows) {
+    const group = byLeague.get(row.leagueId) ?? [];
+    group.push(row);
+    byLeague.set(row.leagueId, group);
+  }
+  const seasonLeagueRows: { id: number; seasonId: number }[] = [];
   const placeByLeagueTeam = new Map<string, FinishPlace>();
-  for (const leagueId of leagueIds) {
-    const rows = standingRows.filter((row) => row.leagueId === leagueId);
-    for (const row of annotateFinish(
-      rows.map((item) => ({
-        teamId: item.teamId,
-        teamName: item.teamName,
-        wins: item.wins ?? 0,
-        losses: item.losses ?? 0,
-        winPct: item.winPct,
-      })),
-      complete.get(leagueId) === true,
-    )) {
+  for (const [leagueId, rows] of byLeague) {
+    seasonLeagueRows.push({ id: leagueId, seasonId: rows[0]!.seasonId });
+    const ranked = annotateFinish(rows.map(row => ({
+      ...row, wins: row.wins ?? 0, losses: row.losses ?? 0,
+    })), true);
+    for (const row of ranked) {
       if (row.place != null) placeByLeagueTeam.set(`${leagueId}:${row.teamId}`, row.place);
     }
   }
@@ -209,9 +213,8 @@ export async function accoladesForPlayer(playerId: number): Promise<PlayerAccola
   };
 
   const rowsToScore: RosterRow[] = [...regular];
-  for (const row of playoffMembership) {
+  for (const row of playoffOnly) {
     const parentId = row.parentSeasonId as number;
-    if (regular.some((item) => item.seasonId === parentId && item.teamId === row.teamId)) continue;
     const parent = parentMeta.find((item) => item.id === parentId);
     if (!parent) continue;
     rowsToScore.push({
