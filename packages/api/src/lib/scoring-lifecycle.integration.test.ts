@@ -560,6 +560,24 @@ if (!TEST_DB_URL) {
       assert.equal(fielding.reduce((sum, line) => sum + (line.errors ?? 0), 0), 2 * expected);
       const lines = await db.select().from(playerGameBatting).where(eq(playerGameBatting.gameId, id));
       assert.equal(lines[0].homeRuns, 1);
+
+      // Compare regular and playoff results as the game moves between them.
+      const [batter] = await db.select({ slug: players.slug }).from(players).where(eq(players.id, lines[0].playerId));
+      const path = '/api/public/players/' + batter.slug;
+      const read = async (suffix: string) => {
+        const response = await app.inject(path + suffix);
+        assert.equal(response.statusCode, 200, response.payload);
+        return response.json();
+      };
+      const { profile, ...header } = await read('?include=profile');
+      assert.deepEqual(header, await read(''));
+      assert.equal(header.profileViews, 0);
+      assert.deepEqual(profile.batting, await read('/stats'));
+      assert.equal(Number(profile.batting[0].homeRuns), 1);
+      assert.deepEqual(profile.positions, await read('/fielding-by-position'));
+      assert.deepEqual(profile.seasons, (await read('/seasons')).map((r: Record<string, unknown>) => ({
+        id: r.id, name: r.name, year: r.year, seasonKind: r.seasonKind, leagueLevel: r.leagueLevel,
+      })));
     };
     try {
       await db.update(games).set({ status: 'live', awayScore: 1 }).where(eq(games.id, id));
@@ -846,6 +864,15 @@ if (!TEST_DB_URL) {
       const [player] = await db.select().from(players).where(eq(players.id, id));
       const read = async () => (await app.inject('/api/public/players/' + player.slug)).json();
       assert.equal((await read()).profileViews, 0);
+      const path = '/api/public/players/' + player.slug;
+      for (const query of ['abc', '1oops', '1&seasonId=2', '0', '-1', '2147483648', '']) {
+        for (const panel of ['stats', 'fielding-by-position', 'game-log', 'pitching-stats', 'splits', 'spray-chart']) {
+          const invalid = await app.inject(path + '/' + panel + '?seasonId=' + query);
+          assert.equal(invalid.statusCode, 400, panel + '/' + query);
+          assert.equal(invalid.headers['cache-control'], 'no-store');
+        }
+      }
+      assert.equal((await app.inject(path + '/game-log?seasonId=all')).statusCode, 200);
       assert.equal((await read()).profileViews, 0);
       assert.equal((await app.inject({ method: 'POST', url: '/api/public/players/' + id + '/views' })).statusCode, 400);
       assert.equal((await post(0)).statusCode, 400);
@@ -860,6 +887,9 @@ if (!TEST_DB_URL) {
       assert.deepEqual(visits.map(v => v.json().profileViews).sort((a, b) => a - b), [2, 3, 4, 5, 6, 7, 8, 9]);
       assert.equal((await post(id, key)).json().profileViews, 9);
       assert.equal((await post(other, key)).json().profileViews, 1);
+      // A retry after another view sees the latest total without counting again.
+      const current = await Promise.all([post(id, key), post(id, key)]);
+      assert.deepEqual(current.map(r => r.json().profileViews), [9, 9]);
       assert.equal((await read()).profileViews, 9);
       await db.update(players).set({ isActive: false }).where(eq(players.id, id));
       assert.equal((await post(id, key)).statusCode, 404);
@@ -954,7 +984,7 @@ if (!TEST_DB_URL) {
     try {
       const [hidden] = await db.update(players).set({ isActive: false })
         .where(eq(players.id, fx.awayPlayers[0])).returning();
-      for (const suffix of ['', '/seasons', '/stats', '/pitching-stats', '/fielding-stats', '/fielding-by-position',
+      for (const suffix of ['', '?include=profile', '/seasons', '/stats', '/pitching-stats', '/fielding-stats', '/fielding-by-position',
         '/game-log', '/splits', '/batting-by-pitcher', '/spray-chart']) {
         const response = await app.inject(`/api/public/players/${hidden.slug}${suffix}`);
         assert.equal(response.statusCode, 404, suffix);

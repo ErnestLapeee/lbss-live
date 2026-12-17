@@ -13,14 +13,15 @@ import {
 } from '@lbss/shared';
 import { db } from '../../db/index.js';
 import {
-  players, playerSeasonBatting, playerSeasonPitching, playerSeasonFielding,
-  playerGameBatting, playerGamePitching, playerGameFielding, gameEvents,
+  players, playerSeasonPitching, playerSeasonFielding,
+  playerGamePitching, playerGameFielding, gameEvents,
   teams, seasons, games, leagues,
 } from '../../db/schema/index.js';
 import { eq, and, desc, sql, isNotNull } from 'drizzle-orm';
 import { rowsFromExecute } from '../../lib/pg-result.js';
-import { seasonLeagueFields, seasonWithPlayoffDefaults } from '../../lib/season-playoff-response.js';
-import { getSeasonsColumnFlagsCached } from '../../lib/seasons-playoff-columns-cache.js';
+import { gamesHavePlayoffSeriesId, gameEventsHasBatterSideColumn } from '../../lib/player-columns.js';
+import { positiveId } from '../../lib/positive-id.js';
+import { playerBatting, playerPositions, playerSeasonsForProfile } from '../../services/public-player-profile.js';
 import { formatOpponentBattingAvgPitch } from '../../lib/opponent-batting-avg.js';
 import { registerViewCounter } from '../../lib/view-counts.js';
 import { accoladesForPlayer } from '../../lib/season-honors.js';
@@ -85,16 +86,6 @@ function fieldingPositionLabel(
 
 type PosCountRow = { seasonId: number; teamId: number; position: number | null; games: number };
 
-const COLUMN_FLAGS_TTL_MS = 5 * 60 * 1000;
-
-type PlayerRouteColumnFlags = {
-  gamesHavePlayoffSeriesId: boolean;
-  gameEventsHaveBatterSide: boolean;
-};
-
-let playerRouteColumnFlags: PlayerRouteColumnFlags | null = null;
-let playerRouteColumnFlagsCachedAt = 0;
-
 function fieldingPosMap(rows: PosCountRow[]): Map<string, { position: number; games: number }[]> {
   const m = new Map<string, { position: number; games: number }[]>();
   for (const row of rows) {
@@ -104,55 +95,6 @@ function fieldingPosMap(rows: PosCountRow[]): Map<string, { position: number; ga
     m.get(key)!.push({ position: row.position, games: Number(row.games) });
   }
   return m;
-}
-
-async function getPlayerRouteColumnFlags(): Promise<PlayerRouteColumnFlags> {
-  const now = Date.now();
-  if (playerRouteColumnFlags && now - playerRouteColumnFlagsCachedAt < COLUMN_FLAGS_TTL_MS) {
-    return playerRouteColumnFlags;
-  }
-
-  let flags: PlayerRouteColumnFlags = {
-    gamesHavePlayoffSeriesId: false,
-    gameEventsHaveBatterSide: false,
-  };
-  try {
-    const rows = await db.execute(sql`
-      select table_name, column_name
-      from information_schema.columns
-      where table_schema = 'public'
-        and (
-          (table_name = 'games' and column_name = 'playoff_series_id')
-          or (table_name = 'game_events' and column_name = 'batter_side')
-        )
-    `);
-    const columns = new Set(
-      rowsFromExecute<Record<string, unknown>>(rows)
-        .map((row) => `${String(row.table_name ?? '')}.${String(row.column_name ?? '')}`),
-    );
-    flags = {
-      gamesHavePlayoffSeriesId: columns.has('games.playoff_series_id'),
-      gameEventsHaveBatterSide: columns.has('game_events.batter_side'),
-    };
-  } catch {
-    flags = {
-      gamesHavePlayoffSeriesId: false,
-      gameEventsHaveBatterSide: false,
-    };
-  }
-
-  playerRouteColumnFlags = flags;
-  playerRouteColumnFlagsCachedAt = now;
-  return flags;
-}
-
-async function gamesHavePlayoffSeriesId(): Promise<boolean> {
-  return (await getPlayerRouteColumnFlags()).gamesHavePlayoffSeriesId;
-}
-
-/** Migration 0010 — when not applied, platoon SQL must not reference ge.batter_side. */
-async function gameEventsHasBatterSideColumn(): Promise<boolean> {
-  return (await getPlayerRouteColumnFlags()).gameEventsHaveBatterSide;
 }
 
 function gameEventRowFromDb(r: Record<string, unknown>, batterId: number): GameEvent {
@@ -190,7 +132,19 @@ function boundedQueryInt(raw: string | undefined, fallback: number, max: number)
   return Math.min(max, n);
 }
 
+// Validate once before the DB lookup. Both omitted and explicit "all" request the default scope.
+function requestedSeason(value: unknown): number | null {
+  return value == null || value === 'all' ? null : positiveId(value);
+}
+
 export async function playersRoutes(app: FastifyInstance) {
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return;
+    if (requestedSeason((request.query as { seasonId?: string }).seasonId) === 0) {
+      return reply.status(400).send({ message: 'Invalid seasonId' });
+    }
+  });
+
   // GET / - list all active players (with pagination: page, limit)
   app.get<{
     Querystring: { page?: string; limit?: string };
@@ -228,7 +182,7 @@ export async function playersRoutes(app: FastifyInstance) {
   registerViewCounter(app, 'player');
 
   // GET /:slug - get player by slug
-  app.get<{ Params: { slug: string } }>('/:slug', async (request, reply) => {
+  app.get<{ Params: { slug: string }; Querystring: { include?: string } }>('/:slug', async (request, reply) => {
     try {
       const [player] = await db
         .select({ ...publicPlayerFields, profileViews: players.profileViews })
@@ -240,14 +194,30 @@ export async function playersRoutes(app: FastifyInstance) {
         return reply.status(404).send({ message: 'Player not found' });
       }
 
-      let accolades: Awaited<ReturnType<typeof accoladesForPlayer>> = [];
-      try {
-        accolades = await accoladesForPlayer(player.id);
-      } catch (err) {
-        request.log.error(err);
+      // Resolve identity before starting the reads. Keep failures isolated to
+      // the affected section and distinguish a failed read from an empty list.
+      const optional = async <T>(read: Promise<T>) => {
+        try { return await read; } catch (err) {
+          request.log.error(err);
+          reply.header('Cache-Control', 'no-store');
+          return null;
+        }
+      };
+      const awards = optional(accoladesForPlayer(player.id));
+      if (request.query.include !== 'profile') {
+        return reply.send({ ...player, accolades: await awards ?? [] });
       }
-
-      return reply.send({ ...player, accolades });
+      const [accolades, seasonRows, batting, positions] = await Promise.all([
+        awards, optional(playerSeasonsForProfile(player.id)),
+        optional(playerBatting(player.id, null)), optional(playerPositions(player.id, null)),
+      ]);
+      // A profile's season selector needs labels, never league configuration.
+      const choices = seasonRows?.map(({ id, name, year, seasonKind, leagueLevel }) =>
+        ({ id, name, year, seasonKind, leagueLevel })) ?? null;
+      return reply.send({
+        ...player, accolades: accolades ?? [],
+        profile: { seasons: choices, batting, positions },
+      });
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch player' });
@@ -260,79 +230,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const player = await activePlayer(request.params.slug);
       if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-      // IN already ignores duplicates. Keep the union inside the season query
-      // instead of transferring IDs to Node and sending them straight back.
-      const participation = sql`${seasons.id} IN (
-        SELECT season_id FROM player_seasons WHERE player_id = ${player.id}
-        UNION ALL
-        SELECT season_id FROM player_season_batting WHERE player_id = ${player.id}
-        UNION ALL
-        SELECT season_id FROM player_season_pitching WHERE player_id = ${player.id}
-        UNION ALL
-        SELECT season_id FROM player_season_fielding WHERE player_id = ${player.id}
-        UNION ALL
-        SELECT l.season_id
-        FROM player_game_batting pgb
-        JOIN games g ON g.id = pgb.game_id
-        JOIN leagues l ON l.id = g.league_id
-        WHERE pgb.player_id = ${player.id}
-        UNION ALL
-        SELECT l.season_id
-        FROM player_game_pitching pgp
-        JOIN games g ON g.id = pgp.game_id
-        JOIN leagues l ON l.id = g.league_id
-        WHERE pgp.player_id = ${player.id}
-        UNION ALL
-        SELECT l.season_id
-        FROM player_game_fielding pgf
-        JOIN games g ON g.id = pgf.game_id
-        JOIN leagues l ON l.id = g.league_id
-        WHERE pgf.player_id = ${player.id}
-        UNION ALL
-        SELECT l.season_id
-        FROM game_lineups gl
-        JOIN games g ON g.id = gl.game_id
-        JOIN leagues l ON l.id = g.league_id
-        WHERE gl.player_id = ${player.id}
-      )`;
-      const flags = await getSeasonsColumnFlagsCached();
-      const result = await db
-        .select({
-          id: seasons.id,
-          name: seasons.name,
-          year: seasons.year,
-          isActive: seasons.isActive,
-          ...(flags.hasSeasonKindOptionals
-            ? { seasonKind: seasons.seasonKind, parentSeasonId: seasons.parentSeasonId }
-            : {}),
-          ...(flags.hasPlayoffOptionals
-            ? {
-                hasPlayoffs: seasons.hasPlayoffs,
-                regularSeasonGamesPerTeam: seasons.regularSeasonGamesPerTeam,
-                playoffSettings: seasons.playoffSettings,
-              }
-            : {}),
-          ...(flags.hasLeagueLevel
-            ? { leagueLevel: seasons.leagueLevel, youthRules: seasons.youthRules }
-            : {}),
-        })
-        .from(seasons)
-        .where(participation)
-        .orderBy(desc(seasons.year), desc(seasons.id));
-
-      return reply.send(
-        result.map((season) => {
-          const row = season as Record<string, unknown>;
-          return {
-            ...seasonWithPlayoffDefaults(flags.hasPlayoffOptionals, row),
-            seasonKind: flags.hasSeasonKindOptionals ? String(row.seasonKind ?? 'regular') : 'regular',
-            ...seasonLeagueFields(row),
-            parentSeasonId: flags.hasSeasonKindOptionals
-              ? ((row.parentSeasonId as number | null | undefined) ?? null)
-              : null,
-          };
-        }),
-      );
+      return reply.send(await playerSeasonsForProfile(player.id));
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch player seasons' });
@@ -345,145 +243,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const player = await activePlayer(request.params.slug);
       if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-      const seasonId = request.query.seasonId;
-      const isAllTime = !seasonId || seasonId === 'all';
-      const seasonIdNum = seasonId && seasonId !== 'all' ? parseInt(seasonId, 10) : null;
-
-      const baseSelect = db
-        .select({
-          id: playerSeasonBatting.id,
-          playerId: playerSeasonBatting.playerId,
-          teamId: playerSeasonBatting.teamId,
-          seasonId: playerSeasonBatting.seasonId,
-          seasonLabel: sql<string | null>`NULL`.as('season_label'),
-          games: playerSeasonBatting.games,
-          plateAppearances: playerSeasonBatting.plateAppearances,
-          atBats: playerSeasonBatting.atBats,
-          hits: playerSeasonBatting.hits,
-          singles: playerSeasonBatting.singles,
-          doubles: playerSeasonBatting.doubles,
-          triples: playerSeasonBatting.triples,
-          homeRuns: playerSeasonBatting.homeRuns,
-          rbi: playerSeasonBatting.rbi,
-          runs: playerSeasonBatting.runs,
-          walks: playerSeasonBatting.walks,
-          strikeouts: playerSeasonBatting.strikeouts,
-          hitByPitch: playerSeasonBatting.hitByPitch,
-          stolenBases: playerSeasonBatting.stolenBases,
-          caughtStealing: playerSeasonBatting.caughtStealing,
-          sacrificeFlies: playerSeasonBatting.sacrificeFlies,
-          sacrificeBunts: playerSeasonBatting.sacrificeBunts,
-          groundOuts: playerSeasonBatting.groundOuts,
-          flyOuts: playerSeasonBatting.flyOuts,
-          groundedIntoDoublePlays: playerSeasonBatting.groundedIntoDoublePlays,
-          intentionalWalks: playerSeasonBatting.intentionalWalks,
-          reachedOnError: playerSeasonBatting.reachedOnError,
-          totalBases: playerSeasonBatting.totalBases,
-          buntSingles: playerSeasonBatting.buntSingles,
-          strikeoutsLooking: playerSeasonBatting.strikeoutsLooking,
-          strikeoutsSwinging: playerSeasonBatting.strikeoutsSwinging,
-          pickedOff: playerSeasonBatting.pickedOff,
-          fieldersChoice: playerSeasonBatting.fieldersChoice,
-          catcherInterference: playerSeasonBatting.catcherInterference,
-          groundedIntoTriplePlay: playerSeasonBatting.groundedIntoTriplePlay,
-          battingAvg: playerSeasonBatting.battingAvg,
-          onBasePct: playerSeasonBatting.onBasePct,
-          sluggingPct: playerSeasonBatting.sluggingPct,
-          ops: playerSeasonBatting.ops,
-          babip: playerSeasonBatting.babip,
-          lastComputedAt: playerSeasonBatting.lastComputedAt,
-          teamName: teams.name,
-          teamLogoUrl: teams.logoUrl,
-          seasonYear: seasons.year,
-          leagueLevel: seasons.leagueLevel,
-        })
-        .from(playerSeasonBatting)
-        .innerJoin(teams, eq(playerSeasonBatting.teamId, teams.id))
-        .innerJoin(seasons, eq(playerSeasonBatting.seasonId, seasons.id));
-
-      const stats = await (isAllTime || !seasonIdNum
-        ? baseSelect
-            .where(eq(playerSeasonBatting.playerId, player.id))
-            .orderBy(desc(seasons.year))
-        : baseSelect
-            .where(and(eq(playerSeasonBatting.playerId, player.id), eq(playerSeasonBatting.seasonId, seasonIdNum)))
-            .orderBy(desc(seasons.year)));
-
-      let playoffRows: any[] = [];
-      if (await gamesHavePlayoffSeriesId()) {
-        // Playoffs rows (computed from per-game stats linked to playoff series)
-        playoffRows = await db.select({
-          id: sql<number>`-(${seasons.id} * 1000 + ${playerGameBatting.teamId})`.as('id'),
-          playerId: playerGameBatting.playerId,
-          teamId: playerGameBatting.teamId,
-          seasonId: seasons.id,
-          seasonLabel: sql<string>`'Playoffs'`.as('season_label'),
-          games: sql<number>`COUNT(DISTINCT ${playerGameBatting.gameId})`.as('games'),
-          plateAppearances: sql<number>`SUM(${playerGameBatting.plateAppearances})`.as('plate_appearances'),
-          atBats: sql<number>`SUM(${playerGameBatting.atBats})`.as('at_bats'),
-          hits: sql<number>`SUM(${playerGameBatting.hits})`.as('hits'),
-          singles: sql<number>`SUM(${playerGameBatting.singles})`.as('singles'),
-          doubles: sql<number>`SUM(${playerGameBatting.doubles})`.as('doubles'),
-          triples: sql<number>`SUM(${playerGameBatting.triples})`.as('triples'),
-          homeRuns: sql<number>`SUM(${playerGameBatting.homeRuns})`.as('home_runs'),
-          rbi: sql<number>`SUM(${playerGameBatting.rbi})`.as('rbi'),
-          runs: sql<number>`SUM(${playerGameBatting.runs})`.as('runs'),
-          walks: sql<number>`SUM(${playerGameBatting.walks})`.as('walks'),
-          strikeouts: sql<number>`SUM(${playerGameBatting.strikeouts})`.as('strikeouts'),
-          hitByPitch: sql<number>`SUM(${playerGameBatting.hitByPitch})`.as('hit_by_pitch'),
-          stolenBases: sql<number>`SUM(${playerGameBatting.stolenBases})`.as('stolen_bases'),
-          caughtStealing: sql<number>`SUM(${playerGameBatting.caughtStealing})`.as('caught_stealing'),
-          sacrificeFlies: sql<number>`SUM(${playerGameBatting.sacrificeFlies})`.as('sacrifice_flies'),
-          sacrificeBunts: sql<number>`SUM(${playerGameBatting.sacrificeBunts})`.as('sacrifice_bunts'),
-          groundOuts: sql<number>`COALESCE(SUM(${playerGameBatting.groundOuts}),0)`.as('ground_outs'),
-          flyOuts: sql<number>`COALESCE(SUM(${playerGameBatting.flyOuts}),0)`.as('fly_outs'),
-          groundedIntoDoublePlays: sql<number>`COALESCE(SUM(${playerGameBatting.groundedIntoDoublePlays}),0)`.as('grounded_into_double_plays'),
-          intentionalWalks: sql<number>`COALESCE(SUM(${playerGameBatting.intentionalWalks}),0)`.as('intentional_walks'),
-          reachedOnError: sql<number>`COALESCE(SUM(${playerGameBatting.reachedOnError}),0)`.as('reached_on_error'),
-          totalBases: sql<number>`COALESCE(SUM(${playerGameBatting.totalBases}),0)`.as('total_bases'),
-          buntSingles: sql<number>`COALESCE(SUM(${playerGameBatting.buntSingles}),0)`.as('bunt_singles'),
-          strikeoutsLooking: sql<number>`COALESCE(SUM(${playerGameBatting.strikeoutsLooking}),0)`.as('strikeouts_looking'),
-          strikeoutsSwinging: sql<number>`COALESCE(SUM(${playerGameBatting.strikeoutsSwinging}),0)`.as('strikeouts_swinging'),
-          pickedOff: sql<number>`COALESCE(SUM(${playerGameBatting.pickedOff}),0)`.as('picked_off'),
-          fieldersChoice: sql<number>`COALESCE(SUM(${playerGameBatting.fieldersChoice}),0)`.as('fielders_choice'),
-          catcherInterference: sql<number>`COALESCE(SUM(${playerGameBatting.catcherInterference}),0)`.as('catcher_interference'),
-          groundedIntoTriplePlay: sql<number>`COALESCE(SUM(${playerGameBatting.groundedIntoTriplePlay}),0)`.as('grounded_into_triple_play'),
-          battingAvg: sql<string | null>`CASE WHEN SUM(${playerGameBatting.atBats}) > 0 THEN ROUND(SUM(${playerGameBatting.hits})::numeric / SUM(${playerGameBatting.atBats}), 3)::text ELSE NULL END`.as('batting_avg'),
-          onBasePct: sql<string | null>`CASE WHEN (SUM(${playerGameBatting.atBats}) + SUM(${playerGameBatting.walks}) + SUM(${playerGameBatting.hitByPitch}) + SUM(${playerGameBatting.sacrificeFlies})) > 0 THEN ROUND((SUM(${playerGameBatting.hits}) + SUM(${playerGameBatting.walks}) + SUM(${playerGameBatting.hitByPitch}))::numeric / (SUM(${playerGameBatting.atBats}) + SUM(${playerGameBatting.walks}) + SUM(${playerGameBatting.hitByPitch}) + SUM(${playerGameBatting.sacrificeFlies})), 3)::text ELSE NULL END`.as('on_base_pct'),
-          sluggingPct: sql<string | null>`CASE WHEN SUM(${playerGameBatting.atBats}) > 0 THEN ROUND(COALESCE(SUM(${playerGameBatting.totalBases}),0)::numeric / SUM(${playerGameBatting.atBats}), 3)::text ELSE NULL END`.as('slugging_pct'),
-          ops: sql<string | null>`CASE WHEN SUM(${playerGameBatting.atBats}) > 0 THEN ROUND( COALESCE((SUM(${playerGameBatting.hits}) + SUM(${playerGameBatting.walks}) + SUM(${playerGameBatting.hitByPitch}))::numeric / NULLIF(SUM(${playerGameBatting.atBats}) + SUM(${playerGameBatting.walks}) + SUM(${playerGameBatting.hitByPitch}) + SUM(${playerGameBatting.sacrificeFlies}), 0), 0) + COALESCE(SUM(${playerGameBatting.totalBases}),0)::numeric / SUM(${playerGameBatting.atBats}), 3)::text ELSE NULL END`.as('ops'),
-          babip: sql<string | null>`CASE WHEN (SUM(${playerGameBatting.atBats}) - SUM(${playerGameBatting.strikeouts}) - SUM(${playerGameBatting.homeRuns}) + SUM(${playerGameBatting.sacrificeFlies})) > 0 THEN ROUND((SUM(${playerGameBatting.hits}) - SUM(${playerGameBatting.homeRuns}))::numeric / (SUM(${playerGameBatting.atBats}) - SUM(${playerGameBatting.strikeouts}) - SUM(${playerGameBatting.homeRuns}) + SUM(${playerGameBatting.sacrificeFlies})), 3)::text ELSE NULL END`.as('babip'),
-          lastComputedAt: sql<null>`NULL`.as('last_computed_at'),
-          teamName: teams.name,
-          teamLogoUrl: teams.logoUrl,
-          seasonYear: seasons.year,
-          leagueLevel: seasons.leagueLevel,
-        })
-          .from(playerGameBatting)
-          .innerJoin(games, eq(playerGameBatting.gameId, games.id))
-          .innerJoin(leagues, eq(games.leagueId, leagues.id))
-          .innerJoin(seasons, eq(leagues.seasonId, seasons.id))
-          .innerJoin(teams, eq(playerGameBatting.teamId, teams.id))
-          .where(and(
-            eq(playerGameBatting.playerId, player.id),
-            eq(games.isFinalized, true),
-            sql`${games.playoffSeriesId} IS NOT NULL`,
-            sql`COALESCE(${seasons.seasonKind}, 'regular') <> 'playoff'`,
-            ...(seasonIdNum ? [eq(seasons.id, seasonIdNum)] : []),
-          ))
-          .groupBy(seasons.id, seasons.year, teams.id, teams.name, teams.logoUrl, playerGameBatting.playerId, playerGameBatting.teamId);
-      }
-
-      const merged = [...stats, ...playoffRows].sort((a: any, b: any) => {
-        const ay = Number(a.seasonYear ?? 0);
-        const by = Number(b.seasonYear ?? 0);
-        if (by !== ay) return by - ay;
-        const aPo = a.seasonLabel ? 1 : 0;
-        const bPo = b.seasonLabel ? 1 : 0;
-        return aPo - bPo; // regular first, then playoffs
-      });
-
-      return reply.send(merged);
+      return reply.send(await playerBatting(player.id, requestedSeason(request.query.seasonId)));
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch player stats' });
@@ -496,9 +256,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const player = await activePlayer(request.params.slug);
       if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-      const seasonId = request.query.seasonId;
-      const isAllTime = !seasonId || seasonId === 'all';
-      const seasonIdNum = seasonId && seasonId !== 'all' ? parseInt(seasonId, 10) : null;
+      const seasonIdNum = requestedSeason(request.query.seasonId);
 
       const baseSelect = db
         .select({
@@ -551,7 +309,7 @@ export async function playersRoutes(app: FastifyInstance) {
         .innerJoin(teams, eq(playerSeasonPitching.teamId, teams.id))
         .innerJoin(seasons, eq(playerSeasonPitching.seasonId, seasons.id));
 
-      const stats = await (isAllTime || !seasonIdNum
+      const stats = await (seasonIdNum === null
         ? baseSelect
             .where(eq(playerSeasonPitching.playerId, player.id))
             .orderBy(desc(seasons.year))
@@ -649,9 +407,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const player = await activePlayer(request.params.slug);
       if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-      const seasonId = request.query.seasonId;
-      const isAllTime = !seasonId || seasonId === 'all';
-      const seasonIdNum = seasonId && seasonId !== 'all' ? parseInt(seasonId, 10) : null;
+      const seasonIdNum = requestedSeason(request.query.seasonId);
 
       const baseSelect = db
         .select({
@@ -679,7 +435,7 @@ export async function playersRoutes(app: FastifyInstance) {
         .innerJoin(teams, eq(playerSeasonFielding.teamId, teams.id))
         .innerJoin(seasons, eq(playerSeasonFielding.seasonId, seasons.id));
 
-      const stats = await (isAllTime || !seasonIdNum
+      const stats = await (seasonIdNum === null
         ? baseSelect
             .where(eq(playerSeasonFielding.playerId, player.id))
             .orderBy(desc(seasons.year))
@@ -816,68 +572,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const player = await activePlayer(request.params.slug);
       if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-      const seasonIdRaw = request.query.seasonId;
-      const seasonIdNum = seasonIdRaw ? parseInt(seasonIdRaw, 10) : null;
-      const filterSeason = seasonIdNum != null && !Number.isNaN(seasonIdNum);
-
-      const posSelect = {
-        position: playerGameFielding.position,
-        games: sql<number>`count(*)`.as('games'),
-        putouts: sql<number>`sum(${playerGameFielding.putouts})`.as('putouts'),
-        assists: sql<number>`sum(${playerGameFielding.assists})`.as('assists'),
-        errors: sql<number>`sum(${playerGameFielding.errors})`.as('errors'),
-        doublePlays: sql<number>`sum(${playerGameFielding.doublePlays})`.as('double_plays'),
-        innings: sql<string>`sum(${playerGameFielding.innings}::numeric)`.as('innings'),
-      };
-
-      const rows = filterSeason
-        ? await db
-          .select(posSelect)
-          .from(playerGameFielding)
-          .innerJoin(games, eq(playerGameFielding.gameId, games.id))
-          .innerJoin(leagues, eq(games.leagueId, leagues.id))
-          .where(
-            and(
-              eq(playerGameFielding.playerId, player.id),
-              eq(leagues.seasonId, seasonIdNum!),
-              eq(games.isFinalized, true),
-              isNotNull(playerGameFielding.position),
-            ),
-          )
-          .groupBy(playerGameFielding.position)
-          .orderBy(sql`count(*) desc`)
-        : await db
-          .select(posSelect)
-          .from(playerGameFielding)
-          .innerJoin(games, eq(playerGameFielding.gameId, games.id))
-          .innerJoin(leagues, eq(games.leagueId, leagues.id))
-          .innerJoin(seasons, eq(leagues.seasonId, seasons.id))
-          .where(and(
-            eq(playerGameFielding.playerId, player.id),
-            isNotNull(playerGameFielding.position),
-            sql`COALESCE(${seasons.leagueLevel}, 'adult') <> 'youth'`,
-          ))
-          .groupBy(playerGameFielding.position)
-          .orderBy(sql`count(*) desc`);
-
-      const result = rows.map(r => {
-        const po = Number(r.putouts) || 0;
-        const a = Number(r.assists) || 0;
-        const e = Number(r.errors) || 0;
-        const tc = po + a + e;
-        return {
-          position: r.position,
-          games: Number(r.games),
-          putouts: po,
-          assists: a,
-          errors: e,
-          doublePlays: Number(r.doublePlays) || 0,
-          innings: r.innings ?? '0',
-          fieldingPct: tc > 0 ? ((po + a) / tc).toFixed(3) : null,
-        };
-      });
-
-      return reply.send(result);
+      return reply.send(await playerPositions(player.id, requestedSeason(request.query.seasonId)));
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch fielding by position' });
@@ -891,7 +586,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const player = await activePlayer(request.params.slug);
       if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-      const seasonFilter = request.query.seasonId ? parseInt(request.query.seasonId, 10) : null;
+      const seasonFilter = requestedSeason(request.query.seasonId);
 
       const battingLog = await db.execute(sql`
         SELECT pgb.*, g.scheduled_at as date, g.home_score, g.away_score,
@@ -942,15 +637,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const player = await activePlayer(request.params.slug);
       if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-      const rawSeason = request.query.seasonId;
-      let seasonFilter: number | null = null;
-      if (rawSeason && rawSeason !== 'all') {
-        const n = parseInt(rawSeason, 10);
-        if (Number.isNaN(n)) {
-          return reply.status(400).send({ message: 'Invalid seasonId' });
-        }
-        seasonFilter = n;
-      }
+      const seasonFilter = requestedSeason(request.query.seasonId);
 
       const battingEv = await db.execute(sql`
         SELECT ge.game_id, ge.event_type, ge.event_detail, ge.rbi, ge.outs_recorded, ge.hit_type,
@@ -1075,15 +762,7 @@ export async function playersRoutes(app: FastifyInstance) {
         const player = await activePlayer(request.params.slug);
         if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-        const rawSeason = request.query.seasonId;
-        let seasonFilter: number | null = null;
-        if (rawSeason && rawSeason !== 'all') {
-          const n = parseInt(rawSeason, 10);
-          if (Number.isNaN(n)) {
-            return reply.status(400).send({ message: 'Invalid seasonId' });
-          }
-          seasonFilter = n;
-        }
+        const seasonFilter = requestedSeason(request.query.seasonId);
 
         const evRows = await db.execute(sql`
           SELECT ge.id, ge.game_id, ge.event_number, ge.inning, ge.half, ge.batter_id, ge.pitcher_id,
@@ -1213,7 +892,7 @@ export async function playersRoutes(app: FastifyInstance) {
       const player = await activePlayer(request.params.slug);
       if (!player) return reply.status(404).send({ message: 'Player not found' });
 
-      const seasonFilter = request.query.seasonId ? parseInt(request.query.seasonId, 10) : null;
+      const seasonFilter = requestedSeason(request.query.seasonId);
 
       const hitData = await db.execute(sql`
         SELECT ge.hit_location_x, ge.hit_location_y, ge.hit_type, ge.hit_hardness,

@@ -1,4 +1,5 @@
 export * from './public-read-policy.js';
+export * from './view-id.js';
 export * from './constants/index.js';
 export * from './linescore-display.js';
 export * from './game-engine/index.js';

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { cache, Suspense } from 'react';
-import { ApiError, apiFetch } from '@/lib/api';
+import { ApiError } from '@/lib/api';
+import { fetchPlayerProfile } from '@/lib/player-profile';
 import { notFound } from 'next/navigation';
 import { derivePrimaryPositionLabel } from '@/lib/derive-primary-position';
 import { PlayerProfileBackLink } from '@/components/player-profile-back-link';
@@ -12,12 +13,7 @@ import { getI18n } from '@/lib/i18n/server';
 type Props = { params: Promise<{ slug: string }> };
 
 // Metadata and the page share a request, including the same timeout and result.
-const loadPlayer = cache((slug: string) => apiFetch<any>('/api/public/players/' + encodeURIComponent(slug)));
-
-async function playerRows<T>(path: string): Promise<T[] | null> {
-  const data = await apiFetch<T[]>(path).catch(() => null);
-  return Array.isArray(data) ? data : null;
-}
+const loadPlayer = cache(fetchPlayerProfile);
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
@@ -37,16 +33,10 @@ export default async function PlayerProfilePage({ params }: Props) {
     if (error instanceof ApiError && error.status === 404) notFound();
     throw error;
   });
-  const base = '/api/public/players/' + encodeURIComponent(slug);
-  const [seasons, battingStats, fieldingByPos] = await Promise.all([
-    playerRows<{ id: number; name: string; year: number }>(base + '/seasons'),
-    playerRows<any>(base + '/stats'),
-    playerRows<{ position: number; games: number }>(base + '/fielding-by-position'),
-  ]);
+  const { seasons, batting: battingStats, positions: fieldingByPos } = player.profile;
   const primaryPositionLabel = derivePrimaryPositionLabel(fieldingByPos ?? []);
 
-  const accolades: Array<{ seasonYear?: number; seasonName?: string; teamName?: string; honor?: string }> =
-    Array.isArray(player.accolades) ? player.accolades : [];
+  const accolades = Array.isArray(player.accolades) ? player.accolades : [];
 
   const infoPills = [
     primaryPositionLabel && fill(m.players.position, { pos: primaryPositionLabel }),
@@ -84,7 +74,7 @@ export default async function PlayerProfilePage({ params }: Props) {
               </div>
               {infoPills.length > 0 && (
                 <div className="flex flex-wrap gap-2 mt-3">
-                  {infoPills.map((pill: string, i: number) => (
+                  {infoPills.map((pill, i) => (
                     <span key={i} className="inline-flex px-2.5 py-0.5 rounded-md border border-border bg-surface-raised text-xs text-text-muted">
                       {pill}
                     </span>
