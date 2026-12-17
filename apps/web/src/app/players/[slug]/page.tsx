@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { cache, Suspense } from 'react';
-import { apiFetch } from '@/lib/api';
+import { ApiError, apiFetch } from '@/lib/api';
 import { notFound } from 'next/navigation';
 import { derivePrimaryPositionLabel } from '@/lib/derive-primary-position';
 import { PlayerProfileBackLink } from '@/components/player-profile-back-link';
@@ -34,7 +34,7 @@ export default async function PlayerProfilePage({ params }: Props) {
   const { messages: m } = await getI18n();
   const { slug } = await params;
   const player = await loadPlayer(slug).catch((error: unknown) => {
-    if (error instanceof Error && error.message.startsWith('API error: 404')) notFound();
+    if (error instanceof ApiError && error.status === 404) notFound();
     throw error;
   });
   const base = '/api/public/players/' + encodeURIComponent(slug);

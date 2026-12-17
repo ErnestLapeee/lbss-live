@@ -43,12 +43,15 @@ async function fetchPublicJsonArray(url: string, signal?: AbortSignal): Promise<
 
 /** Game events: accept array or `{ events: [...] }`; null on malformed HTTP response. */
 
-async function fetchPublicGameEvents(gameId: number, signal?: AbortSignal): Promise<any[] | null> {
+async function fetchPublicGameEvents(gameId: number, tag: string | null, signal: AbortSignal) {
   try {
-    const r = await fetch(`/api/proxy/public/games/${gameId}/events`, { cache: 'no-store', signal });
-    if (!r.ok) return null;
-    const data = await r.json();
-    return tryExtractEventArray(data);
+    const res = await fetch(`/api/proxy/public/games/${gameId}/events`, {
+      cache: 'no-store', signal, headers: tag ? { 'If-None-Match': tag } : {},
+    });
+    // Both an unchanged log and a transient failure leave the current plays intact.
+    if (res.status === 304 || !res.ok) return null;
+    const rows = tryExtractEventArray(await res.json());
+    return rows ? { rows, tag: res.headers.get('etag') } : null;
   } catch {
     return null;
   }
@@ -255,13 +258,14 @@ interface LiveGameClientProps {
   gameId: number;
   initialData: any;
   initialEvents: unknown[] | null;
+  initialEventTag: string | null;
   initialLineups: LineupEntry[] | null;
   initialBatting: BattingBoxScore[] | null;
   initialSeasonCtx: SeasonContext;
 }
 
 export function LiveGameClient({
-  gameId, initialData, initialEvents, initialLineups,
+  gameId, initialData, initialEvents, initialEventTag, initialLineups,
   initialBatting, initialSeasonCtx,
 }: LiveGameClientProps) {
   const apiBase = useApiBase();
@@ -305,6 +309,7 @@ export function LiveGameClient({
   const { connected, gameState: socketState, gameStatus, updateSeq, fullUpdateSeq, isFinal, viewerCount } = useGameSocket(socketGameId, apiBase);
   const gameState = connected ? socketState : null;
   const currentStatus = (connected ? gameStatus : null) ?? game?.status;
+  const eventTag = useRef(initialEventTag);
   const coreRequest = useRef<AbortController | null>(null);
   const boxRequests = useRef<Partial<Record<'boxscore' | 'pitching', AbortController>>>({});
 
@@ -336,13 +341,16 @@ export function LiveGameClient({
       full ? fetch(path, { cache: 'no-store', signal: request.signal })
         .then(async (r) => (r.ok ? r.json() : null))
         .catch(() => null) : null,
-      fetchPublicGameEvents(gameId, request.signal),
+      fetchPublicGameEvents(gameId, eventTag.current, request.signal),
       full ? fetchPublicJsonArray(`${path}/lineups`, request.signal) : null,
     ]);
     if (request.signal.aborted) return;
     fullRefreshPending.current = full && (!gData?.id || lineupRows === null);
     if (gData?.id) setGame(gData);
-    if (evts !== null) setEvents(normalizeGameEvents(evts) as GameEvent[]);
+    if (evts !== null) {
+      setEvents(normalizeGameEvents(evts.rows) as GameEvent[]);
+      eventTag.current = evts.tag;
+    }
     if (lineupRows !== null) setLineups(lineupRows);
   }, [gameId]);
 

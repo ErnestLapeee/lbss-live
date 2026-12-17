@@ -155,7 +155,9 @@ export function ScheduleClient({
     try {
       const updates = await fetchSchedule(`${gamesUrl}${gamesUrl.includes('?') ? '&' : '?'}status=live`, request.signal);
       if (!updates || request.signal.aborted) return;
-      const rows = mergeLiveSchedule(current.games, updates) ?? await fetchSchedule(gamesUrl, request.signal);
+      // A game just left the live list. A cached schedule can still show it as live.
+      const freshUrl = gamesUrl + (gamesUrl.includes('?') ? '&' : '?') + 'fresh=1';
+      const rows = mergeLiveSchedule(current.games, updates) ?? await fetchSchedule(freshUrl, request.signal);
       if (rows && !request.signal.aborted) setSchedule({ url: gamesUrl, games: rows });
     } finally {
       if (activeRequest.current === request) activeRequest.current = null;

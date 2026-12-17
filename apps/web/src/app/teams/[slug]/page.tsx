@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { cache } from 'react';
-import { apiFetch } from '@/lib/api';
+import { ApiError, apiFetch } from '@/lib/api';
 import { notFound } from 'next/navigation';
 import { TeamMark } from '@/components/ui/team-mark';
 import { RosterTable, type RosterPlayer } from './roster-table';
@@ -34,7 +34,7 @@ export default async function TeamDetailPage({ params, searchParams }: Props) {
   const { slug } = await params;
   const [team, seasons, paramsSp] = await Promise.all([
     loadTeam(slug).catch((err: unknown) => {
-      if (err instanceof Error && err.message.startsWith('API error: 404')) notFound();
+      if (err instanceof ApiError && err.status === 404) notFound();
       throw err;
     }),
     apiFetch<Season[]>('/api/public/stats/seasons').catch(() => null),
