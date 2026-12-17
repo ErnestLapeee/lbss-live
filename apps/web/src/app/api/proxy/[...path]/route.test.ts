@@ -41,7 +41,7 @@ describe('API proxy', () => {
     try {
       const error = await apiFetch('/api/public/games/17').catch(e => e);
       expect(error).toBeInstanceOf(ApiError);
-      expect(error.status).toBe(404);
+      expect(error).toMatchObject({ status: 404 });
     } finally { fetchSpy.mockRestore(); }
   });
 
