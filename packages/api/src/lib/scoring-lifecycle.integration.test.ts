@@ -871,14 +871,91 @@ if (!TEST_DB_URL) {
     }
   });
 
+  test('standings and profile honors agree across unfinished games, cancellations and playoff rosters', async () => {
+    const { leagueTablesComplete } = await import('./season-honors.js');
+    const fx = await createFixture();
+    const app = await buildApp();
+    const { league, homeTeam, awayTeam, season, game } = fx;
+    const playerId = fx.homePlayers[0];
+    const [player] = await db.select().from(players).where(eq(players.id, playerId));
+    const path = '/api/public/players/' + player.slug;
+    const honors = async () => {
+      const response = await app.inject(path);
+      assert.equal(response.statusCode, 200);
+      return response.json().accolades.map((row: { honor: string }) => row.honor);
+    };
+    const complete = async () => (await leagueTablesComplete([league.id])).get(league.id);
+    let extra: number | undefined;
+    let playoffId: number | undefined;
+    try {
+      await db.insert(standings).values([
+        { leagueId: league.id, teamId: homeTeam.id, gamesPlayed: 1, wins: 1, winPct: '1' },
+        { leagueId: league.id, teamId: awayTeam.id, gamesPlayed: 1, losses: 1, winPct: '0' },
+      ]);
+      await db.insert(gameLineups).values({
+        gameId: game.id, teamId: homeTeam.id, playerId, battingOrder: 1, position: 2,
+      });
+      const seasonIds = async () => (await app.inject(path + '/seasons')).json()
+        .map((row: { id: number }) => row.id);
+      assert.deepEqual(await seasonIds(), [season.id]);
+      assert.equal((await leagueTablesComplete([-1])).get(-1), false);
+      assert.equal(await complete(), false);
+      await db.update(games).set({ status: 'cancelled' }).where(eq(games.id, game.id));
+      assert.equal(await complete(), false);
+      await db.update(games).set({ status: 'final', isFinalized: true }).where(eq(games.id, game.id));
+      const [fixture] = await db.insert(games).values({
+        leagueId: league.id, homeTeamId: homeTeam.id, awayTeamId: awayTeam.id,
+        scheduledAt: new Date(), status: null, isFinalized: null,
+      }).returning();
+      extra = fixture.id;
+      assert.equal(await complete(), false);
+      assert.deepEqual(await honors(), []);
+      await db.update(games).set({ status: 'cancelled' }).where(eq(games.id, fixture.id));
+      assert.equal(await complete(), true);
+      assert.deepEqual(await honors(), ['champion']);
+
+      // Even an undecided bracket supersedes the standings. Only players on the
+      // club's playoff roster should get its eventual finish.
+      const [child] = await db.insert(seasons).values({
+        year: season.year, name: 'Finals', seasonKind: 'playoff', parentSeasonId: season.id,
+      }).returning();
+      playoffId = child.id;
+      const [bracket] = await db.insert(schema.playoffs).values({ seasonId: child.id, name: 'Cup' }).returning();
+      const [series] = await db.insert(schema.playoffSeries).values({
+        playoffsId: bracket.id, roundNumber: 1, seriesIndex: 1,
+        higherTeamId: homeTeam.id, lowerTeamId: awayTeam.id,
+      }).returning();
+      assert.deepEqual(await honors(), []);
+      await db.update(schema.playoffSeries).set({ winnerTeamId: awayTeam.id })
+        .where(eq(schema.playoffSeries.id, series.id));
+      assert.deepEqual(await honors(), ['runner_up']);
+      await db.insert(playerSeasons).values({ playerId: fx.homePlayers[1], teamId: homeTeam.id, seasonId: child.id });
+      assert.deepEqual(await honors(), []);
+      await db.insert(playerSeasons).values({ playerId, teamId: homeTeam.id, seasonId: child.id });
+      assert.deepEqual(await honors(), ['runner_up']);
+      await db.delete(playerSeasons).where(and(eq(playerSeasons.playerId, playerId), eq(playerSeasons.seasonId, season.id)));
+      assert.deepEqual(await honors(), ['runner_up']);
+      assert.deepEqual(await seasonIds(), [child.id, season.id]); // Regular season via lineup alone.
+    } finally {
+      try {
+        if (extra) await db.delete(games).where(eq(games.id, extra));
+        if (playoffId) {
+          await db.delete(playerSeasons).where(eq(playerSeasons.seasonId, playoffId));
+          await db.delete(seasons).where(eq(seasons.id, playoffId));
+        }
+        await fx.cleanup();
+      } finally { await app.close(); }
+    }
+  });
+
   test('inactive profiles also hide individual player stat pages', async () => {
     const fx = await createFixture();
     const app = await buildApp();
     try {
       const [hidden] = await db.update(players).set({ isActive: false })
         .where(eq(players.id, fx.awayPlayers[0])).returning();
-      for (const suffix of ['', '/pitching-stats', '/fielding-stats', '/fielding-by-position',
-        '/game-log', '/splits', '/spray-chart']) {
+      for (const suffix of ['', '/seasons', '/stats', '/pitching-stats', '/fielding-stats', '/fielding-by-position',
+        '/game-log', '/splits', '/batting-by-pitcher', '/spray-chart']) {
         const response = await app.inject(`/api/public/players/${hidden.slug}${suffix}`);
         assert.equal(response.statusCode, 404, suffix);
         assert.equal(response.json().message, 'Player not found');
