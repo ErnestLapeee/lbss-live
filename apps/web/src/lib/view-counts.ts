@@ -1,3 +1,5 @@
+import { isViewId } from '@lbss/shared';
+
 const WINDOW_MS = 30 * 60_000;
 type Visit = { id: number; at: number; count?: number; pending?: string };
 
@@ -37,7 +39,7 @@ function createCounter(kind: 'profile' | 'media') {
 
     // A retry after a lost response must use the same operation ID. Discard
     // it on success. No identifier is shared between different items.
-    const pending = typeof visit?.pending === 'string' && /^[a-f0-9-]{36}$/i.test(visit.pending)
+    const pending = isViewId(visit?.pending)
       ? visit.pending : crypto.randomUUID();
     const at = visit?.at ?? now;
     save({ id, at, pending });

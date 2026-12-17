@@ -1,26 +1,8 @@
 import { VISITOR_ANALYTICS } from '@lbss/shared';
+import { allowAction } from '@/lib/action-rate-limit';
 import { countryCode } from '@/lib/country';
 
 const base = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002';
-const limits = { visit: 120, comment: 4, like: 40 } as const;
-const buckets = new Map<string, number>();
-let minute = 0;
-
-// Short, in-memory limits only. Addresses never enter the traffic table or the API payload.
-function allow(request: Request, action: keyof typeof limits) {
-  const now = Math.floor(Date.now() / 60000);
-  if (minute !== now) {
-    buckets.clear();
-    minute = now;
-  }
-  const address = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'local';
-  const key = action + ':' + address;
-  if (!buckets.has(key) && buckets.size >= 10000) return false;
-  const n = (buckets.get(key) ?? 0) + 1;
-  buckets.set(key, n);
-  return n <= limits[action];
-}
-
 export async function POST(request: Request) {
   const site = request.headers.get('sec-fetch-site');
   if ((site && site !== 'same-origin') || request.headers.get('x-lbss-community') !== '1') {
@@ -48,7 +30,7 @@ export async function POST(request: Request) {
   if (action !== 'visit' && action !== 'like' && action !== 'comment') return new Response(null, { status: 400 });
   // Ignore older open tabs before IP lookup or forwarding.
   if (action === 'visit' && !VISITOR_ANALYTICS) return Response.json({ recorded: false });
-  if (!allow(request, action)) return new Response(null, { status: 429 });
+  if (!allowAction(request, action)) return new Response(null, { status: 429 });
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (action === 'visit') headers['X-LBSS-Country'] = await countryCode(request.headers.get('x-real-ip'));

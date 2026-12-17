@@ -84,16 +84,6 @@ test('youth stats total each player once across teams without mixing age groups'
   const first = await addGame(younger.id, teamA.id);
   const otherGroup = await addGame(older.id, teamC.id);
   const live = await addGame(younger.id, teamC.id, false);
-  await t.test('public profiles and directory omit dates of birth', async () => {
-    const profile = await app.inject(`/api/public/players/${player.slug}`);
-    assert.equal(profile.statusCode, 200, profile.payload);
-    assert.equal(profile.json().slug, player.slug);
-    assert.equal(Object.hasOwn(profile.json(), 'dateOfBirth'), false);
-    const directory = await app.inject('/api/public/players?limit=100');
-    assert.equal(directory.statusCode, 200, directory.payload);
-    assert.ok(directory.json().data.length > 0);
-    assert.ok(directory.json().data.every((row: object) => !Object.hasOwn(row, 'dateOfBirth')));
-  });
   await t.test('the final scorebug uses the official totals even without play records', async () => {
     await db.update(games).set({ awayScore: 4, homeScore: 7 }).where(eq(games.id, first.gameId));
     const board = await app.inject(`/api/public/games/${first.gameId}/situation`);
@@ -111,6 +101,22 @@ test('youth stats total each player once across teams without mixing age groups'
     { ...otherGroup, plateAppearances: 5, atBats: 5, hits: 2, totalBases: 2 },
     { ...live, plateAppearances: 5, atBats: 5, hits: 5, totalBases: 5 },
   ]);
+  await t.test('public profiles and directory omit dates of birth', async () => {
+    const profile = await app.inject(`/api/public/players/${player.slug}`);
+    assert.equal(profile.statusCode, 200, profile.payload);
+    assert.equal(profile.json().slug, player.slug);
+    assert.equal(Object.hasOwn(profile.json(), 'dateOfBirth'), false);
+    const combined = await app.inject(`/api/public/players/${player.slug}?include=profile`);
+    assert.equal(combined.statusCode, 200);
+    const { profile: panels, ...header } = combined.json();
+    assert.deepEqual(header, profile.json());
+    assert.ok(panels.seasons.some((s: { id: number }) => s.id === youth.id));
+    assert.ok(!/dateOfBirth|licensePaid|paymentStatus|youthRules|playoffSettings/.test(combined.payload));
+    const directory = await app.inject('/api/public/players?limit=100');
+    assert.equal(directory.statusCode, 200, directory.payload);
+    assert.ok(directory.json().data.length > 0);
+    assert.ok(directory.json().data.every((row: object) => !Object.hasOwn(row, 'dateOfBirth')));
+  });
   const youngerQuery = `seasonId=${youth.id}&leagueId=${younger.id}`;
   const before = await get(`batting?${youngerQuery}`);
   assert.equal(before.length, 2);
@@ -176,6 +182,23 @@ test('youth stats total each player once across teams without mixing age groups'
   ]);
   const adultBatting = await get(`batting?seasonId=${adult.id}&leagueId=${adultLeague.id}`);
   assert.deepEqual(adultBatting.map((row: { teamId: number }) => row.teamId).sort(), [teamA.id, teamB.id].sort());
+
+  await t.test('profile positions exclude unfinished games and keep youth appearances in their season', async () => {
+    const unfinished = await addGame(adultLeague.id, teamB.id, false);
+    await db.insert(playerGameFielding).values([
+      { ...adultA, position: 5, putouts: 2 },
+      { ...unfinished, position: 5, putouts: 6 },
+    ]);
+    const url = '/api/public/players/' + player.slug;
+    const profile = (await app.inject(url + '?include=profile')).json().profile;
+    const positions = (await app.inject(url + '/fielding-by-position')).json();
+    assert.deepEqual(profile.positions, positions);
+    assert.deepEqual(positions.map((row: { position: number; putouts: number; games: number }) =>
+      [row.position, row.putouts, row.games]), [[5, 2, 1]]);
+    assert.deepEqual((await app.inject(url + '/fielding-by-position?seasonId=' + adult.id)).json(), positions);
+    const youthRows = (await app.inject(url + '/fielding-by-position?seasonId=' + youth.id)).json();
+    assert.equal(youthRows.reduce((n: number, row: { games: number }) => n + row.games, 0), 3);
+  });
 
   await t.test('coach-pitch events count for batting but not for pitcher matchups or pitching splits', async () => {
     const coachGame = await addGame(coachLeague.id, teamA.id);
