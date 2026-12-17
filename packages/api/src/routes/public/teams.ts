@@ -25,7 +25,6 @@ export async function teamsRoutes(app: FastifyInstance) {
       return reply.status(404).send({ message: 'No logo' });
     }
     reply.header('Content-Type', row.contentType);
-    reply.header('Cache-Control', 'public, max-age=86400');
     return reply.send(row.data);
   });
 

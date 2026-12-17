@@ -13,9 +13,12 @@ import { playoffsRoutes } from './playoffs.js';
 
 export async function publicRoutes(app: FastifyInstance) {
   app.addHook('onSend', async (request, reply) => {
-    if (request.method !== 'GET' || reply.statusCode >= 400) return;
-    const cacheControl = cacheControlForPublicPath(request.url);
-    if (cacheControl) reply.header('Cache-Control', cacheControl);
+    if (request.method !== 'GET' && request.method !== 'HEAD') return;
+    if (reply.statusCode >= 400) {
+      reply.header('Cache-Control', 'no-store');
+    } else if (!reply.hasHeader('Cache-Control')) {
+      reply.header('Cache-Control', cacheControlForPublicPath(request.url));
+    }
   });
 
   await app.register(seasonsRoutes, { prefix: '/seasons' });

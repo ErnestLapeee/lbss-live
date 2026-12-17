@@ -498,6 +498,34 @@ if (!TEST_DB_URL) {
       for (const suffix of ['/17abc', '/2147483648/events', '?seasonId=invalid', '?leagueId=77oops']) {
         assert.equal((await app.inject('/api/public/games' + suffix)).statusCode, 400);
       }
+      const urlEvents = '/api/public/games/' + id + '/events';
+      const original = await app.inject(urlEvents);
+      const etag = String(original.headers.etag);
+      assert.match(etag, /^W\/"plays-[A-Za-z0-9_-]{43}"$/);
+      assert.ok(Array.isArray(original.json()));
+      assert.ok(original.json().length > 0);
+      assert.equal('createdBy' in original.json()[0], false);
+      const duplicateFilter = await app.inject('/api/public/games?status=final&status=live');
+      assert.equal(duplicateFilter.statusCode, 400);
+      assert.equal(duplicateFilter.headers['cache-control'], 'no-store');
+      const conditional = () => app.inject({ url: urlEvents, headers: { 'if-none-match': etag } });
+      const unchanged = await conditional();
+      assert.equal(unchanged.statusCode, 304);
+      assert.equal(unchanged.payload, '');
+      assert.equal(unchanged.headers.etag, etag);
+      assert.equal(unchanged.headers['cache-control'], 'no-store');
+      // Player edits change the response without appending a play.
+      await db.update(players).set({ lastName: 'Renamed' }).where(eq(players.id, atBat.batterId));
+      const renamed = await conditional();
+      assert.equal(renamed.statusCode, 200);
+      assert.notEqual(renamed.headers.etag, etag);
+      assert.equal(renamed.json().length, original.json().length);
+      assert.ok(renamed.payload.includes('Renamed'));
+      const gamesUrl = '/api/public/games?leagueId=' + fx.league.id;
+      for (const query of ['&status=live', '&status=%6cive', '&status=warmup', '&fresh=1']) {
+        assert.equal((await app.inject(gamesUrl + query)).headers['cache-control'], 'no-store');
+      }
+      assert.equal((await app.inject(gamesUrl)).headers['cache-control'], 'public, max-age=20');
       assert.equal(list[0].bases.first, true);
       assert.deepEqual(list[0].awayLineScore, [2]);
       const lines = (await app.inject('/api/public/games/' + id + '/linescore')).json();

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { alias } from 'drizzle-orm/pg-core';
 import { positiveId } from '../../lib/positive-id.js';
@@ -115,6 +116,9 @@ export async function gamesRoutes(app: FastifyInstance) {
   }>('/', async (request, reply) => {
     try {
       const { seasonId, leagueId, status, from, to } = request.query;
+      if ([seasonId, leagueId, status, from, to].some(value => value !== undefined && typeof value !== 'string')) {
+        return reply.status(400).send({ message: 'Specify each game filter only once' });
+      }
 
       const conditions = [];
       if (seasonId) {
@@ -520,8 +524,43 @@ export async function gamesRoutes(app: FastifyInstance) {
   // Viewers of a game tend to refresh together after a socket update. Share
   // only concurrent reads and never reuse a completed snapshot on a later read.
   async function loadPublicEvents(id: number) {
+    // Opt in to public fields. Staff IDs and future internal columns stay in the database.
     const evts = await db
-      .select()
+      .select({
+        id: gameEvents.id,
+        gameId: gameEvents.gameId,
+        eventNumber: gameEvents.eventNumber,
+        inning: gameEvents.inning,
+        half: gameEvents.half,
+        batterId: gameEvents.batterId,
+        batterSide: gameEvents.batterSide,
+        pitcherId: gameEvents.pitcherId,
+        eventType: gameEvents.eventType,
+        eventDetail: gameEvents.eventDetail,
+        rbi: gameEvents.rbi,
+        runsScored: gameEvents.runsScored,
+        outsRecorded: gameEvents.outsRecorded,
+        errorsOnPlay: gameEvents.errorsOnPlay,
+        balls: gameEvents.balls,
+        strikes: gameEvents.strikes,
+        runnerFirstId: gameEvents.runnerFirstId,
+        runnerSecondId: gameEvents.runnerSecondId,
+        runnerThirdId: gameEvents.runnerThirdId,
+        runnersScored: gameEvents.runnersScored,
+        runnerScoredReasons: gameEvents.runnerScoredReasons,
+        fieldingSequence: gameEvents.fieldingSequence,
+        putoutFielderIds: gameEvents.putoutFielderIds,
+        assistFielderIds: gameEvents.assistFielderIds,
+        errorFielderIds: gameEvents.errorFielderIds,
+        hitLocationX: gameEvents.hitLocationX,
+        hitLocationY: gameEvents.hitLocationY,
+        hitType: gameEvents.hitType,
+        hitHardness: gameEvents.hitHardness,
+        pitchCount: gameEvents.pitchCount,
+        pitchSequence: gameEvents.pitchSequence,
+        isDeleted: gameEvents.isDeleted,
+        createdAt: gameEvents.createdAt,
+      })
       .from(gameEvents)
       .where(and(eq(gameEvents.gameId, id), eq(gameEvents.isDeleted, false)))
       .orderBy(gameEvents.eventNumber);
@@ -556,7 +595,7 @@ export async function gamesRoutes(app: FastifyInstance) {
       }
     }
 
-    return evts.map(({ createdBy: _staffId, ...e }) => ({
+    const rows = evts.map(e => ({
       ...e,
       batterName: e.batterId ? playerMap[e.batterId] || null : null,
       batterBats: e.batterId ? batsMap[e.batterId] ?? null : null,
@@ -566,6 +605,12 @@ export async function gamesRoutes(app: FastifyInstance) {
       runnerThirdName: e.runnerThirdId ? playerMap[e.runnerThirdId] || null : null,
       runnersScoredNames: ((e.runnersScored as number[]) || []).map(id => playerMap[id] || `#${id}`),
     }));
+
+    // Validate the actual public representation, including corrections and
+    // player name edits. An event number alone cannot detect those changes.
+    const body = Buffer.from(JSON.stringify(rows));
+    const etag = 'W/"plays-' + createHash('sha256').update(body).digest('base64url') + '"';
+    return { body, etag };
   }
   const inFlightEvents = createScoreboardSnapshotCache<Awaited<ReturnType<typeof loadPublicEvents>>>(0);
 
@@ -577,7 +622,16 @@ export async function gamesRoutes(app: FastifyInstance) {
         return reply.status(400).send({ message: 'Invalid game id' });
       }
 
-      return reply.send(await inFlightEvents(id, () => loadPublicEvents(id)));
+      const snapshot = await inFlightEvents(id, () => loadPublicEvents(id));
+      if (!snapshot) return reply.status(503).send({ message: 'Game unavailable' });
+      const { body, etag } = snapshot;
+      reply.header('ETag', etag).header('Cache-Control', 'no-store');
+      const matches = request.headers['if-none-match']?.split(',').some(entry => {
+        const tag = entry.trim();
+        return tag === '*' || tag === etag || tag === etag.slice(2);
+      });
+      if (matches) return reply.code(304).send();
+      return reply.type('application/json; charset=utf-8').send(body);
     } catch (err) {
       request.log.error(err);
       return reply.status(500).send({ message: 'Failed to fetch events' });

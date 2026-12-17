@@ -1,5 +1,5 @@
 import { cache } from 'react';
-import { apiFetch } from '@/lib/api';
+import { ApiError, apiFetch } from '@/lib/api';
 
 export type Story = {
   id: number; slug: string; title: string; excerpt: string | null;
@@ -32,7 +32,7 @@ export const story = cache(async (slug: string) => {
   try {
     return await apiFetch<FullStory>('/api/public/articles/' + slug, { noCache: true });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('API error: 404')) return null;
+    if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
 });
