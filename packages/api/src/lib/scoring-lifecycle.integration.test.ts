@@ -1152,8 +1152,20 @@ if (!TEST_DB_URL) {
       assert.equal((await countView()).statusCode, 404);
       assert.equal((await image()).statusCode, 404);
       assert.equal((await view()).statusCode, 404);
+      const visitor = randomUUID();
+      await db.insert(schema.articleLikes).values({ articleId: id, visitor });
+      await db.insert(schema.articleComments).values({ articleId: id, name: 'A', message: 'Bye' });
+      const removed = await app.inject({ method: 'DELETE', url: admin + '/' + id, headers });
+      assert.equal(removed.statusCode, 200, removed.payload);
+      assert.equal((await view()).statusCode, 404);
+      assert.equal((await image()).statusCode, 404);
+      assert.equal((await app.inject({ method: 'GET', url: admin + '/' + id, headers })).statusCode, 404);
+      assert.equal((await db.select().from(schema.articles).where(eq(schema.articles.id, id))).length, 0);
+      assert.equal((await db.select().from(schema.articleLikes).where(eq(schema.articleLikes.articleId, id))).length, 0);
+      assert.equal((await db.select().from(schema.articleComments).where(eq(schema.articleComments.articleId, id))).length, 0);
       await db.update(users).set({ role: 'statistician' }).where(eq(users.id, fx.adminUser.id));
       assert.equal((await stats()).statusCode, 403);
+      assert.equal((await app.inject({ method: 'DELETE', url: admin + '/' + id, headers })).statusCode, 403);
     } finally {
       await db.delete(schema.articles).where(eq(schema.articles.authorId, fx.adminUser.id));
       try { await fx.cleanup(); } finally { await app.close(); }
