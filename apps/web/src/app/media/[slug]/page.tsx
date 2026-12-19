@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { SHOW_MEDIA } from '@lbss/shared';
 import { cover, httpsLink, story } from '../posts';
 import { ViewCount } from '@/components/view-count';
 import { Discussion } from './discussion';
@@ -9,6 +10,7 @@ import { getI18n } from '@/lib/i18n/server';
 type Props = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  if (!SHOW_MEDIA) notFound();
   const { slug } = await params;
   const article = await story(slug);
   if (!article) return {};
@@ -22,6 +24,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function ArticlePage({ params }: Props) {
+  if (!SHOW_MEDIA) notFound();
   const { locale, messages: m } = await getI18n();
   const article = await story((await params).slug);
   if (!article) notFound();

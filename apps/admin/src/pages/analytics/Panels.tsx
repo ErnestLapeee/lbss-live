@@ -1,3 +1,4 @@
+import { SHOW_MEDIA } from '@lbss/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { publicWebOrigin } from '@/lib/obs-overlay';
@@ -50,7 +51,7 @@ export function Interests({ report }: { report: Report }) {
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-xl font-bold">What visitors opened</h2>
-      <Link to="/media" className="text-sm font-semibold text-accent">Post analytics →</Link>
+      {SHOW_MEDIA && <Link to="/media" className="text-sm font-semibold text-accent">Post analytics →</Link>}
     </div>
     <div className="grid gap-4 md:grid-cols-2">
       <div className="min-w-0 space-y-2">

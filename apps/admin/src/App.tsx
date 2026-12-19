@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { VISITOR_ANALYTICS } from '@lbss/shared';
+import { SHOW_MEDIA, VISITOR_ANALYTICS } from '@lbss/shared';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AdminSeasonProvider } from './context/AdminSeasonContext';
 import { AdminLayout } from './components/layout/AdminLayout';
@@ -68,7 +68,7 @@ export function App() {
               {user?.role === 'admin' && (
                 <>
                   {VISITOR_ANALYTICS && <Route path="analytics" element={<AnalyticsPage />} />}
-                  <Route path="media" element={<MediaPage />} />
+                  {SHOW_MEDIA && <Route path="media" element={<MediaPage />} />}
                   <Route path="users" element={<UsersPage />} />
                 </>
               )}

@@ -17,3 +17,6 @@ export * from './stats/pitching-rates.js';
 
 // Build-time switch shared by the public site, admin and API. Keep path expiry running while paused.
 export const VISITOR_ANALYTICS = false;
+
+/** Media stays stored, but the public site and admin hide it until it should show again. */
+export const SHOW_MEDIA = false;

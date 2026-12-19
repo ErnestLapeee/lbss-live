@@ -1,3 +1,4 @@
+import { SHOW_MEDIA } from '@lbss/shared';
 import type { MetadataRoute } from 'next';
 
 const BLOCKED_BOTS = [
@@ -29,7 +30,7 @@ export default function robots(): MetadataRoute.Robots {
         userAgent: '*',
         allow: '/',
         // `from` only drives the back link on player pages; each value is a duplicate URL for crawlers.
-        disallow: ['/api/', '/*?from=', '/*&from='],
+        disallow: ['/api/', '/*?from=', '/*&from=', ...(SHOW_MEDIA ? [] : ['/media', '/media/', '/news', '/news/'])],
       },
       { userAgent: BLOCKED_BOTS, disallow: '/' },
     ],

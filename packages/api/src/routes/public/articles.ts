@@ -17,6 +17,16 @@ const event = z.discriminatedUnion('action', [
 ]);
 
 export async function articlesRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', async (request, reply) => {
+    if (app.showMedia) return;
+    // Site-wide visit posts share this endpoint. Likes, comments and post reads stay hidden.
+    if (request.method === 'POST' && request.url.split('?')[0].endsWith('/community')) {
+      const action = (request.body as { action?: string } | undefined)?.action;
+      if (action === 'visit') return;
+    }
+    return reply.code(404).send({ message: 'Post not found.' });
+  });
+
   const cleanup = () => expirePaths().catch(error => app.log.error(error));
   app.addHook('onListen', async () => { await cleanup(); });
   const timer = setInterval(cleanup, 60 * 60 * 1000);

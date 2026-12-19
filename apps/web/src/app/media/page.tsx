@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import { SHOW_MEDIA } from '@lbss/shared';
 import Link from 'next/link';
 import { Eye, Heart, MessageCircle } from 'lucide-react';
 import { cover, type Story } from './posts';
@@ -7,11 +9,13 @@ import { PageHeader } from '@/components/ui/page-header';
 import { getI18n } from '@/lib/i18n/server';
 
 export async function generateMetadata(): Promise<Metadata> {
+  if (!SHOW_MEDIA) notFound();
   const { messages } = await getI18n();
   return { title: messages.media.title, description: messages.media.description };
 }
 
 export default async function MediaPage() {
+  if (!SHOW_MEDIA) notFound();
   const { locale, messages: m } = await getI18n();
   const articles = await apiFetch<Story[]>('/api/public/articles', { noCache: true }).catch(() => null);
 

@@ -1083,7 +1083,7 @@ if (!TEST_DB_URL) {
 
   test('media stays private until publication, records aggregate visits and gates discussion', async () => {
     const fx = await createFixture();
-    const app = await buildApp({ visitorAnalytics: true });
+    const app = await buildApp({ visitorAnalytics: true, showMedia: true });
     const headers = { cookie: fx.cookie, 'x-lbss-csrf': '1' };
     const admin = '/api/admin/articles';
     const feed = '/api/public/articles';
@@ -1162,7 +1162,7 @@ if (!TEST_DB_URL) {
 
   test('paused analytics refuses visits from older clients and hides reports', async () => {
     const fx = await createFixture();
-    const app = await buildApp({ visitorAnalytics: false });
+    const app = await buildApp({ visitorAnalytics: false, showMedia: true });
     try {
       const visit = randomUUID();
       const response = await app.inject({ method: 'POST', url: '/api/public/articles/community',
@@ -1175,6 +1175,20 @@ if (!TEST_DB_URL) {
         const res = await app.inject({ method: 'POST', url: '/api/public/articles/' + post.id + '/views',
           headers: { 'x-lbss-view-id': visit } });
         assert.deepEqual(res.json(), { views: 16 });
+        const hidden = await buildApp({ visitorAnalytics: false, showMedia: false });
+        try {
+          assert.equal((await hidden.inject('/api/public/articles')).statusCode, 404);
+          assert.equal((await hidden.inject('/api/public/articles/' + post.slug)).statusCode, 404);
+          assert.equal((await hidden.inject({ method: 'POST', url: '/api/public/articles/' + post.id + '/views',
+            headers: { 'x-lbss-view-id': randomUUID() } })).statusCode, 404);
+          assert.equal((await hidden.inject({ method: 'POST', url: '/api/public/articles/community',
+            payload: { action: 'like', id: post.id, visitor: randomUUID(), liked: true } })).statusCode, 404);
+          const stillVisits = await hidden.inject({ method: 'POST', url: '/api/public/articles/community',
+            payload: { action: 'visit', source: 'Google', section: 'home', entry: true, visit: randomUUID(), event: randomUUID(), device: 'Small' } });
+          assert.equal(stillVisits.statusCode, 200);
+        } finally {
+          await hidden.close();
+        }
       } finally {
         await db.delete(schema.articles).where(eq(schema.articles.id, post.id));
       }

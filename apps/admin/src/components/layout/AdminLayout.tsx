@@ -1,4 +1,4 @@
-import { VISITOR_ANALYTICS } from '@lbss/shared';
+import { SHOW_MEDIA, VISITOR_ANALYTICS } from '@lbss/shared';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
@@ -13,7 +13,7 @@ const sidebarItems = [
   { label: 'Teams', href: '/teams' },
   { label: 'Players', href: '/players' },
   { label: 'Games', href: '/games' },
-  { label: 'Media', href: '/media' },
+  ...(SHOW_MEDIA ? [{ label: 'Media', href: '/media' }] : []),
   ...(VISITOR_ANALYTICS ? [{ label: 'Analytics', href: '/analytics' }] : []),
   { label: 'Users', href: '/users' },
 ];

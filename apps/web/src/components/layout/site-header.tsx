@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useState, useRef, useEffect } from 'react';
 import { LanguageSwitch } from '@/components/layout/language-switch';
+import { SHOW_MEDIA } from '@lbss/shared';
 import { useI18n } from '@/lib/i18n/locale-context';
 
 function NavDropdown({
@@ -68,7 +69,7 @@ export function SiteHeader() {
   ];
   const mainNavItems = [
     { label: m.nav.teams, href: '/teams' },
-    { label: m.media.title, href: '/media' },
+    ...(SHOW_MEDIA ? [{ label: m.media.title, href: '/media' }] : []),
   ];
   const [openMenu, setOpenMenu] = useState<'league' | 'junioriem' | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
